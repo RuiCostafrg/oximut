@@ -232,3 +232,7 @@ reaped child subtrees once. Report native versus emulated hosts explicitly.
 ## Multi-project comparison
 
 `multi_project.py` and `multi_project_report.py` compare Oximut with StrykerJS on the pinned parity corpus and two larger real projects at several worker counts; see [docs/multi-project-benchmark.md](../docs/multi-project-benchmark.md).
+
+## Performance gate
+
+`perf_gate.py` and `perf_gate_rules.py` back the `perf-gate` CI check, which fails a change that makes wall time, CPU time or peak memory worse than its base commit; see [docs/perf-gate.md](../docs/perf-gate.md). Tolerances live in `perf-gate.json`.
