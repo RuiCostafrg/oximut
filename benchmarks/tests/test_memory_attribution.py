@@ -15,11 +15,11 @@ def proc(pid, ppid, comm, cmdline, pss, dirty=0):
 
 
 def tree(lanes):
-    """cli > supervisor > controller > zygote > template > lanes, plus a lane forked straight from the zygote."""
+    """cli > supervisor > controller > (zygote, template) > lanes: one lane off the zygote, `lanes` off the template."""
     zygote = '/usr/bin/node --single-threaded zygote.cjs'
     base = [proc(1, 0, 'oximut', '/work/oximut --root .', 10), proc(2, 1, 'python3', 'python3 supervisor.py node', 5),
-            proc(3, 2, 'node', 'node m2-runner.mjs', 200), proc(4, 3, 'node', zygote, 80),
-            proc(5, 4, 'node', zygote, 60), proc(6, 4, 'node', zygote, 15, 9)]
+            proc(3, 2, 'node', 'node m2-runner.mjs', 200), {**proc(4, 3, 'node', zygote, 80), 'zygote_template': False},
+            {**proc(5, 3, 'node', zygote, 60), 'zygote_template': True}, proc(6, 4, 'node', zygote, 15, 9)]
     return base + [proc(10 + index, 5, 'node', zygote, 20, 12) for index in range(lanes)]
 
 

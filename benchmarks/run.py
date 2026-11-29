@@ -144,9 +144,19 @@ def aggregate_rollup_rss(tree: dict[int, dict], details: list | None = None,
                                 'starttime': current['starttime'], 'rss_bytes': rss,
                                 'comm': current['comm'], 'cmdline': read_cmdline(pid),
                                 **{key.lower() + '_bytes': value for key, value in fields.items()}})
+                if details[-1]['comm'].startswith('node'):
+                    # A precollect template's environment names its test files (pool.cjs templateFork).
+                    details[-1]['zygote_template'] = has_environment(pid, b'OXIMUT_ZYGOTE_TEMPLATE=')
     if extras is not None:
         extras['pss_bytes'] = pss_total if pss_complete else None
     return total, errors
+
+
+def has_environment(pid: int, prefix: bytes) -> bool:
+    try:
+        return any(entry.startswith(prefix) for entry in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'))
+    except OSError:
+        return False
 
 
 def read_cmdline(pid: int) -> str:
@@ -154,7 +164,7 @@ def read_cmdline(pid: int) -> str:
         raw = Path(f'/proc/{pid}/cmdline').read_bytes()
     except OSError:
         return ''
-    return raw.replace(b'\0', b' ').decode(errors='replace').strip()[:240]
+    return raw.replace(b'\0', b' ').decode(errors='replace').strip()[:2000]
 
 
 def enable_subreaper() -> None:

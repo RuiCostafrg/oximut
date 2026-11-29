@@ -6,10 +6,10 @@ OXIMUT_PROFILE_MEMORY=1 (`benchmarks/run.py` samples every process of the tree: 
 private/shared split from smaps_rollup, with its parent and command line). Output: markdown with, per
 run, the peak, when it happens and which process role holds it.
 
-Roles (Oximut): `cli` (the Rust process), `supervisor` (the Python wrapper that reaps the tree),
-`controller` (the Node process running the Vitest controller), `zygote` (the warm fork server),
-`template` (a child of the zygote that itself has forked children: a precollected template),
-`lane` (a mutant worker: a leaf forked from the zygote or a template) and `worker` (a stock Vitest worker:
+Roles (Oximut): `cli` (the Rust process), `scheduler` (its `--internal-worker` child, which drives the controller), `supervisor` (the Python wrapper that reaps the tree),
+`controller` (the Node process running the Vitest controller), `zygote` (the general warm fork server),
+`template` (a warm Vitest worker kept per precollected test-file set, which lanes are forked from),
+`lane` (a mutant worker forked from the zygote or a template) and `worker` (a stock Vitest worker:
 baseline, coverage and fallback runs). Stryker: `stryker-main` and `stryker-worker`.
 
 Pss divides every shared page among the processes that map it, so the roles sum to the machine's actual
@@ -25,7 +25,7 @@ import json
 from pathlib import Path
 import sys
 
-ROLES = ('cli', 'supervisor', 'controller', 'zygote', 'template', 'lane', 'worker',
+ROLES = ('cli', 'scheduler', 'supervisor', 'controller', 'zygote', 'template', 'lane', 'worker',
          'stryker-main', 'stryker-worker', 'other')
 MIB = 1 << 20
 
@@ -54,21 +54,27 @@ def classify(sample: list[dict], ever_parents: set[int], tool: str) -> dict[int,
         is_root = proc['ppid'] not in by_pid
         if tool == 'stryker':
             roles[proc['pid']] = 'stryker-main' if is_root else 'stryker-worker'
+        elif '--internal-worker' in cmdline:
+            roles[proc['pid']] = 'scheduler'
         elif proc['comm'] == 'oximut' or cmdline.split(' ')[0].endswith('/oximut'):
             roles[proc['pid']] = 'cli'
         elif 'supervisor.py' in cmdline:
             roles[proc['pid']] = 'supervisor'
-        elif '--single-threaded' in cmdline and parent in ('zygote', 'template', 'lane'):
-            # A fork of the zygote: a template while it keeps children of its own, else a mutant lane.
-            if parent == 'zygote':
-                roles[proc['pid']] = 'template' if proc['pid'] in ever_parents else 'lane'
+        elif parent in ('zygote', 'template', 'lane'):
+            # A fork of a zygote or a template: a mutant lane.
+            roles[proc['pid']] = 'lane'
+        elif parent == 'controller':
+            # A warm Vitest worker the controller started and keeps, which lanes are forked from. A template
+            # carries OXIMUT_ZYGOTE_TEMPLATE in its environment; a profile without that flag (older) is
+            # read from the tree: a direct child of the controller that forked anything is a warm worker.
+            if 'zygote_template' in proc:
+                roles[proc['pid']] = 'template' if proc['zygote_template'] else (
+                    'zygote' if '--single-threaded' in cmdline else 'worker')
             else:
-                roles[proc['pid']] = 'lane'
-        elif '--single-threaded' in cmdline:
-            roles[proc['pid']] = 'zygote'
-        elif parent in ('cli', 'supervisor') and proc['pid'] in ever_parents:
+                roles[proc['pid']] = 'template' if proc['pid'] in ever_parents else 'worker'
+        elif parent in ('scheduler', 'cli', 'supervisor') and proc['pid'] in ever_parents:
             roles[proc['pid']] = 'controller'
-        elif parent in ('controller', 'worker', 'cli', 'supervisor'):
+        elif parent in ('worker', 'scheduler', 'cli', 'supervisor'):
             roles[proc['pid']] = 'worker'
         else:
             roles[proc['pid']] = 'other'
