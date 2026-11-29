@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { TestModule, Vitest } from 'vitest/node';
-import type { Coverage, Request, Result } from './protocol.ts';
+import type { TestModule, TestSpecification, Vitest } from 'vitest/node';
+import type { Coverage, Request, Result, Selection } from './protocol.ts';
 
 const setup = fileURLToPath(new URL('./m3-setup.ts', import.meta.url));
 
@@ -56,6 +56,22 @@ function positions(row: Uint32Array, count: number): number[] {
   );
 }
 
+/**
+ * The specification a selected test file runs under: whole, or, when per-test selection
+ * names covering tests for it, filtered to exactly those full test names (unique within
+ * the file; the selection guarantees it). Names, not Vitest task ids: an id embeds the
+ * project's name, which differs between the baseline's project and a lane's. Vitest marks
+ * every other test of the file skipped after collection; hooks still run normally for
+ * the tests that run, and collection (so precollected templates) is unaffected.
+ */
+export function selectedSpecification(
+  spec: TestSpecification,
+  selection: Selection | undefined,
+): TestSpecification {
+  const names = selection?.fileTests?.[resolve(spec.moduleId)];
+  return names ? spec.project.createSpecification(spec.moduleId, { testNames: names }) : spec;
+}
+
 export class SelectionSupport {
   readonly observed = new Set<string>();
   private directory?: string;
@@ -105,8 +121,22 @@ export class SelectionSupport {
         reasons.add('custom-plugins');
     }
     for (const module of modules) {
+      const file = resolve(module.moduleId);
       for (const test of module.children.allTests()) {
-        tests.push({ id: test.id, file: resolve(module.moduleId), name: test.fullName });
+        let durationMs: number | undefined;
+        try {
+          const duration = test.diagnostic()?.duration;
+          // Whole milliseconds, rounded up: a deadline built on it errs on the long side.
+          if (typeof duration === 'number' && Number.isFinite(duration) && duration >= 0)
+            durationMs = Math.ceil(duration);
+        } catch {}
+        tests.push({
+          id: test.id,
+          file,
+          name: test.fullName,
+          ...(durationMs === undefined ? {} : { durationMs }),
+        });
+
         if (test.options.concurrent) reasons.add('concurrent-tests');
         if (test.options.retry || test.options.repeats) reasons.add('retried-or-repeated-tests');
         if (test.result().state !== 'passed') reasons.add('unexecuted-or-failed-tests');

@@ -15,8 +15,8 @@
 //! collecting the test files and, for the first job of a cold controller, its
 //! start-up (job deadlines include it). `--timeout-ms` keeps its documented
 //! meaning, an explicit deadline for every job, and turns the derivation off.
-use oximut_core::{FileTiming, Response, Selection};
-use std::collections::BTreeMap;
+use oximut_core::{Coverage, FileTiming, Response, Selection};
+use std::collections::{BTreeMap, HashMap};
 
 /// The longest any job may be given, the bound `--timeout-ms` always had.
 pub const MAX_TIMEOUT_MS: u64 = 86_400_000;
@@ -120,6 +120,13 @@ pub struct SuiteTimings {
     total_tests: u64,
     /// Baseline file concurrency, since a mutant runs its files one after another.
     workers: u64,
+    /// Per test (file, full name): how long it took in the instrumented baseline. Only
+    /// for files whose tests all reported a time, so a partial sum never understates a
+    /// deadline.
+    tests: HashMap<(String, String), f64>,
+    /// Per file, the sum of those test times: the part of the file's time that a
+    /// per-test selection that skips some of its tests does not pay.
+    file_tests_ms: BTreeMap<String, f64>,
 }
 
 impl SuiteTimings {
@@ -140,6 +147,60 @@ impl SuiteTimings {
             let entry = self.files.entry(file.clone()).or_insert(0.0);
             *entry = entry.max(*duration_ms);
         }
+    }
+
+    /// Records the per-test times of a validated baseline inventory, so a per-test
+    /// selection is given the time of the tests it runs plus the file's fixed cost
+    /// (import, environment, collection and the like), not the whole file's.
+    pub fn observe_tests(&mut self, coverage: &Coverage) {
+        let mut per_file: BTreeMap<&str, (f64, bool)> = BTreeMap::new();
+        for test in &coverage.tests {
+            let entry = per_file.entry(test.file.as_str()).or_insert((0.0, true));
+            match test.duration_ms {
+                Some(ms) if ms.is_finite() && ms >= 0.0 => entry.0 += ms,
+                _ => entry.1 = false,
+            }
+        }
+        let timed: std::collections::HashSet<&str> = per_file
+            .iter()
+            .filter(|(_, (_, complete))| *complete)
+            .map(|(file, _)| *file)
+            .collect();
+        for test in &coverage.tests {
+            if let (true, Some(ms)) = (timed.contains(test.file.as_str()), test.duration_ms) {
+                let entry = self
+                    .tests
+                    .entry((test.file.clone(), test.name.clone()))
+                    .or_insert(0.0);
+                *entry = entry.max(ms);
+            }
+        }
+        for (file, (sum, complete)) in per_file {
+            if complete {
+                let entry = self.file_tests_ms.entry(file.to_string()).or_insert(0.0);
+                *entry = entry.max(sum);
+            }
+        }
+    }
+
+    /// The time a job takes in one file: whole, or for a per-test selection the
+    /// file's fixed cost plus the tests it runs, when those were measured.
+    fn file_ms(&self, file: &str, selection: &Selection) -> Option<f64> {
+        let whole = self.files.get(file).copied()?;
+        let Some(names) = selection.file_tests.get(file) else {
+            return Some(whole);
+        };
+        let (Some(all), Some(run)) = (
+            self.file_tests_ms.get(file),
+            names
+                .iter()
+                .map(|name| self.tests.get(&(file.to_string(), name.clone())).copied())
+                .sum::<Option<f64>>(),
+        ) else {
+            return Some(whole);
+        };
+        // Tests of a file run one after another, so the sum cannot exceed the file.
+        Some((whole - all).max(0.0) + run)
     }
 
     /// The merged per-file times, for the report.
@@ -178,7 +239,7 @@ impl SuiteTimings {
         let measured: Option<f64> = selection
             .files
             .iter()
-            .map(|file| self.files.get(file).copied())
+            .map(|file| self.file_ms(file, selection))
             .sum();
         measured.unwrap_or_else(|| {
             // A file the adapter did not time: its share of the tests.
@@ -227,7 +288,9 @@ mod tests {
         Selection {
             mode: "files".into(),
             files: selected.iter().map(|file| (*file).into()).collect(),
+            file_tests: Default::default(),
             selected_tests: tests,
+            filtered_tests: 0,
             total_tests: total,
             expected_skipped: 0,
             reasons: vec![],
@@ -360,6 +423,69 @@ mod tests {
             deadlines.for_mutant(&timings, Some(&selection)),
             (40_200.0 * 0.5 * 1.5) as u64 + 10_000
         );
+    }
+
+    fn coverage(tests: &[(&str, &str, Option<f64>)]) -> Coverage {
+        Coverage {
+            complete: true,
+            tests: tests
+                .iter()
+                .map(|(id, file, duration_ms)| oximut_core::TestIdentity {
+                    id: format!("id-{id}"),
+                    file: (*file).into(),
+                    name: (*id).into(),
+                    duration_ms: *duration_ms,
+                })
+                .collect(),
+            hits: vec![],
+            reasons: vec![],
+            unprobed: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_per_test_selection_pays_the_files_fixed_cost_plus_only_the_tests_it_runs() {
+        let mut timings = suite();
+        timings.observe_tests(&coverage(&[
+            ("a1", "/a.test.ts", Some(10.0)),
+            ("a2", "/a.test.ts", Some(90.0)),
+        ]));
+        let mut selection = files(&["/a.test.ts"], 1, 10);
+        selection
+            .file_tests
+            .insert("/a.test.ts".into(), vec!["a1".into()]);
+        // 200 ms file, 100 ms of it tests: 100 fixed + the 10 ms test.
+        assert_eq!(timings.run_time_ms(Some(&selection)), 110.0);
+        // A file that runs whole keeps its whole time.
+        assert_eq!(
+            timings.run_time_ms(Some(&files(&["/a.test.ts"], 2, 10))),
+            200.0
+        );
+    }
+
+    #[test]
+    fn a_per_test_selection_falls_back_to_the_file_time_without_complete_test_times() {
+        let mut timings = suite();
+        // One test of the file has no time: nothing of the file is trusted.
+        timings.observe_tests(&coverage(&[
+            ("a1", "/a.test.ts", Some(10.0)),
+            ("a2", "/a.test.ts", None),
+        ]));
+        let mut selection = files(&["/a.test.ts"], 1, 10);
+        selection
+            .file_tests
+            .insert("/a.test.ts".into(), vec!["a1".into()]);
+        assert_eq!(timings.run_time_ms(Some(&selection)), 200.0);
+        // Never below the file's fixed cost, even when concurrent tests overlap it.
+        let mut timings = suite();
+        timings.observe_tests(&coverage(&[
+            ("a1", "/a.test.ts", Some(150.0)),
+            ("a2", "/a.test.ts", Some(150.0)),
+        ]));
+        selection
+            .file_tests
+            .insert("/a.test.ts".into(), vec!["a1".into()]);
+        assert_eq!(timings.run_time_ms(Some(&selection)), 150.0);
     }
 
     #[test]

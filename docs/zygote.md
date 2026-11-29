@@ -36,7 +36,7 @@ naming both is an error.
 | Mode | Default | Opt out | Needs |
 | --- | --- | --- | --- |
 | Persistent execution | on | `--execution fresh` | none (fresh is the CI reference) |
-| Test selection | on | `--no-test-selection` | none |
+| Test selection | on, per test | `--no-test-selection`; `--test-selection-granularity file` keeps whole files | none |
 | Zygote | auto | `--no-zygote` | Linux, persistent, `--isolation fresh-process`, reference adapter |
 | Zygote precollect | auto | `--no-zygote-precollect` | zygote on, test selection on, shared controller (two or more workers) |
 | Rolling lanes | auto | `--no-rolling-lanes` | shared controller (persistent, two or more workers, no `--no-shared-controller`) |
@@ -50,7 +50,7 @@ A missing prerequisite silently skips an *auto* mode. The run prints one line to
 stderr before it starts, for example
 
 ```
-oximut: modes: execution=persistent (default), test-selection=on (default), workers=3 (auto: 4 CPUs), zygote=on (auto), zygote-precollect=on (auto), rolling-lanes=on (auto)
+oximut: modes: execution=persistent (default), test-selection=on (default), granularity=test (default), workers=3 (auto: 4 CPUs), zygote=on (auto), zygote-precollect=on (auto), rolling-lanes=on (auto)
 ```
 
 naming the resolved modes and whether each was explicit, default or auto, with

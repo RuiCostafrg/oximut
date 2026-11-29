@@ -6,12 +6,13 @@ import { normalizePath } from 'vite';
 import { createVitest, type Reporter, version } from 'vitest/node';
 import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
-import { SelectionSupport } from './m3-selection.ts';
+import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
 import {
   type Request,
   type Result,
   restoreLaneResidents,
   SHARED_LANE_RESIDENT,
+  selectionMatches,
   validateRequest,
 } from './protocol.ts';
 
@@ -352,7 +353,9 @@ async function command(name: string, args: Request): Promise<unknown> {
     const specifications = await vitest.globTestSpecifications();
     const selected =
       job.selection?.mode === 'files'
-        ? specifications.filter((spec) => job.selection?.files.includes(resolve(spec.moduleId)))
+        ? specifications
+            .filter((spec) => job.selection?.files.includes(resolve(spec.moduleId)))
+            .map((spec) => selectedSpecification(spec, job.selection))
         : specifications;
     // Match the file pragma precedence and syntax in pinned Vitest 5.1.0.
     for (const spec of selected) {
@@ -424,12 +427,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   else if (tests.failed || moduleErrors.length) outcome = 'failed';
   else if (tests.passed) outcome = 'passed';
   else outcome = 'skipped';
-  if (
-    job.selection &&
-    outcome === 'passed' &&
-    (tests.passed + tests.failed + tests.skipped !== job.selection.selectedTests ||
-      tests.skipped !== (job.selection.expectedSkipped ?? 0))
-  ) {
+  if (job.selection && outcome === 'passed' && !selectionMatches(job.selection, tests)) {
     outcome = 'infrastructure-error';
     errors.push({ name: 'Error', message: 'Selected test inventory changed since baseline' });
   }

@@ -97,6 +97,8 @@ pub struct Requested {
     pub memory_reserve_mib: u64,
     pub no_shared_controller: bool,
     pub test_selection: Choice,
+    /// `None` when `--test-selection-granularity` was not given.
+    pub granularity: Option<oximut_core::Granularity>,
     pub zygote: Choice,
     pub zygote_precollect: Choice,
     pub rolling_lanes: Choice,
@@ -135,6 +137,8 @@ pub struct Modes {
     /// How the count was chosen: `explicit`, or `auto: N CPUs` with any memory limit.
     pub workers_source: String,
     pub test_selection: bool,
+    /// How finely hits select tests; only meaningful with `test_selection`.
+    pub granularity: oximut_core::Granularity,
     pub shared_controller: bool,
     pub zygote: bool,
     /// Why the zygote is off when that is an observable choice or limit.
@@ -252,6 +256,7 @@ pub fn resolve(requested: &Requested, host: &Host) -> Result<Modes, String> {
     };
 
     let test_selection = requested.test_selection != Choice::Off;
+    let granularity = requested.granularity.unwrap_or_default();
 
     // Default for parallel persistent runs; unsupported projects fall back at run time.
     let shared_controller = !requested.no_shared_controller
@@ -323,6 +328,22 @@ pub fn resolve(requested: &Requested, host: &Host) -> Result<Modes, String> {
             state(test_selection),
             requested.test_selection.source("default")
         ),
+    ];
+    if test_selection {
+        parts.push(format!(
+            "granularity={} ({})",
+            match granularity {
+                oximut_core::Granularity::File => "file",
+                oximut_core::Granularity::Test => "test",
+            },
+            if requested.granularity.is_some() {
+                "explicit"
+            } else {
+                "default"
+            }
+        ));
+    }
+    parts.extend([
         format!("workers={workers} ({workers_source})"),
         match (&zygote_off_reason, requested.zygote) {
             (Some(reason), Choice::Auto) => format!("zygote=off (auto: {reason})"),
@@ -332,7 +353,7 @@ pub fn resolve(requested: &Requested, host: &Host) -> Result<Modes, String> {
                 requested.zygote.source("auto")
             ),
         },
-    ];
+    ]);
     parts.push(
         match (&precollect_off_reason, requested.zygote_precollect) {
             (Some(reason), Choice::Auto) => format!("zygote-precollect=off (auto: {reason})"),
@@ -357,6 +378,7 @@ pub fn resolve(requested: &Requested, host: &Host) -> Result<Modes, String> {
         workers,
         workers_source,
         test_selection,
+        granularity,
         shared_controller,
         zygote,
         zygote_off_reason,
@@ -379,6 +401,7 @@ mod tests {
             memory_reserve_mib: 64,
             no_shared_controller: false,
             test_selection: Choice::Auto,
+            granularity: None,
             zygote: Choice::Auto,
             zygote_precollect: Choice::Auto,
             rolling_lanes: Choice::Auto,
@@ -424,7 +447,7 @@ mod tests {
         assert!(modes.zygote && modes.zygote_precollect && modes.rolling_lanes);
         assert_eq!(
             modes.summary,
-            "modes: execution=persistent (default), test-selection=on (default), workers=4 (explicit), zygote=on (auto), zygote-precollect=on (auto), rolling-lanes=on (auto)"
+            "modes: execution=persistent (default), test-selection=on (default), granularity=test (default), workers=4 (explicit), zygote=on (auto), zygote-precollect=on (auto), rolling-lanes=on (auto)"
         );
     }
 

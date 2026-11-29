@@ -25,7 +25,7 @@ use std::{
 
 /// The reason an adapter gives for dropping coverage that does not fit a response.
 const COVERAGE_TOO_LARGE: &str = "coverage-payload-too-large";
-const HELP: &str = "Usage: oximut [--root DIR] [--config FILE] --source FILE [--source FILE ...]\n  --version           Print the Cargo package version\n  --report FILE       JSON report (- for stdout)\n  --timeout-ms N      Fixed deadline in ms for every job (baselines and mutants); by default mutant deadlines are derived from the baseline: the time of the test files the mutant runs * --timeout-factor + --timeout-constant-ms\n  --baseline-timeout-ms N Deadline of each baseline run (default 600000 ms; --timeout-ms when that is given)\n  --timeout-factor F  Multiplier of the baseline time of a mutant's tests in its derived deadline (default 1.5)\n  --timeout-constant-ms N Added to every derived mutant deadline for worker start-up and collection (default 10000 ms; 5000 ms for a mutant that runs as a rolling lane of the shared controller, whose clock starts when its worker runs)\n  --workers N|auto    Maximum simultaneous mutation jobs / persistent baseline files, 1..1024 (default auto: the CPUs this process may use, per the affinity mask and any cgroup quota, minus one above four, as StrykerJS does; held to what the memory budget carries at about 512 MiB a worker; memory admission can still lower it at run time). The resolved count is in the modes line and the report diagnostics\n  --memory-budget-mib N Aggregate sampled RSS budget in MiB (1 MiB = 1048576 bytes); default host/container limit\n  --memory-reserve-mib N Reserved admission headroom in MiB (default 64)\n  --execution MODE   persistent (default: one reused controller; every mutant still runs in a fresh process) or fresh (a new controller per mutant, the reference for CI)\n  --isolation MODE   fresh-process (default) or fresh-thread (requires persistent)\n  --zygote            Fork Vitest mutant workers from one warm Node process; on by default for persistent runs on Linux with fresh-process isolation and the reference persistent adapter (explicit --zygote errors if those do not hold)\n  --zygote-precollect Fork a mutant's worker from a warm process that already collected its one test file; mutants evaluated at module load keep the ordinary zygote path. On by default when the zygote, test selection and the shared controller are active; explicit --zygote-precollect errors without the zygote or test selection\n  --rolling-lanes     Keep every lane slot busy and start the next mutant as soon as a lane's worker has exited, instead of waiting for the slowest lane of a batch. On by default with the shared controller; explicit --rolling-lanes errors without it\n  --no-zygote         Opt out of the zygote and use normal workers\n  --no-zygote-precollect Opt out of precollected templates\n  --no-rolling-lanes  Opt out of rolling lanes and run lanes in barrier batches\n  --no-shared-controller Use one Vitest controller per worker instead of the default shared controller\n  --test-selection    Collect baseline hits and conservatively select hit test files (default)\n  --no-test-selection Run the whole suite for every mutant\n  --mutators FAMILIES Repeatable comma-separated union: arithmetic,assignment-operator,boolean-literal,comparison-boundary,equality-operator,logical-operator,unary-operator,update-operator (default: all)\n  --order-seed N     Deterministically shuffle mutant execution order\n  --adapter FILE      Node adapter entry point override (an m2-runner.mjs beside m2-worker.ts runs natively)\n  --cache             Cache instrumentation; outcomes require --cache-inputs-complete\n  --cache-policy MODE  auto (default) learns whether outcome caching saves work; always validates/reuses eligible outcomes\n  --cache-inputs-complete Assert all nondeterministic/external inputs are declared\n  --cache-input FILE  Additional input file/directory (repeatable)\n  --cache-env NAME    Additional environment input (repeatable; values stay private)\n  --no-cache, --force Bypass all cache reads and writes\n  --list              Generate mutants as JSON without executing tests\n  --baseline-only     Run original sources without mutants\nExit: 0 complete/no survivors; 1 survivors/no coverage; 2 incomplete/error.\nScore: (killed+timeout)/(killed+timeout+survived+no-coverage)*100, as StrykerJS; empty denominator => null. A timeout (the tests hang or run past the deadline) counts as detected and stays its own outcome; the cache never reuses it.\nInvalid/infrastructure-error/resource-exhausted/skipped are excluded and make a run incomplete.";
+const HELP: &str = "Usage: oximut [--root DIR] [--config FILE] --source FILE [--source FILE ...]\n  --version           Print the Cargo package version\n  --report FILE       JSON report (- for stdout)\n  --timeout-ms N      Fixed deadline in ms for every job (baselines and mutants); by default mutant deadlines are derived from the baseline: the time of the test files the mutant runs * --timeout-factor + --timeout-constant-ms\n  --baseline-timeout-ms N Deadline of each baseline run (default 600000 ms; --timeout-ms when that is given)\n  --timeout-factor F  Multiplier of the baseline time of a mutant's tests in its derived deadline (default 1.5)\n  --timeout-constant-ms N Added to every derived mutant deadline for worker start-up and collection (default 10000 ms; 5000 ms for a mutant that runs as a rolling lane of the shared controller, whose clock starts when its worker runs)\n  --workers N|auto    Maximum simultaneous mutation jobs / persistent baseline files, 1..1024 (default auto: the CPUs this process may use, per the affinity mask and any cgroup quota, minus one above four, as StrykerJS does; held to what the memory budget carries at about 512 MiB a worker; memory admission can still lower it at run time). The resolved count is in the modes line and the report diagnostics\n  --memory-budget-mib N Aggregate sampled RSS budget in MiB (1 MiB = 1048576 bytes); default host/container limit\n  --memory-reserve-mib N Reserved admission headroom in MiB (default 64)\n  --execution MODE   persistent (default: one reused controller; every mutant still runs in a fresh process) or fresh (a new controller per mutant, the reference for CI)\n  --isolation MODE   fresh-process (default) or fresh-thread (requires persistent)\n  --zygote            Fork Vitest mutant workers from one warm Node process; on by default for persistent runs on Linux with fresh-process isolation and the reference persistent adapter (explicit --zygote errors if those do not hold)\n  --zygote-precollect Fork a mutant's worker from a warm process that already collected its one test file; mutants evaluated at module load keep the ordinary zygote path. On by default when the zygote, test selection and the shared controller are active; explicit --zygote-precollect errors without the zygote or test selection\n  --rolling-lanes     Keep every lane slot busy and start the next mutant as soon as a lane's worker has exited, instead of waiting for the slowest lane of a batch. On by default with the shared controller; explicit --rolling-lanes errors without it\n  --no-zygote         Opt out of the zygote and use normal workers\n  --no-zygote-precollect Opt out of precollected templates\n  --no-rolling-lanes  Opt out of rolling lanes and run lanes in barrier batches\n  --no-shared-controller Use one Vitest controller per worker instead of the default shared controller\n  --test-selection    Collect baseline hits and select the tests that cover each mutant (default)\n  --test-selection-granularity MODE test (default: run only the covering tests of each hit file, as StrykerJS perTest does) or file (run every test of each hit file, the conservative reference)\n  --no-test-selection Run the whole suite for every mutant\n  --mutators FAMILIES Repeatable comma-separated union: arithmetic,assignment-operator,boolean-literal,comparison-boundary,equality-operator,logical-operator,unary-operator,update-operator (default: all)\n  --order-seed N     Deterministically shuffle mutant execution order\n  --adapter FILE      Node adapter entry point override (an m2-runner.mjs beside m2-worker.ts runs natively)\n  --cache             Cache instrumentation; outcomes require --cache-inputs-complete\n  --cache-policy MODE  auto (default) learns whether outcome caching saves work; always validates/reuses eligible outcomes\n  --cache-inputs-complete Assert all nondeterministic/external inputs are declared\n  --cache-input FILE  Additional input file/directory (repeatable)\n  --cache-env NAME    Additional environment input (repeatable; values stay private)\n  --no-cache, --force Bypass all cache reads and writes\n  --list              Generate mutants as JSON without executing tests\n  --baseline-only     Run original sources without mutants\nExit: 0 complete/no survivors; 1 survivors/no coverage; 2 incomplete/error.\nScore: (killed+timeout)/(killed+timeout+survived+no-coverage)*100, as StrykerJS; empty denominator => null. A timeout (the tests hang or run past the deadline) counts as detected and stays its own outcome; the cache never reuses it.\nInvalid/infrastructure-error/resource-exhausted/skipped are excluded and make a run incomplete.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Execution {
@@ -64,6 +64,9 @@ struct Options {
     isolation: Isolation,
     order_seed: Option<u64>,
     test_selection: bool,
+    /// How finely baseline hits select tests (`--test-selection-granularity`).
+    #[serde(default)]
+    granularity: oximut_core::Granularity,
     cache: bool,
     cache_inputs_complete: bool,
     #[serde(default)]
@@ -153,6 +156,7 @@ fn parse_options_on(
     let mut list = false;
     let mut baseline_only = false;
     let mut test_selection = modes::Choice::Auto;
+    let mut granularity = None;
     let mut cache = false;
     let mut cache_inputs_complete = false;
     let mut cache_policy = CachePolicy::Auto;
@@ -220,6 +224,7 @@ fn parse_options_on(
             | "--isolation"
             | "--order-seed"
             | "--cache-policy"
+            | "--test-selection-granularity"
             | "--cache-input"
             | "--cache-env"
             | "--workers"
@@ -229,6 +234,17 @@ fn parse_options_on(
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
                 match arg.as_str() {
+                    "--test-selection-granularity" => {
+                        granularity = Some(match value.as_str() {
+                            "file" => oximut_core::Granularity::File,
+                            "test" => oximut_core::Granularity::Test,
+                            _ => {
+                                return Err(
+                                    "--test-selection-granularity must be file or test".into()
+                                );
+                            }
+                        });
+                    }
                     "--cache-policy" => {
                         cache_policy = match value.as_str() {
                             "auto" => CachePolicy::Auto,
@@ -433,6 +449,7 @@ fn parse_options_on(
             memory_reserve_mib,
             no_shared_controller,
             test_selection,
+            granularity,
             zygote,
             zygote_precollect,
             rolling_lanes,
@@ -474,6 +491,7 @@ fn parse_options_on(
         isolation,
         order_seed,
         test_selection: modes.test_selection,
+        granularity: modes.granularity,
         cache,
         cache_inputs_complete,
         cache_policy,
@@ -1120,9 +1138,13 @@ fn validate_coverage(
     Ok(())
 }
 
-fn selection_for(baseline: &Response, mutant: &Mutant) -> Option<oximut_core::Selection> {
+fn selection_for(
+    baseline: &Response,
+    mutant: &Mutant,
+    granularity: oximut_core::Granularity,
+) -> Option<oximut_core::Selection> {
     baseline.coverage.as_ref().map(|coverage| {
-        let mut selected = coverage.select(&mutant.id);
+        let mut selected = coverage.select(&mutant.id, granularity);
         let total = baseline.tests.passed + baseline.tests.failed + baseline.tests.skipped;
         selected.total_tests = total;
         if selected.mode == "full" {
@@ -1577,6 +1599,9 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 collected_coverage.complete = false;
             }
             collected_coverage.unprobed.clone_from(&unprobed);
+            if collected_coverage.complete {
+                suite_timings.observe_tests(&collected_coverage);
+            }
             baseline.coverage = Some(collected_coverage);
         }
         request.collect_coverage = None;
@@ -1626,7 +1651,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 reusable_result(
                     &indexed,
                     mutant,
-                    &selection_for(&baseline, mutant),
+                    &selection_for(&baseline, mutant, options.granularity),
                     baseline_ok,
                 )
                 .is_some()
@@ -1670,7 +1695,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     let mut precollect_counts = (0usize, 0usize, 0usize);
     if !options.baseline_only {
         for (index, mutant) in mutants.into_iter().enumerate() {
-            let selection = selection_for(&baseline, &mutant);
+            let selection = selection_for(&baseline, &mutant, options.granularity);
             let no_coverage = baseline_ok
                 && selection
                     .as_ref()
@@ -2445,6 +2470,41 @@ mod tests {
     }
 
     #[test]
+    fn test_selection_is_per_test_by_default_and_files_is_an_opt_out() {
+        let default = parse_on(true, &["--workers", "2"]).unwrap().unwrap();
+        assert_eq!(default.granularity, oximut_core::Granularity::Test);
+        assert!(default.modes_summary.contains("granularity=test (default)"));
+        let file = parse_on(
+            true,
+            &["--workers", "2", "--test-selection-granularity", "file"],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(file.granularity, oximut_core::Granularity::File);
+        assert!(file.test_selection);
+        assert!(file.modes_summary.contains("granularity=file (explicit)"));
+        let test = parse_on(
+            true,
+            &["--workers", "2", "--test-selection-granularity", "test"],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(test.modes_summary.contains("granularity=test (explicit)"));
+        assert!(
+            parse_on(true, &["--test-selection-granularity", "suite"])
+                .err()
+                .unwrap()
+                .contains("must be file or test")
+        );
+        // Without selection there is nothing to refine.
+        let off = parse_on(true, &["--workers", "2", "--no-test-selection"])
+            .unwrap()
+            .unwrap();
+        assert!(!off.modes_summary.contains("granularity"));
+        assert!(HELP.contains("--test-selection-granularity"));
+    }
+
+    #[test]
     fn fast_modes_are_the_defaults_and_each_has_an_opt_out() {
         let default = parse_on(true, &["--workers", "2"]).unwrap().unwrap();
         assert_eq!(default.execution, Execution::Persistent);
@@ -2703,6 +2763,7 @@ mod tests {
                 id: "t".into(),
                 file: file.to_string_lossy().into_owned(),
                 name: "test".into(),
+                duration_ms: None,
             }],
             hits: vec![
                 Hit {
