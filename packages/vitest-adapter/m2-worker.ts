@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { normalizePath } from 'vite';
 import { createVitest, type Reporter, version } from 'vitest/node';
 import { attachBaselineEvidence } from './baseline-evidence.ts';
+import { semiSpaceArgs } from './heap-flags.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
 import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
 import {
@@ -193,9 +194,14 @@ async function command(name: string, args: Request): Promise<unknown> {
     // compile cache (CLI-provided per-run directory). Forks are stopped by
     // signal, so a fork-only preload flushes the cache on Vitest's stop
     // request. V8 validates cached code against source and flags.
-    if (getCompileCacheDir())
-      for (const project of vitest.projects)
-        project.config.execArgv = [...project.config.execArgv, '--require', compileCacheFlush];
+    // Every worker of every project (the zygote is keyed by its arguments) runs with the same
+    // bounded young generation (heap-flags.ts).
+    for (const project of vitest.projects)
+      project.config.execArgv = [
+        ...project.config.execArgv,
+        ...semiSpaceArgs(project.config.execArgv),
+        ...(getCompileCacheDir() ? ['--require', compileCacheFlush] : []),
+      ];
     if (
       vitest.projects.length !== 1 ||
       vitest.projects.some(
