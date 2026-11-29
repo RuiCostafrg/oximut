@@ -1,4 +1,21 @@
-# Install from source
+# Install
+
+## npm
+
+On Ubuntu 24.04 x86-64 with glibc, Node 26.3.1 and Python 3.11 or newer on
+PATH, install the prebuilt package into the project you want to mutation-test:
+
+```sh
+npm install --save-dev @lotinha/oximut
+npx oximut --help
+```
+
+npm does not accept the unscoped name `oximut` (it is too similar to an
+existing package), so the package is published as `@lotinha/oximut`. The
+command is still `oximut`. The package carries the validated release prefix
+described in [npm packaging](npm-packaging.md).
+
+## From source
 
 Oximut supports source checkout installation. See the
 [1.0.0 release notes](release-notes-1.0.0.md) for the release channels and
