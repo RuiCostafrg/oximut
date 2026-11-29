@@ -236,3 +236,4 @@ reaped child subtrees once. Report native versus emulated hosts explicitly.
 ## Performance gate
 
 `perf_gate.py` and `perf_gate_rules.py` back the `perf-gate` CI check, which fails a change that makes wall time, CPU time or peak memory worse than its base commit; see [docs/perf-gate.md](../docs/perf-gate.md). Tolerances live in `perf-gate.json`.
+<!-- perf-gate noise run 1: no code change -->
