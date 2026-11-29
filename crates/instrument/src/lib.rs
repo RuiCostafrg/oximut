@@ -1,5 +1,5 @@
 //! AST-based single-edit mutation generation. Inactive instrumentation is identity.
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
@@ -26,13 +26,67 @@ pub struct Generated {
 pub type Families = BTreeSet<String>;
 
 pub const ARITHMETIC: &str = "arithmetic";
+pub const ARRAY: &str = "array-declaration";
+pub const ARROW: &str = "arrow-function";
 pub const ASSIGNMENT: &str = "assignment-operator";
+pub const BLOCK: &str = "block-statement";
 pub const BOOLEAN: &str = "boolean-literal";
 pub const COMPARISON: &str = "comparison-boundary";
+pub const CONDITIONAL: &str = "conditional-expression";
 pub const EQUALITY: &str = "equality-operator";
 pub const LOGICAL: &str = "logical-operator";
+pub const METHOD: &str = "method-expression";
+pub const OBJECT: &str = "object-literal";
+pub const OPTIONAL: &str = "optional-chaining";
+pub const STRING: &str = "string-literal";
 pub const UNARY: &str = "unary-operator";
 pub const UPDATE: &str = "update-operator";
+
+/// What replaces an empty string (StrykerJS: `"Stryker was here!"`) and an empty
+/// array (`["Stryker was here"]`), so that "the value is still empty" is a mutant.
+const EMPTY_STRING: &str = "\"Oximut was here!\"";
+const EMPTY_TEMPLATE: &str = "`Oximut was here!`";
+const EMPTY_ARRAY: &str = "[\"Oximut was here\"]";
+
+/// StrykerJS's MethodExpression table: a method call is replaced by its opposite
+/// (`Some`) or removed, leaving the receiver (`None`).
+const METHOD_RULES: &[(&str, Option<&str>)] = &[
+    ("charAt", None),
+    ("endsWith", Some("startsWith")),
+    ("every", Some("some")),
+    ("filter", None),
+    ("max", Some("min")),
+    ("min", Some("max")),
+    ("reverse", None),
+    ("setDate", Some("setTime")),
+    ("setFullYear", Some("setMonth")),
+    ("setHours", Some("setMinutes")),
+    ("setMilliseconds", Some("setSeconds")),
+    ("setMinutes", Some("setHours")),
+    ("setMonth", Some("setFullYear")),
+    ("setSeconds", Some("setMilliseconds")),
+    ("setTime", Some("setDate")),
+    ("setUTCDate", Some("setTime")),
+    ("setUTCFullYear", Some("setUTCMonth")),
+    ("setUTCHours", Some("setUTCMinutes")),
+    ("setUTCMilliseconds", Some("setUTCSeconds")),
+    ("setUTCMinutes", Some("setUTCHours")),
+    ("setUTCMonth", Some("setUTCFullYear")),
+    ("setUTCSeconds", Some("setUTCMilliseconds")),
+    ("slice", None),
+    ("some", Some("every")),
+    ("sort", None),
+    ("startsWith", Some("endsWith")),
+    ("substr", None),
+    ("substring", None),
+    ("toLocaleLowerCase", Some("toLocaleUpperCase")),
+    ("toLocaleUpperCase", Some("toLocaleLowerCase")),
+    ("toLowerCase", Some("toUpperCase")),
+    ("toUpperCase", Some("toLowerCase")),
+    ("trim", None),
+    ("trimEnd", Some("trimStart")),
+    ("trimStart", Some("trimEnd")),
+];
 
 /// One token-level rewrite: the family it belongs to, the token the AST says is
 /// there, and its replacement. An operator may carry several rules (`<` has a
@@ -109,9 +163,20 @@ fn assignment_rules(operator: AssignmentOperator) -> &'static [Rule] {
     }
 }
 
+/// What an edit replaces, which decides how a shared module switches it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    /// A statement list (`span == expression`): the switch runs it or skips it
+    /// (`if (active) {} else { .. }`), since a statement cannot sit in a ternary.
+    Statements,
+    /// Text inside an expression, which the switch wraps as a whole.
+    Expression,
+}
+
 struct Edit {
     span: Span,
     expression: Span,
+    kind: Kind,
     operator: &'static str,
     replacement: &'static str,
     load_time: bool,
@@ -159,6 +224,22 @@ impl Grouping {
 }
 
 impl Edit {
+    /// Edits of the first eight families come first among edits of one span, so a
+    /// newer family never takes the place of an older mutant that yields the
+    /// same file.
+    fn rank(&self) -> u8 {
+        u8::from(!matches!(
+            self.operator,
+            ARITHMETIC | ASSIGNMENT | BOOLEAN | COMPARISON | EQUALITY | LOGICAL | UNARY | UPDATE
+        ))
+    }
+
+    /// Whether `inner` lies in the text this edit replaces: it is gone from the
+    /// mutated program, so the mutated branch of a switch must not carry it.
+    fn covers(&self, inner: &Edit) -> bool {
+        self.span.start <= inner.expression.start && inner.expression.end <= self.span.end
+    }
+
     /// The edit a generated mutant came from. A mutant id hashes exactly these
     /// four fields, so they are unique per edit (two edits may share a span).
     fn produced(&self, mutant: &Mutant) -> bool {
@@ -182,6 +263,23 @@ struct Collector<'s> {
     deferred_bodies: std::collections::HashSet<(u32, u32)>,
     /// Enclosing logical expressions: operator and the spans of both operands.
     logical_frames: Vec<(LogicalOperator, Span, Span)>,
+    /// Start offsets of string and template literals that are not values to
+    /// mutate: module specifiers, `require` arguments, tagged templates, ..
+    skip_strings: std::collections::HashSet<u32>,
+    /// Start offsets of function bodies whose statements must stay.
+    skip_blocks: std::collections::HashSet<u32>,
+    /// Spans of expressions a switch must not wrap in parentheses because the
+    /// surrounding syntax reads them as references: the operand of `delete` and
+    /// the callee of a call (`(a?.b)()` keeps `this`).
+    no_wrap: std::collections::HashSet<(u32, u32)>,
+    /// Every element of an optional chain, by span, and the whole chain it
+    /// belongs to. A chain short-circuits as one unit, so edits to any of its
+    /// elements are switched around the chain, never around one element.
+    chain_spines: std::collections::HashMap<(u32, u32), Span>,
+    /// Spans of expressions that are the test of an `if` or a loop.
+    test_spans: std::collections::HashSet<(u32, u32)>,
+    /// The operator of the logical expression an expression is a direct operand of.
+    logical_parents: std::collections::HashMap<(u32, u32), LogicalOperator>,
 }
 
 /// Look through parentheses and TypeScript-only wrappers to the expression that
@@ -207,6 +305,26 @@ fn function_span(expression: &Expression<'_>) -> Option<(u32, u32)> {
     }
 }
 
+impl<'s> Collector<'s> {
+    fn new(source: &'s str, families: &'s Families) -> Self {
+        Collector {
+            source,
+            families,
+            edits: vec![],
+            diagnostics: vec![],
+            deferred: 0,
+            deferred_bodies: Default::default(),
+            logical_frames: vec![],
+            skip_strings: Default::default(),
+            skip_blocks: Default::default(),
+            no_wrap: Default::default(),
+            chain_spines: Default::default(),
+            test_spans: Default::default(),
+            logical_parents: Default::default(),
+        }
+    }
+}
+
 impl Collector<'_> {
     /// Record that this value, when it is a function expression or arrow, is
     /// only created here and called later.
@@ -225,6 +343,219 @@ impl Collector<'_> {
 
     fn selects(&self, family: &str) -> bool {
         self.families.is_empty() || self.families.contains(family)
+    }
+
+    /// An edit that swaps `span` for `replacement` inside `expression`, which a
+    /// shared module wraps as a whole.
+    fn replace(
+        &mut self,
+        family: &'static str,
+        span: Span,
+        expression: Span,
+        replacement: &'static str,
+    ) {
+        if !self.selects(family) {
+            return;
+        }
+        self.edits.push(Edit {
+            span,
+            expression,
+            kind: Kind::Expression,
+            operator: family,
+            replacement,
+            load_time: self.deferred == 0,
+            wrap: vec![],
+        });
+    }
+
+    /// An edit that removes a run of statements.
+    fn remove_statements(&mut self, family: &'static str, statements: &[Statement<'_>]) {
+        let (Some(first), Some(last)) = (statements.first(), statements.last()) else {
+            return;
+        };
+        if !self.selects(family) {
+            return;
+        }
+        let span = Span::new(first.span().start, last.span().end);
+        self.edits.push(Edit {
+            span,
+            expression: span,
+            kind: Kind::Statements,
+            operator: family,
+            replacement: "",
+            load_time: self.deferred == 0,
+            wrap: vec![],
+        });
+    }
+
+    /// The span a switch wraps for an edit to `element`: the whole optional
+    /// chain when the element belongs to one. `None` when the syntax around it
+    /// cannot take parentheses.
+    fn wrapped(&mut self, element: Span, edit: Span) -> Option<Span> {
+        let expression = self
+            .chain_spines
+            .get(&(element.start, element.end))
+            .copied()
+            .unwrap_or(element);
+        if self.no_wrap.contains(&(expression.start, expression.end)) {
+            self.exclude(edit, "syntax around it reads the expression as a reference");
+            return None;
+        }
+        Some(expression)
+    }
+
+    /// Keep this operand a reference when it is an optional chain:
+    /// `delete (a?.b)` and `(a?.b)()` mean something else once a switch makes the
+    /// chain the value of a conditional expression.
+    fn keep_reference(&mut self, operand: &Expression<'_>) {
+        if let Expression::ChainExpression(chain) = operand.without_parentheses() {
+            self.no_wrap.insert((chain.span.start, chain.span.end));
+        }
+    }
+
+    /// Edit one element of an optional chain: drop the `?.` after `object_end`.
+    fn optional_chain(
+        &mut self,
+        element: Span,
+        object_end: u32,
+        next: u32,
+        replacement: &'static str,
+    ) {
+        if !self.selects(OPTIONAL) {
+            return;
+        }
+        let Some(offset) = self
+            .source
+            .get(object_end as usize..next as usize)
+            .and_then(leading_token_offset)
+        else {
+            self.exclude(
+                element,
+                "optional chaining token could not be located safely",
+            );
+            return;
+        };
+        let at = object_end + offset as u32;
+        let Some(expression) = self.wrapped(element, element) else {
+            return;
+        };
+        self.replace(OPTIONAL, Span::new(at, at + 2), expression, replacement);
+    }
+
+    /// The test of an `if` or a loop becomes a constant, as in StrykerJS: an `if`
+    /// test both ways, a loop test only `false`.
+    fn condition(&mut self, test: &Expression<'_>, loop_test: bool) {
+        let inner = test.without_parentheses();
+        let span = inner.span();
+        self.test_spans.insert((span.start, span.end));
+        let constant = match inner {
+            Expression::BooleanLiteral(literal) => Some(literal.value),
+            _ => None,
+        };
+        let outcomes: &[(&'static str, bool)] = if loop_test {
+            &[("false", false)]
+        } else {
+            &[("true", true), ("false", false)]
+        };
+        for &(text, value) in outcomes {
+            if constant != Some(value)
+                && let Some(expression) = self.wrapped(span, span)
+            {
+                self.replace(CONDITIONAL, span, expression, text);
+            }
+        }
+    }
+
+    /// StrykerJS replaces every comparison and `&&`/`||` with a constant, apart
+    /// from the constant that would repeat what its logical parent already does.
+    fn boolean_expression(&mut self, span: Span) {
+        if self.test_spans.contains(&(span.start, span.end)) {
+            return;
+        }
+        let outcomes: &[&'static str] = match self.logical_parents.get(&(span.start, span.end)) {
+            Some(LogicalOperator::Or) => &["false"],
+            Some(LogicalOperator::And) => &["true"],
+            _ => &["true", "false"],
+        };
+        for &text in outcomes {
+            self.replace(CONDITIONAL, span, span, text);
+        }
+    }
+
+    /// `Array(a, b)` loses its arguments, `Array()` gains an empty array.
+    fn array_constructor(
+        &mut self,
+        call: Span,
+        callee: &Expression<'_>,
+        arguments: &[Argument<'_>],
+    ) {
+        if !self.selects(ARRAY) || !matches!(callee, Expression::Identifier(c) if c.name == "Array")
+        {
+            return;
+        }
+        let close = call.end.saturating_sub(1);
+        if self.source.as_bytes().get(close as usize) != Some(&b')') {
+            return;
+        }
+        let Some(expression) = self.wrapped(call, call) else {
+            return;
+        };
+        match arguments.first() {
+            Some(first) => {
+                let span = Span::new(first.span().start, close);
+                self.replace(ARRAY, span, expression, "");
+            }
+            None => self.replace(ARRAY, Span::new(close, close), expression, "[]"),
+        }
+    }
+
+    /// StrykerJS's MethodExpression: `s.toLowerCase()` calls the opposite
+    /// method, `s.trim()` is just `s`.
+    fn method_expression(&mut self, call: &CallExpression<'_>) {
+        if !self.selects(METHOD) {
+            return;
+        }
+        let Expression::StaticMemberExpression(member) = &call.callee else {
+            return;
+        };
+        let name = member.property.name.as_str();
+        let Some((_, rule)) = METHOD_RULES
+            .iter()
+            .find(|(candidate, _)| *candidate == name)
+        else {
+            return;
+        };
+        let Some(expression) = self.wrapped(call.span, call.span) else {
+            return;
+        };
+        match rule {
+            Some(opposite) => {
+                // An identifier with escapes would not read as the method name.
+                if self
+                    .source
+                    .get(member.property.span.start as usize..member.property.span.end as usize)
+                    != Some(name)
+                {
+                    self.exclude(call.span, "method name is not written plainly");
+                    return;
+                }
+                self.replace(METHOD, member.property.span, expression, opposite);
+            }
+            None => {
+                let span = Span::new(member.object.span().end, call.span.end);
+                self.replace(METHOD, span, expression, "");
+            }
+        }
+    }
+
+    /// Mark a literal that must not be mutated.
+    fn keep_literal(&mut self, expression: &Expression<'_>) {
+        if matches!(
+            expression,
+            Expression::StringLiteral(_) | Expression::TemplateLiteral(_)
+        ) {
+            self.skip_strings.insert(expression.span().start);
+        }
     }
 
     /// Apply every selected rule whose token the AST says sits in `gap` (the
@@ -264,6 +595,7 @@ impl Collector<'_> {
             self.edits.push(Edit {
                 span: Span::new(at as u32, (at + original.len()) as u32),
                 expression,
+                kind: Kind::Expression,
                 operator: family,
                 replacement,
                 load_time: self.deferred == 0,
@@ -292,19 +624,30 @@ impl<'a> Visit<'a> for Collector<'_> {
         if !self.selects(BOOLEAN) {
             return;
         }
-        self.edits.push(Edit {
-            span: it.span,
-            expression: it.span,
-            operator: BOOLEAN,
-            replacement: if it.value { "false" } else { "true" },
-            load_time: self.deferred == 0,
-            wrap: vec![],
-        });
+        self.replace(
+            BOOLEAN,
+            it.span,
+            it.span,
+            if it.value { "false" } else { "true" },
+        );
     }
 
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
         let gap = (it.left.span().end, it.right.span().start);
         self.token(binary_rules(it.operator), gap, it.span, None);
+        if matches!(
+            it.operator,
+            BinaryOperator::Equality
+                | BinaryOperator::Inequality
+                | BinaryOperator::StrictEquality
+                | BinaryOperator::StrictInequality
+                | BinaryOperator::LessThan
+                | BinaryOperator::LessEqualThan
+                | BinaryOperator::GreaterThan
+                | BinaryOperator::GreaterEqualThan
+        ) {
+            self.boolean_expression(it.span);
+        }
         walk::walk_binary_expression(self, it);
     }
 
@@ -327,6 +670,14 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .collect(),
         };
         self.token(logical_rules(it.operator), gap, it.span, Some(&grouping));
+        if it.operator != LogicalOperator::Coalesce {
+            self.boolean_expression(it.span);
+        }
+        for operand in [&it.left, &it.right] {
+            let span = operand.without_parentheses().span();
+            self.logical_parents
+                .insert((span.start, span.end), it.operator);
+        }
         self.logical_frames
             .push((it.operator, it.left.span(), it.right.span()));
         walk::walk_logical_expression(self, it);
@@ -336,6 +687,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         let gap = (it.span.start, it.argument.span().start);
         self.token(unary_rules(it.operator), gap, it.span, None);
+        if it.operator == UnaryOperator::Delete {
+            self.keep_reference(&it.argument);
+        }
         walk::walk_unary_expression(self, it);
     }
 
@@ -348,6 +702,231 @@ impl<'a> Visit<'a> for Collector<'_> {
         };
         self.token(update_rules(it.operator), gap, it.span, None);
         walk::walk_update_expression(self, it);
+    }
+
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        if !self.skip_strings.contains(&it.span.start) {
+            let replacement = if it.value.is_empty() {
+                EMPTY_STRING
+            } else {
+                "\"\""
+            };
+            self.replace(STRING, it.span, it.span, replacement);
+        }
+    }
+
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        if !self.skip_strings.contains(&it.span.start) {
+            let empty = it.quasis.len() == 1 && it.quasis[0].value.raw.is_empty();
+            self.replace(
+                STRING,
+                it.span,
+                it.span,
+                if empty { EMPTY_TEMPLATE } else { "``" },
+            );
+        }
+        walk::walk_template_literal(self, it);
+    }
+
+    // A tag receives the template's parts, not a string: parenthesizing the
+    // template in a switch would call the tag with a plain value instead.
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.skip_strings.insert(it.quasi.span.start);
+        self.keep_reference(&it.tag);
+        walk::walk_tagged_template_expression(self, it);
+    }
+
+    // Quoted keys name properties; they are not values.
+    fn visit_property_key(&mut self, it: &PropertyKey<'a>) {
+        if !matches!(
+            it,
+            PropertyKey::StringLiteral(_) | PropertyKey::TemplateLiteral(_)
+        ) {
+            walk::walk_property_key(self, it);
+        }
+    }
+
+    // `"use strict"` and its kin are not values either.
+    fn visit_directive(&mut self, _: &Directive<'a>) {}
+
+    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        if let Expression::StringLiteral(literal) = &it.expression {
+            self.skip_strings.insert(literal.span.start);
+        }
+        walk::walk_expression_statement(self, it);
+    }
+
+    // Module specifiers and the names they bind carry no mutable values.
+    fn visit_import_declaration(&mut self, _: &ImportDeclaration<'a>) {}
+
+    fn visit_export_all_declaration(&mut self, _: &ExportAllDeclaration<'a>) {}
+
+    fn visit_export_named_declaration(&mut self, _: &ExportNamedDeclaration<'a>) {}
+
+    fn visit_export_from_declaration(&mut self, _: &ExportFromDeclaration<'a>) {}
+
+    fn visit_ts_import_equals_declaration(&mut self, _: &TSImportEqualsDeclaration<'a>) {}
+
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        self.keep_literal(&it.source);
+        walk::walk_import_expression(self, it);
+    }
+
+    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
+        if let Some(JSXAttributeValue::StringLiteral(literal)) = &it.value {
+            self.skip_strings.insert(literal.span.start);
+        }
+        walk::walk_jsx_attribute(self, it);
+    }
+
+    fn visit_array_expression(&mut self, it: &ArrayExpression<'a>) {
+        let replacement = if it.elements.is_empty() {
+            EMPTY_ARRAY
+        } else {
+            "[]"
+        };
+        self.replace(ARRAY, it.span, it.span, replacement);
+        walk::walk_array_expression(self, it);
+    }
+
+    fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {
+        if !it.properties.is_empty() {
+            self.replace(OBJECT, it.span, it.span, "{}");
+        }
+        walk::walk_object_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        self.keep_reference(&it.callee);
+        self.array_constructor(it.span, &it.callee, &it.arguments);
+        walk::walk_new_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if matches!(&it.callee, Expression::Identifier(c) if matches!(c.name.as_str(), "require" | "Symbol"))
+        {
+            for argument in &it.arguments {
+                if let Some(expression) = argument.as_expression() {
+                    self.keep_literal(expression);
+                }
+            }
+        }
+        self.keep_reference(&it.callee);
+        if it.optional {
+            let next = it
+                .type_arguments
+                .as_ref()
+                .map(|arguments| arguments.span.start)
+                .or_else(|| it.arguments.first().map(|argument| argument.span().start))
+                .unwrap_or(it.span.end);
+            self.optional_chain(it.span, it.callee.span().end, next, "");
+        } else {
+            self.array_constructor(it.span, &it.callee, &it.arguments);
+        }
+        self.method_expression(it);
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_chain_expression(&mut self, it: &ChainExpression<'a>) {
+        let (span, mut next) = match &it.expression {
+            ChainElement::CallExpression(call) => (call.span, Some(&call.callee)),
+            ChainElement::TSNonNullExpression(inner) => (inner.span, Some(&inner.expression)),
+            ChainElement::StaticMemberExpression(member) => (member.span, Some(&member.object)),
+            ChainElement::ComputedMemberExpression(member) => (member.span, Some(&member.object)),
+            ChainElement::PrivateFieldExpression(member) => (member.span, Some(&member.object)),
+        };
+        self.chain_spines.insert((span.start, span.end), it.span);
+        while let Some(expression) = next.take() {
+            next = match expression {
+                Expression::CallExpression(call) => Some(&call.callee),
+                Expression::TSNonNullExpression(inner) => Some(&inner.expression),
+                Expression::StaticMemberExpression(member) => Some(&member.object),
+                Expression::ComputedMemberExpression(member) => Some(&member.object),
+                Expression::PrivateFieldExpression(member) => Some(&member.object),
+                _ => None,
+            };
+            if next.is_some() {
+                let span = expression.span();
+                self.chain_spines.insert((span.start, span.end), it.span);
+            }
+        }
+        walk::walk_chain_expression(self, it);
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if it.optional {
+            let (end, next) = (it.object.span().end, it.property.span.start);
+            self.optional_chain(it.span, end, next, ".");
+        }
+        walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_private_field_expression(&mut self, it: &PrivateFieldExpression<'a>) {
+        if it.optional {
+            let (end, next) = (it.object.span().end, it.field.span.start);
+            self.optional_chain(it.span, end, next, ".");
+        }
+        walk::walk_private_field_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        if it.optional {
+            let (end, next) = (it.object.span().end, it.expression.span().start);
+            self.optional_chain(it.span, end, next, "");
+        }
+        walk::walk_computed_member_expression(self, it);
+    }
+
+    fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
+        self.condition(&it.test, false);
+        walk::walk_if_statement(self, it);
+    }
+
+    fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
+        self.condition(&it.test, true);
+        walk::walk_while_statement(self, it);
+    }
+
+    fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
+        self.condition(&it.test, true);
+        walk::walk_do_while_statement(self, it);
+    }
+
+    fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+        if let Some(test) = &it.test {
+            self.condition(test, true);
+        }
+        walk::walk_for_statement(self, it);
+    }
+
+    // A case that does something falls through instead. Declarations stay: they
+    // are scoped to the whole `switch`, and a switch cannot keep them in a block.
+    fn visit_switch_case(&mut self, it: &SwitchCase<'a>) {
+        let declares = it.consequent.iter().any(|statement| match statement {
+            Statement::VariableDeclaration(declaration) => {
+                declaration.kind != VariableDeclarationKind::Var
+            }
+            Statement::FunctionDeclaration(_) | Statement::ClassDeclaration(_) => true,
+            _ => false,
+        });
+        if declares {
+            self.exclude(it.span, "case declares names for the whole switch");
+        } else {
+            self.remove_statements(CONDITIONAL, &it.consequent);
+        }
+        walk::walk_switch_case(self, it);
+    }
+
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+        self.remove_statements(BLOCK, &it.body);
+        walk::walk_block_statement(self, it);
+    }
+
+    fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+        if !self.skip_blocks.contains(&it.span.start) {
+            self.remove_statements(BLOCK, &it.statements);
+        }
+        walk::walk_function_body(self, it);
     }
 
     // Literal booleans in type positions are not runtime expressions.
@@ -380,6 +959,13 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         let deferred = self.deferred_bodies.contains(&(it.span.start, it.span.end));
         self.deferred += usize::from(deferred);
+        // `() => x` returns nothing instead (StrykerJS replaces the whole arrow;
+        // keeping the parameters leaves their defaults and patterns running).
+        if let Some(body) = it.body.as_expression()
+            && !matches!(body.without_parentheses(), Expression::Identifier(id) if id.name == "undefined")
+        {
+            self.replace(ARROW, body.span(), body.span(), "undefined");
+        }
         walk::walk_arrow_function_expression(self, it);
         self.deferred -= usize::from(deferred);
     }
@@ -408,6 +994,7 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'a>) {
         if let Some(expression) = it.declaration.as_expression() {
+            self.keep_literal(expression);
             self.defer_body(expression);
         }
         walk::walk_export_default_declaration(self, it);
@@ -446,6 +1033,13 @@ impl<'a> Visit<'a> for Collector<'_> {
             // Methods, accessors and constructors run when called or constructed.
             self.deferred_bodies
                 .insert((it.value.span.start, it.value.span.end));
+            // A derived constructor without its `super()` call throws when built.
+            if it.kind == MethodDefinitionKind::Constructor
+                && let Some(body) = &it.value.body
+                && calls_super(body)
+            {
+                self.skip_blocks.insert(body.span.start);
+            }
             walk::walk_method_definition(self, it);
         }
     }
@@ -473,6 +1067,39 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_decorator(&mut self, it: &Decorator<'a>) {
         self.exclude(it.span, "decorator expressions are unsupported in M1");
     }
+}
+
+/// Whether a function body contains a `super(..)` call.
+fn calls_super(body: &FunctionBody<'_>) -> bool {
+    struct Super(bool);
+    impl<'a> Visit<'a> for Super {
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            self.0 |= matches!(it.callee, Expression::Super(_));
+            walk::walk_call_expression(self, it);
+        }
+    }
+    let mut found = Super(false);
+    found.visit_function_body(body);
+    found.0
+}
+
+/// Offset of the `?.` that opens `gap`, after comments and whitespace; what
+/// follows it (`[`, `(`, a name) is not looked at.
+fn leading_token_offset(gap: &str) -> Option<usize> {
+    let mut offset = 0;
+    while offset < gap.len() {
+        let rest = &gap[offset..];
+        if rest.starts_with("/*") {
+            offset += rest.find("*/")? + 2;
+        } else if rest.starts_with("//") {
+            offset += rest.find(['\n', '\r', '\u{2028}', '\u{2029}'])?;
+        } else if let Some(ch) = rest.chars().next().filter(|ch| ch.is_whitespace()) {
+            offset += ch.len_utf8();
+        } else {
+            return rest.starts_with("?.").then_some(offset);
+        }
+    }
+    None
 }
 
 /// Offset of `token` in the source between two operands, skipping comments and
@@ -553,19 +1180,11 @@ pub fn generate(
             diagnostics: vec!["excluded declaration file".into()],
         });
     }
-    let mut collector = Collector {
-        source,
-        families,
-        edits: vec![],
-        diagnostics: vec![],
-        deferred: 0,
-        deferred_bodies: Default::default(),
-        logical_frames: vec![],
-    };
+    let mut collector = Collector::new(source, families);
     collector.visit_program(&parsed.program);
     collector
         .edits
-        .sort_by_key(|edit| (edit.span.start, edit.span.end));
+        .sort_by_key(|edit| (edit.span.start, edit.span.end, edit.rank()));
     let file = path.to_string_lossy().into_owned();
     let normalized_identity = identity.replace('\\', "/");
     let mut mutants = vec![];
@@ -597,6 +1216,12 @@ pub fn generate(
             })
             .collect::<String>();
         let (code, origins) = edited_code(source, &edit);
+        if code == source {
+            collector.diagnostics.push(format!(
+                "excluded {id}: the replacement leaves the file unchanged"
+            ));
+            continue;
+        }
         // Reparse replacements: grammar-invalid transformations never reach Vitest.
         let transformed = Parser::new(&allocator, &code, source_type).parse();
         if transformed.fatal_error || !transformed.diagnostics.is_empty() {
@@ -624,8 +1249,8 @@ pub fn generate(
                 start: position(source, start),
                 end: position(source, end),
             },
-            map: mapped_code(&file, source, &code, &origins),
-            code,
+            map: mapped_code(&file, source, &code, &origins).into(),
+            code: code.into(),
             load_time: edit.load_time,
         });
     }
@@ -643,7 +1268,7 @@ pub fn identity_module(path: &Path, source: &str) -> oximut_core::Mutation {
     let origins: Vec<usize> = (0..source.len()).collect();
     oximut_core::Mutation {
         id: "__oximut_resident__".into(),
-        map: mapped_code(&file, source, source, &origins),
+        map: mapped_code(&file, source, source, &origins).into(),
         file,
         code: source.into(),
     }
@@ -713,29 +1338,25 @@ fn switch(
         return Ok((generated, Switch::Static));
     }
     let global_conflict = (probes && source.contains(PROBE_HOOK)).then_some("probe-reserved-name");
-    let mut collector = Collector {
-        source,
-        families,
-        edits: vec![],
-        diagnostics: vec![],
-        deferred: 0,
-        deferred_bodies: Default::default(),
-        logical_frames: vec![],
-    };
+    let mut collector = Collector::new(source, families);
     collector.visit_program(&parsed.program);
-    // The M1 generator may reject a replacement; retain exactly its candidates.
-    let edits: Vec<_> = collector
-        .edits
+    // The M1 generator may reject a replacement; retain exactly its candidates,
+    // in the order the mutants are listed (the order `generate_probes` uses).
+    let edits: Vec<_> = generated
+        .mutants
         .iter()
-        .filter_map(|edit| {
-            generated
-                .mutants
+        .filter_map(|mutant| {
+            collector
+                .edits
                 .iter()
-                .find(|m| edit.produced(m))
-                .map(|m| (edit, m.id.as_str()))
+                .find(|edit| edit.produced(mutant))
+                .map(|edit| (edit, mutant.id.as_str()))
         })
         .collect();
     // Branch duplication is exponential in nesting depth. Bound it before rendering.
+    // An edit that replaces everything inside it leaves one copy of what it
+    // encloses; only edits of a token (or other part) of their expression
+    // duplicate that expression's operands, once per alternative.
     let depth = edits
         .iter()
         .map(|(edit, _)| {
@@ -744,6 +1365,7 @@ fn switch(
                 .filter(|(outer, _)| {
                     outer.expression.start <= edit.expression.start
                         && outer.expression.end >= edit.expression.end
+                        && (std::ptr::eq(*outer, *edit) || !outer.covers(edit))
                 })
                 .count()
         })
@@ -772,13 +1394,28 @@ fn switch(
             self.origins.extend(start..end);
         }
     }
+    /// What a branch of a switch leaves out: the edits already switched around it
+    /// and whatever text its replacement removes.
+    #[derive(Clone, Copy)]
+    enum Skip {
+        Edit(usize),
+        Within(Span),
+    }
+    fn skipped(skip: &[Skip], index: usize, edit: &Edit) -> bool {
+        skip.iter().any(|skip| match skip {
+            Skip::Edit(skipped) => *skipped == index,
+            Skip::Within(span) => {
+                span.start <= edit.expression.start && edit.expression.end <= span.end
+            }
+        })
+    }
     #[allow(clippy::too_many_arguments)]
     fn render(
         source: &str,
         start: usize,
         end: usize,
         edits: &[(&Edit, &str)],
-        skip: &[usize],
+        skip: &[Skip],
         replacement: Option<&Edit>,
         probes: bool,
         output: &mut Output,
@@ -789,7 +1426,7 @@ fn switch(
                 .iter()
                 .enumerate()
                 .filter(|(index, (edit, _))| {
-                    !skip.contains(index)
+                    !skipped(skip, *index, edit)
                         && edit.expression.start as usize >= cursor
                         && edit.expression.end as usize <= end
                 })
@@ -797,6 +1434,7 @@ fn switch(
                     (
                         edit.expression.start,
                         std::cmp::Reverse(edit.expression.end),
+                        edit.kind,
                     )
                 });
             let stop = next.map_or(end, |(_, (edit, _))| edit.expression.start as usize);
@@ -820,18 +1458,45 @@ fn switch(
                 .iter()
                 .enumerate()
                 .filter(|(index, (edit, _))| {
-                    !skip.contains(index)
+                    !skipped(skip, *index, edit)
                         && edit.expression.start == leader.expression.start
                         && edit.expression.end == leader.expression.end
+                        && edit.kind == leader.kind
                 })
                 .map(|(index, _)| index)
                 .collect();
             debug_assert!(group.contains(&first));
-            let nested: Vec<usize> = skip.iter().chain(&group).copied().collect();
+            let nested: Vec<Skip> = skip
+                .iter()
+                .copied()
+                .chain(group.iter().map(|index| Skip::Edit(*index)))
+                .collect();
+            if leader.kind == Kind::Statements {
+                // A run of statements cannot sit in a ternary: guard it with an
+                // `if` instead. The mutated branch is the empty one.
+                for &index in &group {
+                    let id = edits[index].1;
+                    output.insert(&format!("if ({ACTIVE_MUTANT} === \"{id}\") {{}} else "), a);
+                }
+                output.insert("{ ", a);
+                if probes {
+                    for &index in &group {
+                        let id = edits[index].1;
+                        output.insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"); "), a);
+                    }
+                }
+                render(source, a, b, edits, &nested, None, probes, output);
+                output.insert(" }", b);
+                cursor = b;
+                continue;
+            }
             for &index in &group {
                 let (edit, id) = edits[index];
+                // What this alternative replaces is not in its program.
+                let mut gone = nested.clone();
+                gone.push(Skip::Within(edit.span));
                 output.insert(&format!("({ACTIVE_MUTANT} === \"{id}\" ? ("), a);
-                render(source, a, b, edits, &nested, Some(edit), probes, output);
+                render(source, a, b, edits, &gone, Some(edit), probes, output);
                 output.insert(") : (", a);
             }
             // The probes precede the original operands, exactly as in
@@ -884,16 +1549,17 @@ fn switch(
         return Ok((generated, Switch::Static));
     };
     let file = path.to_string_lossy().into_owned();
-    let map = mapped_code(&file, source, &output.code, &output.origins);
+    let map = Arc::new(mapped_code(&file, source, &output.code, &output.origins));
+    let code: Arc<str> = output.code.into();
     for mutant in &mut generated.mutants {
-        mutant.code.clone_from(&output.code);
-        mutant.map.clone_from(&map);
+        mutant.code = Arc::clone(&code);
+        mutant.map = Arc::clone(&map);
     }
     let switched = if probed {
         Switch::Probed(oximut_core::Mutation {
             id: "__oximut_probes__".into(),
             file,
-            code: output.code,
+            code,
             map,
         })
     } else {
@@ -1060,24 +1726,24 @@ pub fn generate_probes(
     if let Some(reason) = probe_conflict(&parsed.program, source) {
         return Err(reason.into());
     }
-    let mut collector = Collector {
-        source,
-        families,
-        edits: vec![],
-        diagnostics: vec![],
-        deferred: 0,
-        deferred_bodies: Default::default(),
-        logical_frames: vec![],
-    };
+    let mut collector = Collector::new(source, families);
     collector.visit_program(&parsed.program);
     let mut opens = std::collections::BTreeMap::<usize, Vec<(usize, String)>>::new();
     let mut closes = std::collections::BTreeMap::<usize, usize>::new();
+    let mut statements = std::collections::BTreeMap::<usize, Vec<String>>::new();
     for mutant in &generated.mutants {
         let edit = collector
             .edits
             .iter()
             .find(|edit| edit.produced(mutant))
             .ok_or("missing probe expression")?;
+        if edit.kind == Kind::Statements {
+            statements
+                .entry(edit.span.start as usize)
+                .or_default()
+                .push(mutant.id.clone());
+            continue;
+        }
         opens
             .entry(edit.expression.start as usize)
             .or_default()
@@ -1097,6 +1763,9 @@ pub fn generate_probes(
         if let Some(count) = closes.get(&offset) {
             insert(&"))".repeat(*count));
         }
+        for id in statements.get(&offset).into_iter().flatten() {
+            insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"); "));
+        }
         if let Some(entries) = opens.get(&offset) {
             for (_, id) in entries {
                 insert(&format!("(globalThis.__oximut_m3_hit__?.(\"{id}\"), ("));
@@ -1115,8 +1784,8 @@ pub fn generate_probes(
     Ok(oximut_core::Mutation {
         id: "__oximut_probes__".into(),
         file: path.to_string_lossy().into_owned(),
-        map: mapped_code(&path.to_string_lossy(), source, &code, &origins),
-        code,
+        map: mapped_code(&path.to_string_lossy(), source, &code, &origins).into(),
+        code: code.into(),
     })
 }
 
@@ -1450,7 +2119,10 @@ mod tests {
         let source = "const a = true; const b = x /* < true */ < /* false */ y; const c = 1+2-3*4/5; // false";
         let result = mutations(source);
         assert_eq!(result.mutants.len(), 6);
-        assert_eq!(result.mutants[0].code, source.replacen("true", "false", 1));
+        assert_eq!(
+            result.mutants[0].code.as_ref(),
+            source.replacen("true", "false", 1)
+        );
         assert!(
             result.mutants[1]
                 .code
@@ -1615,7 +2287,10 @@ await run();
     fn switching_falls_back_for_shadowed_process_and_large_expansion() {
         let source = "function f(process) { return true; }";
         let result = generate_switched("a.ts", Path::new("a.ts"), source).unwrap();
-        assert_eq!(result.mutants[0].code, source.replace("true", "false"));
+        assert_eq!(
+            result.mutants[0].code.as_ref(),
+            source.replace("true", "false")
+        );
         assert!(
             result
                 .diagnostics
@@ -1736,7 +2411,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
                 .iter()
                 .any(|d| d.contains("switching fallback"))
         );
-        assert_eq!(generated.mutants[0].code, source.replace('+', "-"));
+        assert_eq!(generated.mutants[0].code.as_ref(), source.replace('+', "-"));
         assert_eq!(
             coverage.unwrap().code,
             generate_probes("src/a.ts", path, source).unwrap().code
@@ -1745,7 +2420,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
         let (generated, coverage) =
             generate_switched_probed("src/a.ts", path, "export const x = 1;").unwrap();
         assert!(generated.mutants.is_empty());
-        assert_eq!(coverage.unwrap().code, "export const x = 1;");
+        assert_eq!(coverage.unwrap().code.as_ref(), "export const x = 1;");
     }
 
     #[test]
@@ -1868,7 +2543,10 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
                 .iter()
                 .any(|d| d.contains("switching fallback") && d.contains("with statement"))
         );
-        assert_eq!(generated.mutants[0].code, source.replacen('+', "-", 1));
+        assert_eq!(
+            generated.mutants[0].code.as_ref(),
+            source.replacen('+', "-", 1)
+        );
         assert_eq!(coverage.unwrap_err(), "probe-globalThis-conflict");
         assert_eq!(
             generate_probes("src/a.js", path, source).unwrap_err(),
@@ -1942,8 +2620,23 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
     }
     // ---- operator families -------------------------------------------------
 
-    const ALL_FAMILIES: [&str; 8] = [
-        ARITHMETIC, ASSIGNMENT, BOOLEAN, COMPARISON, EQUALITY, LOGICAL, UNARY, UPDATE,
+    const ALL_FAMILIES: [&str; 16] = [
+        ARITHMETIC,
+        ARRAY,
+        ARROW,
+        ASSIGNMENT,
+        BLOCK,
+        BOOLEAN,
+        COMPARISON,
+        CONDITIONAL,
+        EQUALITY,
+        LOGICAL,
+        METHOD,
+        OBJECT,
+        OPTIONAL,
+        STRING,
+        UNARY,
+        UPDATE,
     ];
 
     fn only(source: &str, family: &str) -> Generated {
@@ -1977,7 +2670,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
         only(source, family)
             .mutants
             .into_iter()
-            .map(|m| m.code)
+            .map(|m| m.code.to_string())
             .collect()
     }
 
@@ -1987,7 +2680,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             oximut_core::MUTATOR_FAMILIES.to_vec(),
             ALL_FAMILIES.to_vec()
         );
-        let source = "let a = 1; a += 1; a++; const b = -a + 1; const c = true && a === b < a;";
+        let source = "let a = 1; a += 1; a++; const b = -a + 1; const c = true && a === b < a; const s = 'x', l = [1], o = { k: 1 }, u = o?.k, m = s.trim(), f = () => 1; if (a) { a = 2; }";
         let all = super::generate("a.ts", Path::new("a.ts"), source, &Families::new()).unwrap();
         for family in ALL_FAMILIES {
             assert!(
@@ -2086,7 +2779,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
                 m.original,
                 m.replacement
             );
-            assert_ne!(m.code, source);
+            assert_ne!(m.code.as_ref(), source);
         }
         assert_eq!(both.mutants.len(), 8);
         let ids: std::collections::BTreeSet<_> = both.mutants.iter().map(|m| &m.id).collect();
@@ -2143,7 +2836,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
     fn a_wrapped_logical_mutant_keeps_a_source_map_for_every_byte() {
         let source = "x = a && b && c;";
         let mutant = &only(source, LOGICAL).mutants[0];
-        assert_eq!(mutant.code, "x = (a || b) && c;");
+        assert_eq!(mutant.code.as_ref(), "x = (a || b) && c;");
         let mappings = mutant.map["mappings"].as_str().unwrap();
         assert!(!mappings.is_empty() && !mappings.contains(';'));
     }
@@ -2265,7 +2958,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             result
                 .mutants
                 .iter()
-                .map(|m| m.code.as_str())
+                .map(|m| m.code.as_ref())
                 .collect::<Vec<_>>(),
             [
                 "if (!ready) {} const m = ~~n;",
@@ -2447,10 +3140,68 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
                 "true",
                 "false",
             ),
+            (
+                "b53db46e5b288b7fb91f4f835a713a97364150476b7425814ea3f2915ff3b618",
+                ASSIGNMENT,
+                "+=",
+                "-=",
+            ),
+            (
+                "4429d3aced5825a2b5e7d1a6498903dc66d91d556534301dabcbf63dacc561b1",
+                UPDATE,
+                "++",
+                "--",
+            ),
+            (
+                "52bc52ab5fcd8cfe2bf8afa4be2097d926fcfe44516470cd240f47aef365e7e2",
+                UNARY,
+                "!",
+                "",
+            ),
+            (
+                "7b33b8c106b0775b4515a9db0709b47d7a9a3b94eeef0bf79813e8cfecf9a342",
+                EQUALITY,
+                "<",
+                ">=",
+            ),
+            (
+                "2e3d282f115e42476580f4ac1d512fddfccd7ef05f18375a60db5b4862d1e241",
+                LOGICAL,
+                "&&",
+                "||",
+            ),
+            (
+                "d0b4fa848ee36213fa57af69131e79084341fae21819a2684ebf2acf26866e65",
+                EQUALITY,
+                "===",
+                "!==",
+            ),
+            (
+                "458004120d1545636c2f5246660eba592f7ae0dd533816f197914b74810e0fd3",
+                LOGICAL,
+                "||",
+                "&&",
+            ),
+            (
+                "156ff40bfbe25be2dc992be66f919dc06ab4fe64674e4a8d9f956ad4476c1b4e",
+                EQUALITY,
+                ">=",
+                "<",
+            ),
+            (
+                "1216081ba559fa29b859943d4ae40311ebc44087fa8e8198f2ba4f1a5e384087",
+                UNARY,
+                "-",
+                "+",
+            ),
         ];
-        for selection in [legacy(), Families::new()] {
+        let operators = select(&[ASSIGNMENT, EQUALITY, LOGICAL, UNARY, UPDATE]);
+        for selection in [legacy(), operators, Families::new()] {
             let generated = super::generate("src/a.ts", path, source, &selection).unwrap();
             for (id, family, original, replacement) in recorded {
+                if !selection.is_empty() && !selection.contains(family) {
+                    continue;
+                }
                 let found = generated.mutants.iter().find(|m| m.id == id);
                 let found = found.unwrap_or_else(|| panic!("{family} {original} lost its id"));
                 assert_eq!(
@@ -2485,7 +3236,9 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
         let shared = super::generate_switched("src/a.ts", path, source, &all).unwrap();
         assert_eq!(fresh.mutants.len(), shared.mutants.len());
         assert!(fresh.mutants.len() >= 15, "{}", fresh.mutants.len());
-        for family in ALL_FAMILIES {
+        for family in [
+            ARITHMETIC, ASSIGNMENT, BOOLEAN, COMPARISON, EQUALITY, LOGICAL, UNARY, UPDATE,
+        ] {
             assert!(
                 fresh.mutants.iter().any(|m| m.operator == family),
                 "{family}"
@@ -2540,7 +3293,7 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
         let path = Path::new("/project/src/a.ts");
         let module = identity_module(path, source);
         assert_eq!(module.id, "__oximut_resident__");
-        assert_eq!(module.code, source);
+        assert_eq!(module.code.as_ref(), source);
         assert_eq!(module.file, path.to_string_lossy());
         assert_eq!(module.map["sourcesContent"][0], source);
         assert_eq!(module.map["version"], 3);
@@ -2573,5 +3326,700 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
             all.mutants[0].code.matches("OXIMUT_ACTIVE_MUTANT").count(),
             all.mutants.len()
         );
+    }
+
+    // ---- structural families (wave B) ----
+
+    fn diagnostics(source: &str, family: &str) -> Vec<String> {
+        only(source, family).diagnostics
+    }
+
+    fn typed(source: &str, family: &str) -> Generated {
+        super::generate(
+            "src/a.ts",
+            Path::new("/project/src/a.ts"),
+            source,
+            &select(&[family]),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn string_literal_empties_strings_and_templates_and_leaves_names_alone() {
+        let source = r#""use strict";
+import a from "m"; import type { T } from "t"; export * from "n"; export { a as "b" };
+const o = { "k": "v", ["c"]: 1, [`d`]: 2, m() { "inner"; } };
+f("x", ''); require("r"); import("i"); import(`j`); Symbol("s");
+const t = `a${"b"}`, e = ``, u = tag`q${"w"}`;
+class C { "m"() {} p = "pv"; static { "block"; } }
+export default "d";
+"#;
+        assert_eq!(
+            rewrites(source, STRING),
+            pairs(&[
+                ("\"v\"", "\"\""),
+                ("\"x\"", "\"\""),
+                ("''", "\"Oximut was here!\""),
+                ("`a${\"b\"}`", "``"),
+                ("\"b\"", "\"\""),
+                ("``", "`Oximut was here!`"),
+                ("\"w\"", "\"\""),
+                ("\"pv\"", "\"\""),
+            ])
+        );
+        let first = &typed(source, STRING).mutants[0];
+        assert!(first.code.contains(r#"{ "k": "", ["c"]: 1"#));
+        assert!(first.load_time);
+        // Types and ambient code carry no values.
+        assert_eq!(
+            rewrites(
+                "type A = 'a'; interface I { k: 'b' } declare const c: 'c'; let d: 'x' | 'y' = 'x'; enum E { X = 'e' } namespace N { const n = 'n' }",
+                STRING
+            ),
+            pairs(&[("'x'", "\"\"")])
+        );
+        // JSX attributes are not values, expressions in them are.
+        assert_eq!(
+            super::generate(
+                "a.tsx",
+                Path::new("/p/a.tsx"),
+                "const x = <a b=\"c\" d={\"e\"}>f</a>;",
+                &select(&[STRING])
+            )
+            .unwrap()
+            .mutants
+            .iter()
+            .map(|m| m.original.as_str())
+            .collect::<Vec<_>>(),
+            ["\"e\""]
+        );
+    }
+
+    #[test]
+    fn array_declaration_empties_arrays_and_array_constructor_calls() {
+        assert_eq!(
+            rewrites(
+                "const a = [1, 2], b = [], c = new Array(x, y), d = Array(), e = new Array(), f = new Array(z,), g = Array(/* c */);",
+                ARRAY
+            ),
+            pairs(&[
+                ("[1, 2]", "[]"),
+                ("[]", "[\"Oximut was here\"]"),
+                ("x, y", ""),
+                ("", "[]"),
+                ("", "[]"),
+                ("z,", ""),
+                ("", "[]"),
+            ])
+        );
+        assert_eq!(
+            codes("d = Array(); e = new Array(a, b);", ARRAY),
+            [
+                "d = Array([]); e = new Array(a, b);",
+                "d = Array(); e = new Array();"
+            ]
+        );
+        // Patterns, other callees, optional calls and bare `new Array` are not arrays to empty.
+        assert!(
+            only(
+                "const [x] = y; [a, b] = c; foo.Array(1); Array?.(1); new Array; for (const [k] of m) {} class A { static x = Array.from(y); }",
+                ARRAY
+            )
+            .mutants
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn object_literal_empties_non_empty_objects_only() {
+        assert_eq!(
+            rewrites("x = { a: 1, ...b }; y = {}; z = [{ q: 1 }];", OBJECT),
+            pairs(&[("{ a: 1, ...b }", "{}"), ("{ q: 1 }", "{}")])
+        );
+        assert_eq!(codes("f(() => ({ a }));", OBJECT), ["f(() => ({}));"]);
+        // Patterns are not literals.
+        assert!(
+            only("const { a } = b; ({ c } = d); for ({ e } of f) {}", OBJECT)
+                .mutants
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn conditional_expression_follows_the_strykerjs_rules() {
+        // `if` tests both ways, loop tests `false`, nothing else for a plain value.
+        assert_eq!(
+            rewrites(
+                "if (a) {} while (b) {} do {} while (c); for (;d;) {}",
+                CONDITIONAL
+            ),
+            pairs(&[
+                ("a", "true"),
+                ("a", "false"),
+                ("b", "false"),
+                ("c", "false"),
+                ("d", "false"),
+            ])
+        );
+        // A constant test is not rewritten to itself.
+        assert_eq!(
+            rewrites(
+                "if (true) {} if (false) {} while (false) {} while (true) {}",
+                CONDITIONAL
+            ),
+            pairs(&[("true", "false"), ("false", "true"), ("true", "false")])
+        );
+        // A test that is a comparison is one edit pair, not two.
+        assert_eq!(
+            rewrites("if (a > b) {} while (c === d) {}", CONDITIONAL),
+            pairs(&[("a > b", "true"), ("a > b", "false"), ("c === d", "false")])
+        );
+        // Comparisons and logical expressions anywhere are constants too, but a
+        // logical parent already makes one of the two outcomes.
+        assert_eq!(
+            rewrites(
+                "x = a > b; y = a < b || c <= d; z = (e != f) && g;",
+                CONDITIONAL
+            ),
+            pairs(&[
+                ("a > b", "true"),
+                ("a > b", "false"),
+                ("a < b", "false"),
+                ("a < b || c <= d", "true"),
+                ("a < b || c <= d", "false"),
+                ("c <= d", "false"),
+                ("(e != f) && g", "true"),
+                ("(e != f) && g", "false"),
+                ("e != f", "true"),
+            ])
+        );
+        // `??`, `in` and `instanceof` are not boolean operators; a ternary test only
+        // is when it is a comparison, like StrykerJS.
+        assert_eq!(
+            rewrites(
+                "x = a ?? b; y = a in b; z = a instanceof b; w = c ? 1 : 2;",
+                CONDITIONAL
+            ),
+            vec![]
+        );
+        assert_eq!(
+            rewrites("w = a >= 1 ? 1 : 2;", CONDITIONAL),
+            pairs(&[("a >= 1", "true"), ("a >= 1", "false")])
+        );
+        assert_eq!(
+            codes("if ((a > b)) {}", CONDITIONAL),
+            ["if ((true)) {}", "if ((false)) {}"]
+        );
+    }
+
+    #[test]
+    fn conditional_expression_clears_switch_cases_that_do_something() {
+        let source = "switch (x) { case 1: a(); break; case 2: case 3: b(); default: c(); }";
+        assert_eq!(
+            rewrites(source, CONDITIONAL),
+            pairs(&[("a(); break;", ""), ("b();", ""), ("c();", "")])
+        );
+        assert_eq!(
+            codes(source, CONDITIONAL)[0],
+            "switch (x) { case 1:  case 2: case 3: b(); default: c(); }"
+        );
+        // Names a case declares belong to the whole switch; a block cannot keep them.
+        let declares = "switch (x) { case 1: let y = 1; use(y); break; case 2: function g() {} }";
+        assert!(only(declares, CONDITIONAL).mutants.is_empty());
+        assert_eq!(
+            diagnostics(declares, CONDITIONAL)
+                .iter()
+                .filter(|d| d.contains("declares names"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn block_statement_removes_statements_and_keeps_code_valid() {
+        assert_eq!(
+            rewrites(
+                "function f() { a(); b(); } const g = () => { c(); }; const h = { m() { d(); } };",
+                BLOCK
+            ),
+            pairs(&[("a(); b();", ""), ("c();", ""), ("d();", "")])
+        );
+        // Empty blocks, directive-only bodies, static blocks and expression arrows have none.
+        assert!(
+            only(
+                "function f() {} function g() { 'use strict'; } const h = () => 1; class A { static { x(); } }",
+                BLOCK
+            )
+            .mutants
+            .is_empty()
+        );
+        // Directives stay, everything nested is its own mutant.
+        assert_eq!(
+            codes("function f() { 'use strict'; a(); }", BLOCK),
+            ["function f() { 'use strict';  }"]
+        );
+        assert_eq!(
+            rewrites("if (x) { if (y) { a(); } } else { b(); }", BLOCK),
+            pairs(&[("if (y) { a(); }", ""), ("a();", ""), ("b();", "")])
+        );
+        assert_eq!(
+            rewrites("try { a(); } catch (e) { b(); } finally { c(); }", BLOCK),
+            pairs(&[("a();", ""), ("b();", ""), ("c();", "")])
+        );
+        // A derived constructor loses its `super()` call and would only throw.
+        let derived = "class A extends B { constructor() { super(); a(); } m() { b(); } } class C { constructor() { d(); } }";
+        assert_eq!(
+            rewrites(derived, BLOCK),
+            pairs(&[("b();", ""), ("d();", "")])
+        );
+        let nested = "class A extends B { constructor() { const f = () => { x(); }; super(); } }";
+        assert_eq!(rewrites(nested, BLOCK), pairs(&[("x();", "")]));
+    }
+
+    #[test]
+    fn optional_chaining_drops_each_question_dot() {
+        assert_eq!(
+            codes("a?.b; a?.[0]; a?.(); a?.b.c?.d(1);", OPTIONAL),
+            [
+                "a.b; a?.[0]; a?.(); a?.b.c?.d(1);",
+                "a?.b; a[0]; a?.(); a?.b.c?.d(1);",
+                "a?.b; a?.[0]; a(); a?.b.c?.d(1);",
+                "a?.b; a?.[0]; a?.(); a.b.c?.d(1);",
+                "a?.b; a?.[0]; a?.(); a?.b.c.d(1);",
+            ]
+        );
+        assert_eq!(
+            codes("class A { #x = 1; m(o) { return o?.#x; } }", OPTIONAL),
+            ["class A { #x = 1; m(o) { return o.#x; } }"]
+        );
+        // Comments and breaks around the token are kept; a comment is not a token.
+        assert_eq!(
+            codes("a /* ?. */\n  ?. /* x */ b; (a)?.b;", OPTIONAL)[0],
+            "a /* ?. */\n  . /* x */ b; (a)?.b;"
+        );
+        assert_eq!(
+            codes("a /* ?. */\n  ?. /* x */ b; (a)?.b;", OPTIONAL).len(),
+            2
+        );
+        // Where a switch would turn the reference into a value, there is no mutant.
+        let source = "delete a?.b; (a?.b)(); (a?.b)`t`; new (a?.b)(); (a?.b).c;";
+        assert_eq!(rewrites(source, OPTIONAL), pairs(&[("?.", ".")]));
+        assert_eq!(
+            diagnostics(source, OPTIONAL)
+                .iter()
+                .filter(|d| d.contains("reads the expression as a reference"))
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn method_expression_follows_the_strykerjs_table() {
+        for &(name, rule) in METHOD_RULES {
+            let source = format!("x.{name}(1);");
+            let expected = match rule {
+                Some(opposite) => (name.to_string(), opposite.to_string()),
+                None => (format!(".{name}(1)"), String::new()),
+            };
+            assert_eq!(rewrites(&source, METHOD), [expected], "{name}");
+        }
+        assert_eq!(METHOD_RULES.len(), 35);
+        assert_eq!(
+            codes(
+                "a = s.trim(); b = s?.toLowerCase(); c = a.filter(f).map(g); d = Math.min(1, 2);",
+                METHOD
+            ),
+            [
+                "a = s; b = s?.toLowerCase(); c = a.filter(f).map(g); d = Math.min(1, 2);",
+                "a = s.trim(); b = s?.toUpperCase(); c = a.filter(f).map(g); d = Math.min(1, 2);",
+                "a = s.trim(); b = s?.toLowerCase(); c = a.map(g); d = Math.min(1, 2);",
+                "a = s.trim(); b = s?.toLowerCase(); c = a.filter(f).map(g); d = Math.max(1, 2);",
+            ]
+        );
+        // Only plain method calls: not computed, not bare functions, not other names.
+        assert!(
+            only(
+                "s['trim'](); trim(); s.trim; s.concat(a); s[trim]();",
+                METHOD
+            )
+            .mutants
+            .is_empty()
+        );
+        // Removing a method of a chain keeps the rest of the chain.
+        assert_eq!(codes("a = b?.trim().length;", METHOD), ["a = b.length;"]);
+    }
+
+    #[test]
+    fn arrow_function_returns_undefined_instead() {
+        assert_eq!(
+            rewrites(
+                "f(() => 1); g(async (x) => await x); h(() => ({ a }));",
+                ARROW
+            ),
+            pairs(&[
+                ("1", "undefined"),
+                ("await x", "undefined"),
+                ("({ a })", "undefined")
+            ])
+        );
+        assert_eq!(
+            codes("const f = (a, b = 2) => a + b;", ARROW),
+            ["const f = (a, b = 2) => undefined;"]
+        );
+        assert!(
+            only(
+                "f(() => undefined); g(() => (undefined)); h(() => { return 1; });",
+                ARROW
+            )
+            .mutants
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn structural_edits_classify_load_time_like_the_older_ones() {
+        let flags = |source: &str, family: &str| {
+            only(source, family)
+                .mutants
+                .iter()
+                .map(|m| m.load_time)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            flags("const a = 'x'; function f() { return 'y'; }", STRING),
+            [true, false]
+        );
+        assert_eq!(
+            flags("const f = () => 1; register(() => 2);", ARROW),
+            [false, true]
+        );
+        assert_eq!(
+            flags(
+                "{ a(); } function f() { b(); } class A { m() { c(); } }",
+                BLOCK
+            ),
+            [true, false, false]
+        );
+        assert_eq!(
+            flags("if (a) {} function f() { if (b) {} }", CONDITIONAL),
+            [true, true, false, false]
+        );
+    }
+
+    /// Terminates under every mutant: loops are bounded by `globalThis.guard`, which
+    /// `run` defines outside the mutated code and which throws after 40 calls.
+    const STRUCTURAL: &str = r#"
+const log = [];
+const g = globalThis.guard;
+const note = (v) => { log.push(v); return v; };
+const tagged = (s, ...v) => s.raw.join("|") + v.join(",");
+export function f(a, b) {
+  const o = { "k-1": 1, v: [1, 2, "s"], t: `tpl${a > 1 ? "x" : "y"}`, n: { deep: [{ q: "z" }] } };
+  if (a > 1 && b?.length) { note("big"); } else { note("small"); }
+  let i = 0;
+  while (g() && i < 3) { i++; if (i > 5) break; }
+  for (let j = 0; g() && j < 2; j++) { note(j); }
+  do { i--; } while (g() && i > 1);
+  switch (a) { case 1: note("one"); break; case 2: case 3: note("23"); default: note("d"); }
+  const s = (b ?? "  Hi ").trim().toLowerCase();
+  const arr = new Array(a).concat(Array(), [], [3, 2, 1].slice(1).reverse());
+  const t = [1, 2, 3].every((x) => x > 0) && ["a", "b"].some((x) => x === "b");
+  let m = a * 2;
+  m += 2;
+  m++;
+  const flags = [m === 6, -m, !m, true, m >= 7 || m / 2 < 1, m - 1];
+  return [o, s, arr, t, note(`${s}!`), Math.min(a, 2), b?.["length"], b?.length.toFixed?.(1), flags];
+}
+class A {
+  constructor(v) { this.v = v; note("A"); }
+  get g() { return this.v?.w; }
+  m() { return () => this.v; }
+}
+class B extends A { constructor(v) { super(v); this.k = "k"; } }
+const h = (x) => x?.y?.[0]?.(1);
+const results = [
+  f(1, "ab"), f(2, undefined), f(3, ""), new A({ w: 5 }).g, new B(1).k, new A(2).m()(),
+  h({ y: [(n) => n + 1] }), h(null), tagged`x${1}y`, `${"plain"}`, delete log[100],
+];
+const date = new Date(0); date.setUTCHours(5); results.push(date.toISOString());
+console.log(JSON.stringify([results, log]));
+"#;
+
+    #[test]
+    fn structural_switching_matches_static_mutants() {
+        let path = Path::new("/project/src/a.js");
+        let all = Families::new();
+        let fresh = super::generate("src/a.js", path, STRUCTURAL, &all).unwrap();
+        let shared = super::generate_switched("src/a.js", path, STRUCTURAL, &all).unwrap();
+        assert!(fresh.diagnostics.is_empty(), "{:?}", fresh.diagnostics);
+        assert!(shared.diagnostics.is_empty(), "{:?}", shared.diagnostics);
+        assert_eq!(fresh.mutants.len(), shared.mutants.len());
+        assert!(fresh.mutants.len() > 100, "{}", fresh.mutants.len());
+        for family in ALL_FAMILIES {
+            assert!(
+                fresh.mutants.iter().any(|m| m.operator == family),
+                "{family}"
+            );
+        }
+        let baseline = run(STRUCTURAL, "");
+        assert!(baseline.starts_with("[["), "{baseline}");
+        assert_eq!(baseline, run(&shared.mutants[0].code, ""));
+        let mut changed = 0;
+        for (static_mutant, switched) in fresh.mutants.iter().zip(&shared.mutants) {
+            assert_eq!(static_mutant.id, switched.id);
+            let expected = run(&static_mutant.code, "");
+            changed += usize::from(expected != baseline);
+            assert_eq!(
+                expected,
+                run(&switched.code, &switched.id),
+                "{} {:?} -> {:?} at line {}",
+                static_mutant.operator,
+                static_mutant.original,
+                static_mutant.replacement,
+                static_mutant.location.start.line
+            );
+        }
+        assert!(changed > fresh.mutants.len() / 2, "{changed}");
+        // Probes observe each mutant once, embedded or alone, and change nothing.
+        let (generated, coverage) =
+            super::generate_switched_probed("src/a.js", path, STRUCTURAL, &all).unwrap();
+        let coverage = coverage.unwrap();
+        let probe_only = super::generate_probes("src/a.js", path, STRUCTURAL, &all).unwrap();
+        assert_eq!(run(&coverage.code, ""), baseline);
+        assert_eq!(run(&probe_only.code, ""), baseline);
+        for mutant in &generated.mutants {
+            assert_eq!(probe_only.code.matches(&mutant.id).count(), 1);
+            assert!(coverage.code.contains(&format!(
+                "globalThis.__oximut_m3_hit__?.(\"{}\")",
+                mutant.id
+            )));
+        }
+        let record = |code: &str| {
+            run(
+                &format!(
+                    "const hits = []; globalThis.__oximut_m3_hit__ = id => {{ hits.push(id); }}; {code}\nprocess.on('exit', () => console.log(JSON.stringify([...new Set(hits)].sort())));"
+                ),
+                "",
+            )
+        };
+        let (embedded, alone) = (record(&coverage.code), record(&probe_only.code));
+        assert_eq!(embedded.lines().last(), alone.lines().last());
+        // Most of the program runs, so most mutants are observed.
+        let hits: Vec<String> = serde_json::from_str(embedded.lines().last().unwrap()).unwrap();
+        assert!(hits.len() > generated.mutants.len() / 2, "{}", hits.len());
+    }
+
+    /// `execute` that reports a runaway or failing program instead of panicking:
+    /// a mutant may legitimately throw, and static and switched must agree on it.
+    fn run(code: &str, active: &str) -> String {
+        let prelude = "globalThis.guard = (n => () => { if (++n > 40) throw new Error('runaway'); return true; })(0);\n";
+        let code = format!("{prelude}{code}");
+        let result = std::process::Command::new("timeout")
+            .args([
+                "-s",
+                "KILL",
+                "10",
+                "node",
+                "--input-type=module",
+                "--eval",
+                &code,
+            ])
+            .env("OXIMUT_ACTIVE_MUTANT", active)
+            .output()
+            .expect("Node is required for switching semantics tests");
+        match result.status.code() {
+            Some(0) => String::from_utf8(result.stdout).unwrap(),
+            _ => format!(
+                "failed: {}",
+                String::from_utf8_lossy(&result.stderr)
+                    .lines()
+                    .find(|line| {
+                        line.split(':')
+                            .next()
+                            .is_some_and(|name| name.ends_with("Error") && !name.contains(' '))
+                    })
+                    .unwrap_or("killed")
+            ),
+        }
+    }
+
+    #[test]
+    fn nested_replacements_do_not_multiply_the_switched_module() {
+        // Each level of an array or object literal replaces all of its contents, so
+        // the module holds one copy of what it contains however deep it nests: its
+        // size grows with the number of edits, not exponentially.
+        let size = |depth: usize| {
+            let source = format!(
+                "export const x = {}\"leaf\"{};",
+                "[{ k: ".repeat(depth),
+                " }]".repeat(depth)
+            );
+            let path = Path::new("/project/src/a.ts");
+            let all = Families::new();
+            let shared = super::generate_switched("a.ts", path, &source, &all).unwrap();
+            assert!(shared.diagnostics.is_empty(), "{:?}", shared.diagnostics);
+            assert_eq!(shared.mutants.len(), 2 * depth + 1);
+            assert!(
+                super::generate_switched_probed("a.ts", path, &source, &all)
+                    .unwrap()
+                    .1
+                    .is_ok()
+            );
+            shared.mutants[0].code.len()
+        };
+        let (shallow, deep) = (size(6), size(12));
+        assert!(deep < shallow * 3, "{shallow} -> {deep}");
+    }
+
+    #[test]
+    fn identities_of_the_structural_families_are_recorded() {
+        // Recorded from this generator when the structural families were added:
+        // like the older identities, these key reports and caches and must not move
+        // when a family is added or a selection changes.
+        let source = "export const f = (items: string[], key?: { name: string }) => {\n  const label = key?.name ?? \"none\";\n  if (items.length > 0 && label !== \"\") { return items.map((item) => item.trim().toLowerCase()); }\n  return [{ label }];\n};\n";
+        let path = Path::new("/project/src/b.ts");
+        let recorded = [
+            (
+                "902d4107a4087fd375ba863add11cc6bbb7a5b402e28d61d6bef1f17ec01961e",
+                OPTIONAL,
+                "?.",
+                ".",
+            ),
+            (
+                "c1d79399ab5c789e0734647c8c8c9f2f6e53598a0d636786a2cc5d7768002b8c",
+                LOGICAL,
+                "??",
+                "&&",
+            ),
+            (
+                "37c4603cbbfe144180ea88ed0164048c66c4d87c11ef99cbe5fa999551c07795",
+                STRING,
+                "\"none\"",
+                "\"\"",
+            ),
+            (
+                "baaf022d0851ef83fa0de8d0537fe83a03ea8d9970b4316540cd357f7cd9ae1d",
+                CONDITIONAL,
+                "items.length > 0",
+                "true",
+            ),
+            (
+                "510b68f16d167fa76a529f6b5779b483c6139db6853b84b041d60d32333cf0e9",
+                CONDITIONAL,
+                "items.length > 0 && label !== \"\"",
+                "true",
+            ),
+            (
+                "ee2b0c5bb0546e764662cd5d215810475bec6652f82b50d5bd13bc0c24a595e5",
+                CONDITIONAL,
+                "items.length > 0 && label !== \"\"",
+                "false",
+            ),
+            (
+                "0c73d1839327be9b4aaeda9517fd270cfd5f4e9bfa197dab495b33c8f8af52b7",
+                COMPARISON,
+                ">",
+                ">=",
+            ),
+            (
+                "ed95a7974c1972a0a1adf7b7abdfcc35ec4dc821f2d1964fa04912149de0bdae",
+                EQUALITY,
+                ">",
+                "<=",
+            ),
+            (
+                "ee77c3c877b238d6f27db7f26b5210305b278c95a5422259c88ffd0f7ee1a0c9",
+                LOGICAL,
+                "&&",
+                "||",
+            ),
+            (
+                "591c54b8369da56366bb552691dbb407bf3fe9163a53ec4007ce07287743dcaf",
+                CONDITIONAL,
+                "label !== \"\"",
+                "true",
+            ),
+            (
+                "168e258026337d4c3cec6cc4b3c6f37dfc2826f245b5ba671fd576e02e44f5c9",
+                EQUALITY,
+                "!==",
+                "===",
+            ),
+            (
+                "c6f6aa3fa444f64a1e7a300c59d57d598a05008e5620e8b4f6e24cf0ec753df0",
+                STRING,
+                "\"\"",
+                "\"Oximut was here!\"",
+            ),
+            (
+                "226aed080fa69eda56e3da518de907e5124783a44457967a7a6243f196ac7823",
+                ARROW,
+                "item.trim().toLowerCase()",
+                "undefined",
+            ),
+            (
+                "99888dbd63b8fbb46723f4dd3aefa152295b62201728a3a9bf2a238c53e95583",
+                METHOD,
+                ".trim()",
+                "",
+            ),
+            (
+                "e74b254efc51e813b2773bcb9cf0eecd1172b58f16160e22d43f18d05fe9e242",
+                METHOD,
+                "toLowerCase",
+                "toUpperCase",
+            ),
+            (
+                "0fc689e2b4431c06ddf7576af2f0e538fb0d9671b64e6719ff3c4881ddf62cfe",
+                ARRAY,
+                "[{ label }]",
+                "[]",
+            ),
+            (
+                "de8cc7a564e90f381e99de2b128c6aa92350fcfdda286c2802d74c5f80722e4d",
+                OBJECT,
+                "{ label }",
+                "{}",
+            ),
+        ];
+        for selection in [Families::new(), select(&ALL_FAMILIES)] {
+            let generated = super::generate("src/b.ts", path, source, &selection).unwrap();
+            for (id, family, original, replacement) in recorded {
+                let found = generated
+                    .mutants
+                    .iter()
+                    .find(|m| m.id == id)
+                    .unwrap_or_else(|| panic!("{family} {original} lost its id"));
+                assert_eq!(
+                    (
+                        found.operator.as_str(),
+                        found.original.as_str(),
+                        found.replacement.as_str()
+                    ),
+                    (family, original, replacement)
+                );
+            }
+            assert!(
+                generated.diagnostics.is_empty(),
+                "{:?}",
+                generated.diagnostics
+            );
+        }
+        // Each family alone yields the same ids it has among all of them.
+        let everything = super::generate("src/b.ts", path, source, &Families::new()).unwrap();
+        for family in ALL_FAMILIES {
+            let alone = super::generate("src/b.ts", path, source, &select(&[family])).unwrap();
+            let among: Vec<_> = everything
+                .mutants
+                .iter()
+                .filter(|m| m.operator == family)
+                .map(|m| &m.id)
+                .collect();
+            assert_eq!(
+                alone.mutants.iter().map(|m| &m.id).collect::<Vec<_>>(),
+                among,
+                "{family}"
+            );
+        }
     }
 }

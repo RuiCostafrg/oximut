@@ -30,9 +30,12 @@ See [GitHub Releases](https://github.com/RuiCostafrg/oximut/releases) for availa
 Oximut is a working name.
 
 Use repeatable `--mutators` options to select a comma-separated union of declared
-families (`arithmetic`, `assignment-operator`, `boolean-literal`, `comparison-boundary`,
-`equality-operator`, `logical-operator`, `unary-operator`, `update-operator`; the
-operators of each are in [compatibility.md](docs/compatibility.md#mutation-operators)).
+families (`arithmetic`, `array-declaration`, `arrow-function`, `assignment-operator`,
+`block-statement`, `boolean-literal`, `comparison-boundary`, `conditional-expression`,
+`equality-operator`, `logical-operator`, `method-expression`, `object-literal`,
+`optional-chaining`, `string-literal`, `unary-operator`, `update-operator`; the
+operators of each, and what is not supported (regular expressions), are in
+[compatibility.md](docs/compatibility.md#mutation-operators)).
 With no filter, all families remain enabled. A filtered report describes only the requested subset;
 excluded families are not reported as full-project mutation results. Family filters
 are for matched tool comparisons and scoped analysis, not performance-target gaming.

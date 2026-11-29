@@ -25,7 +25,7 @@ use std::{
 
 /// The reason an adapter gives for dropping coverage that does not fit a response.
 const COVERAGE_TOO_LARGE: &str = "coverage-payload-too-large";
-const HELP: &str = "Usage: oximut [--root DIR] [--config FILE] --source FILE [--source FILE ...]\n  --version           Print the Cargo package version\n  --report FILE       JSON report (- for stdout)\n  --timeout-ms N      Fixed deadline in ms for every job (baselines and mutants); by default mutant deadlines are derived from the baseline: the time of the test files the mutant runs * --timeout-factor + --timeout-constant-ms\n  --baseline-timeout-ms N Deadline of each baseline run (default 600000 ms; --timeout-ms when that is given)\n  --timeout-factor F  Multiplier of the baseline time of a mutant's tests in its derived deadline (default 1.5)\n  --timeout-constant-ms N Added to every derived mutant deadline for worker start-up and collection (default 10000 ms; 5000 ms for a mutant that runs as a rolling lane of the shared controller, whose clock starts when its worker runs; such a mutant is also stopped once its worker has used its tests' time * --timeout-factor + 1000 ms of CPU, unless this flag or --timeout-ms is given)\n  --workers N|auto    Maximum simultaneous mutation jobs / persistent baseline files, 1..1024 (default auto: the CPUs this process may use, per the affinity mask and any cgroup quota, minus one above four, as StrykerJS does; held to what the memory budget carries at about 512 MiB a worker; memory admission can still lower it at run time). The resolved count is in the modes line and the report diagnostics\n  --memory-budget-mib N Aggregate sampled RSS budget in MiB (1 MiB = 1048576 bytes); default host/container limit\n  --memory-reserve-mib N Reserved admission headroom in MiB (default 64)\n  --execution MODE   persistent (default: one reused controller; every mutant still runs in a fresh process) or fresh (a new controller per mutant, the reference for CI)\n  --isolation MODE   fresh-process (default) or fresh-thread (requires persistent)\n  --zygote            Fork Vitest mutant workers from one warm Node process; on by default for persistent runs on Linux with fresh-process isolation and the reference persistent adapter (explicit --zygote errors if those do not hold)\n  --zygote-precollect Fork a mutant's worker from a warm process that already collected its one test file; mutants evaluated at module load keep the ordinary zygote path. On by default when the zygote, test selection and the shared controller are active; explicit --zygote-precollect errors without the zygote or test selection\n  --rolling-lanes     Keep every lane slot busy and start the next mutant as soon as a lane's worker has exited, instead of waiting for the slowest lane of a batch. On by default with the shared controller; explicit --rolling-lanes errors without it\n  --no-zygote         Opt out of the zygote and use normal workers\n  --no-zygote-precollect Opt out of precollected templates\n  --no-rolling-lanes  Opt out of rolling lanes and run lanes in barrier batches\n  --no-shared-controller Use one Vitest controller per worker instead of the default shared controller\n  --test-selection    Collect baseline hits and select the tests that cover each mutant (default)\n  --test-selection-granularity MODE test (default: run only the covering tests of each hit file, as StrykerJS perTest does) or file (run every test of each hit file, the conservative reference)\n  --no-test-selection Run the whole suite for every mutant\n  --mutators FAMILIES Repeatable comma-separated union: arithmetic,assignment-operator,boolean-literal,comparison-boundary,equality-operator,logical-operator,unary-operator,update-operator (default: all)\n  --order-seed N     Deterministically shuffle mutant execution order\n  --adapter FILE      Node adapter entry point override (an m2-runner.mjs beside m2-worker.ts runs natively)\n  --cache             Cache instrumentation; outcomes require --cache-inputs-complete\n  --cache-policy MODE  auto (default) learns whether outcome caching saves work; always validates/reuses eligible outcomes\n  --cache-inputs-complete Assert all nondeterministic/external inputs are declared\n  --cache-input FILE  Additional input file/directory (repeatable)\n  --cache-env NAME    Additional environment input (repeatable; values stay private)\n  --no-cache, --force Bypass all cache reads and writes\n  --list              Generate mutants as JSON without executing tests\n  --baseline-only     Run original sources without mutants\nExit: 0 complete/no survivors; 1 survivors/no coverage; 2 incomplete/error.\nScore: (killed+timeout)/(killed+timeout+survived+no-coverage)*100, as StrykerJS; empty denominator => null. A timeout (the tests hang or run past the deadline) counts as detected and stays its own outcome; the cache never reuses it.\nInvalid/infrastructure-error/resource-exhausted/skipped are excluded and make a run incomplete.";
+const HELP: &str = "Usage: oximut [--root DIR] [--config FILE] --source FILE [--source FILE ...]\n  --version           Print the Cargo package version\n  --report FILE       JSON report (- for stdout)\n  --timeout-ms N      Fixed deadline in ms for every job (baselines and mutants); by default mutant deadlines are derived from the baseline: the time of the test files the mutant runs * --timeout-factor + --timeout-constant-ms\n  --baseline-timeout-ms N Deadline of each baseline run (default 600000 ms; --timeout-ms when that is given)\n  --timeout-factor F  Multiplier of the baseline time of a mutant's tests in its derived deadline (default 1.5)\n  --timeout-constant-ms N Added to every derived mutant deadline for worker start-up and collection (default 10000 ms; 5000 ms for a mutant that runs as a rolling lane of the shared controller, whose clock starts when its worker runs; such a mutant is also stopped once its worker has used its tests' time * --timeout-factor + 1000 ms of CPU, unless this flag or --timeout-ms is given)\n  --workers N|auto    Maximum simultaneous mutation jobs / persistent baseline files, 1..1024 (default auto: the CPUs this process may use, per the affinity mask and any cgroup quota, minus one above four, as StrykerJS does; held to what the memory budget carries at about 512 MiB a worker; memory admission can still lower it at run time). The resolved count is in the modes line and the report diagnostics\n  --memory-budget-mib N Aggregate sampled RSS budget in MiB (1 MiB = 1048576 bytes); default host/container limit\n  --memory-reserve-mib N Reserved admission headroom in MiB (default 64)\n  --execution MODE   persistent (default: one reused controller; every mutant still runs in a fresh process) or fresh (a new controller per mutant, the reference for CI)\n  --isolation MODE   fresh-process (default) or fresh-thread (requires persistent)\n  --zygote            Fork Vitest mutant workers from one warm Node process; on by default for persistent runs on Linux with fresh-process isolation and the reference persistent adapter (explicit --zygote errors if those do not hold)\n  --zygote-precollect Fork a mutant's worker from a warm process that already collected its one test file; mutants evaluated at module load keep the ordinary zygote path. On by default when the zygote, test selection and the shared controller are active; explicit --zygote-precollect errors without the zygote or test selection\n  --rolling-lanes     Keep every lane slot busy and start the next mutant as soon as a lane's worker has exited, instead of waiting for the slowest lane of a batch. On by default with the shared controller; explicit --rolling-lanes errors without it\n  --no-zygote         Opt out of the zygote and use normal workers\n  --no-zygote-precollect Opt out of precollected templates\n  --no-rolling-lanes  Opt out of rolling lanes and run lanes in barrier batches\n  --no-shared-controller Use one Vitest controller per worker instead of the default shared controller\n  --test-selection    Collect baseline hits and select the tests that cover each mutant (default)\n  --test-selection-granularity MODE test (default: run only the covering tests of each hit file, as StrykerJS perTest does) or file (run every test of each hit file, the conservative reference)\n  --no-test-selection Run the whole suite for every mutant\n  --mutators FAMILIES Repeatable comma-separated union: arithmetic,array-declaration,arrow-function,assignment-operator,block-statement,boolean-literal,comparison-boundary,conditional-expression,equality-operator,logical-operator,method-expression,object-literal,optional-chaining,string-literal,unary-operator,update-operator (default: all)\n  --order-seed N     Deterministically shuffle mutant execution order\n  --adapter FILE      Node adapter entry point override (an m2-runner.mjs beside m2-worker.ts runs natively)\n  --cache             Cache instrumentation; outcomes require --cache-inputs-complete\n  --cache-policy MODE  auto (default) learns whether outcome caching saves work; always validates/reuses eligible outcomes\n  --cache-inputs-complete Assert all nondeterministic/external inputs are declared\n  --cache-input FILE  Additional input file/directory (repeatable)\n  --cache-env NAME    Additional environment input (repeatable; values stay private)\n  --no-cache, --force Bypass all cache reads and writes\n  --list              Generate mutants as JSON without executing tests\n  --baseline-only     Run original sources without mutants\nExit: 0 complete/no survivors; 1 survivors/no coverage; 2 incomplete/error.\nScore: (killed+timeout)/(killed+timeout+survived+no-coverage)*100, as StrykerJS; empty denominator => null. A timeout (the tests hang or run past the deadline) counts as detected and stays its own outcome; the cache never reuses it.\nInvalid/infrastructure-error/resource-exhausted/skipped are excluded and make a run incomplete.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Execution {
@@ -992,8 +992,8 @@ fn resident_reference(mutation: &Mutation) -> Mutation {
     Mutation {
         id: mutation.id.clone(),
         file: mutation.file.clone(),
-        code: String::new(),
-        map: serde_json::Value::Null,
+        code: "".into(),
+        map: serde_json::Value::Null.into(),
     }
 }
 
@@ -1422,7 +1422,25 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         .enumerate()
         .flat_map(|(index, group)| group.iter().map(move |module| (module.file.clone(), index)))
         .collect();
-    let coverage_size = encoded_len(&probe_transforms);
+    let mut coverage_size = encoded_len(&probe_transforms);
+    // The coverage run needs the probes' code, not their source maps, and a high
+    // resolution map is several times the size of its module: a project with
+    // thousands of mutants would otherwise lose test selection for want of a few
+    // megabytes. The modules mutants run are sent separately, with their maps.
+    if collect && coverage_size > budget {
+        for probe in &mut probe_transforms {
+            probe.map = serde_json::json!({
+                "version": 3, "sources": [probe.file], "names": [], "mappings": "",
+            })
+            .into();
+        }
+        let stripped = encoded_len(&probe_transforms);
+        diagnostics.push(format!(
+            "coverage transforms ({coverage_size} bytes) exceed the {budget}-byte request budget; \
+             the coverage run carries their code without source maps ({stripped} bytes)"
+        ));
+        coverage_size = stripped;
+    }
     let coverage_fits = coverage_size <= budget;
     // Resident modules identical to a coverage transform are not sent twice.
     let residual = |group: &Arc<Vec<Mutation>>, coverage: bool| -> Option<Arc<Vec<Mutation>>> {
@@ -2209,7 +2227,7 @@ mod tests {
             parse(&joined).unwrap().expect("options").mutators.len(),
             oximut_core::MUTATOR_FAMILIES.len()
         );
-        let error = parse("logical-operator,string-literal").err().unwrap();
+        let error = parse("logical-operator,regex").err().unwrap();
         for family in oximut_core::MUTATOR_FAMILIES {
             assert!(error.contains(family), "{error}");
         }
@@ -2829,8 +2847,8 @@ mod tests {
         let module = |file: &str, bytes: usize| Mutation {
             id: "__oximut_resident__".into(),
             file: file.into(),
-            code: "x".repeat(bytes),
-            map: serde_json::json!({}),
+            code: "x".repeat(bytes).into(),
+            map: serde_json::json!({}).into(),
         };
         let modules = vec![module("/a", 100), module("/b", 100), module("/c", 1000)];
         let sizes: Vec<_> = modules.iter().map(encoded_len).collect();

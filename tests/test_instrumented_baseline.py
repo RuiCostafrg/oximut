@@ -158,21 +158,31 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assert_records(report, [[file] for file in FILES], coverage=False)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report))
 
-    def test_untransportable_coverage_falls_back_to_full_suites_after_validation(self):
+    def test_coverage_that_only_its_source_maps_make_too_large_travels_without_them(self):
         modules = self.modules(selection=True)
         sizes = [encoded(modules[file]) for file in FILES]
         budget = max(sizes) + 64
+        # With their maps the probes would not fit one request; without, they do.
         self.assertLess(budget, sum(sizes))
         report, requests = self.run_cli(selection=True, budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
-        self.assertFalse(any('collectCoverage' in r for r in requests))
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
-        self.assertEqual(jobs, ['baseline', 'instrumented-baseline-0', 'instrumented-baseline-1'])
+        self.assertEqual(jobs, ['baseline', 'instrumented-baseline-0',
+                                'instrumented-baseline-1', 'instrumented-baseline-2'])
+        coverage_run, *validations = requests[1:4]
+        self.assertEqual(sorted(m['file'] for m in coverage_run['collectCoverage']), FILES)
+        for probe in coverage_run['collectCoverage']:
+            self.assertIn('__oximut_m3_hit__', probe['code'])
+            self.assertEqual(probe['code'], modules[probe['file']]['code'])
+            self.assertEqual(probe['map']['mappings'], '')
+        self.assertLessEqual(encoded(coverage_run['collectCoverage']), budget)
+        self.assertIn('without source maps', ' '.join(report['diagnostics']))
+        # The modules mutants run are validated and served with their maps, in groups.
+        for request, file in zip(validations, FILES):
+            self.assertEqual([m['file'] for m in request['resident']], [file])
+            self.assertEqual(request['resident'][0]['map'], modules[file]['map'])
         self.assert_mutants_serve(requests, modules, grouped=False)
-        self.assert_records(report, [[file] for file in FILES], coverage=False)
-        self.assertIn('coverage-request-exceeds-limit', json.dumps(report['baseline']))
-        for mutant in report['mutants']:
-            self.assertEqual(mutant['selection']['mode'], 'full', mutant)
+        self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report['baseline']))
 
     def test_untransportable_module_is_refused_before_dispatch(self):
         modules = self.modules(selection=False)

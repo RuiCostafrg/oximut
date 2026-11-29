@@ -42,6 +42,10 @@ on:
         type: string
         default: '1'
         description: 'Discarded warmup rounds'
+      tool_timeout:
+        type: string
+        default: '1800'
+        description: 'Seconds one tool run may take before the cell fails; raise it for a large project whose default-family mutant count needs longer (es-toolkit has about 3,900)'
       scope:
         type: choice
         default: matched
@@ -168,12 +172,13 @@ jobs:
           ROUNDS: ${{ matrix.kind == 'large' && needs.plan.outputs.large_rounds || needs.plan.outputs.rounds }}
           WARMUPS: ${{ needs.plan.outputs.warmups }}
           SCOPE: ${{ needs.plan.outputs.scope }}
+          TOOL_TIMEOUT: ${{ inputs.tool_timeout || '1800' }}
         run: |
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
           echo "cpus: $(nproc)"
           grep -m1 'model name' /proc/cpuinfo || true
           python3 benchmarks/multi_project.py --projects "$PROJECT" --workers "$WORKERS" \
-            --scope "$SCOPE" --warmups "$WARMUPS" --rounds "$ROUNDS" \
+            --scope "$SCOPE" --warmups "$WARMUPS" --rounds "$ROUNDS" --timeout "$TOOL_TIMEOUT" \
             --binary "$RUNNER_TEMP/oximut-binary/oximut" --skip-oversubscribed \
             --output "$RUNNER_TEMP/cell"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -22,9 +22,12 @@ METRICS = m6.METRICS
 # command, gate and test exactly as it was.
 WORKLOADS = {'colord': 'workload.json', 'colord-scale': 'workload-scale.json'}
 DEFAULT_WORKLOAD = 'colord'
-# Stryker operators a run excludes unless a declared Oximut family maps onto them (the
-# first ten have no Oximut family at all). Each family maps onto the Stryker operator that
-# makes the same kind of edit, and a family a workload does not declare is excluded too.
+# Stryker operators a workload manifest excludes unless it declares an Oximut family that maps
+# onto them. Oximut has a family for every operator here except `Regex` (unsupported, see
+# docs/compatibility.md) and `CallExpression` (not an operator Oximut mirrors); the list keeps
+# its original order so a pinned manifest (colord) excludes exactly what it always did.
+# Each family maps onto the Stryker operator that makes the same kind of edit, and a family
+# a manifest does not declare is excluded too.
 STRYKER_ALWAYS_EXCLUDED = [
     'EqualityOperator', 'AssignmentOperator', 'CallExpression', 'ArrayDeclaration',
     'ArrowFunction', 'BlockStatement', 'ConditionalExpression', 'LogicalOperator',
@@ -44,6 +47,15 @@ STRYKER_FAMILIES = {
     'unary-operator': 'UnaryOperator',
     'update-operator': 'UpdateOperator',
     'assignment-operator': 'AssignmentOperator',
+    # Structural families: same Oximut name, Stryker's operator of that name.
+    'string-literal': 'StringLiteral',
+    'array-declaration': 'ArrayDeclaration',
+    'object-literal': 'ObjectLiteral',
+    'conditional-expression': 'ConditionalExpression',
+    'block-statement': 'BlockStatement',
+    'optional-chaining': 'OptionalChaining',
+    'method-expression': 'MethodExpression',
+    'arrow-function': 'ArrowFunction',
 }
 
 

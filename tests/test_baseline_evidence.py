@@ -99,7 +99,10 @@ class BaselineEvidence(unittest.TestCase):
             command = [
                 str(REPO / 'target/debug/oximut'), '--root', str(ROOT),
                 '--execution', 'persistent', '--adapter', str(adapter), '--report', '-',
-                '--no-cache', '--test-selection', '--workers', '1', *extra,
+                '--no-cache', '--test-selection', '--workers', '1',
+                # The suite is sized against the original families' mutant count.
+                *([] if '--mutators' in extra else ['--mutators', 'arithmetic,boolean-literal,comparison-boundary']),
+                *extra,
             ]
             for source in SOURCES:
                 command += ['--source', str(source)]

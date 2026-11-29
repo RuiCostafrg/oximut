@@ -36,6 +36,279 @@
           "original": "!==",
           "replacement": "===",
           "reason": "`resolveURL` overrides the hash only when `urlSegment.hash && urlSegment.hash !== \"#\"`; no test passes a later segment that carries a hash (test/resolve.test.ts has a hash only in the first, base segment), so `hash !== \"#\"` is never evaluated."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 51,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 56,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 72,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 75,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 78,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 78,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 112,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 113,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 114,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 133,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 157,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 158,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 192,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/parse.ts",
+          "line": 221,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 23,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 45,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 53,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 61,
+          "original": "this.pathname[0] === \"/\"",
+          "replacement": "false",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `$URL.isAbsolute` evaluates `this.pathname[0] === \"/\"` only for a URL without protocol, and every test that reads it has one (see the `===` approval above)."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 61,
+          "original": "\"/\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `$URL.isAbsolute` evaluates `this.pathname[0] === \"/\"` only for a URL without protocol, and every test that reads it has one (see the `===` approval above)."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 66,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 88,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 97,
+          "original": "return \"\";",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `$URL.encodedAuth` is never read for a URL without credentials."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 97,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `$URL.encodedAuth` is never read for a URL without credentials."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 102,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 109,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 110,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/url.ts",
+          "line": 147,
+          "original": "return new $URL(input);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `createURL` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 128,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 199,
+          "original": "\"/\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: the right operand of `input || \"/\"` is never evaluated."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 220,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 235,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 236,
+          "original": "\"/\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: the right operand of `... || \"/\"` is never evaluated."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 250,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "A default value (`input = \"\"`, `_pathname = \"\"`, ..) is evaluated only when its argument is omitted; no corpus test omits it. Checked by recording every evaluation of the default in an instrumented run of the corpus tests (a control set of executed literals was all recorded)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 644,
+          "original": "urlSegment.hash !== \"#\"",
+          "replacement": "true",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `resolveURL` overrides the hash only for a later segment that carries one, and none does (see the `!==` approval above)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 644,
+          "original": "\"#\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `resolveURL` overrides the hash only for a later segment that carries one, and none does (see the `!==` approval above)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 645,
+          "original": "url.hash = urlSegment.hash;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `resolveURL` is never given a later segment with a hash."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 655,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 657,
+          "original": "url.search = urlSegment.search;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `resolveURL` copies a later segment's search unmerged only when the base has none, and no test does that."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 741,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
         }
       ]
     },
@@ -81,6 +354,20 @@
           "original": "-",
           "replacement": "+",
           "reason": "`reverseResolveAlias` evaluates `alias.slice(0, -1)` only for an alias target that ends in a slash; every target in test/utils.spec.ts (`/src`, `C:/src`, `/root`, `/root/some/assets`, ...) has none, so the `-1` is never evaluated."
+        },
+        {
+          "file": "src/_path.ts",
+          "line": 94,
+          "original": "\"/\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `cwd()` returns `\"/\"` only when `process.cwd` is not a function, and the tests always have one (or a `vi.fn` stand-in)."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 91,
+          "original": ".slice(0, -1)",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `reverseResolveAlias` never meets an alias that ends in a slash."
         }
       ]
     },
@@ -111,6 +398,188 @@
           "original": "||",
           "replacement": "&&",
           "reason": "`parallelCaller` is a deprecated export: no hookable test and no hookable source calls it, so its `args || []` is never evaluated."
+        },
+        {
+          "file": "src/hookable.ts",
+          "line": 62,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: the `\"\"` alternative of `dep.to ? ... : \"\"` is evaluated only for a deprecated hook with neither `message` nor `to`."
+        },
+        {
+          "file": "src/hookable.ts",
+          "line": 218,
+          "original": "callEachWith(this._after, event);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: the `.finally` handler after a promise-returning call is never run with an `afterEach` hook registered."
+        },
+        {
+          "file": "src/hookable.ts",
+          "line": 256,
+          "original": "return new Hookable<T>();",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `createHooks` is called only by test/types.test.ts, which the parity configuration does not include."
+        },
+        {
+          "file": "src/hookable.ts",
+          "line": 271,
+          "original": "return () => {};",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `hook` is never called with a falsy name or a non-function."
+        },
+        {
+          "file": "src/hookable.ts",
+          "line": 295,
+          "original": "this._hooks[name] = undefined;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `removeHook` never removes the last function of a name."
+        },
+        {
+          "file": "src/hookable.ts",
+          "line": 306,
+          "original": "return;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `removeHook` is never called for a name without hooks."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 40,
+          "original": "serial(array, (function_: any) => function_(...arguments_))",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `mergeHooks` never merges hook sets that share a key, so the `serial` caller it would build never exists."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 40,
+          "original": "function_(...arguments_)",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `mergeHooks` never merges hook sets that share a key, so the `serial` caller it would build never exists."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 51,
+          "original": "return tasks.reduce((promise, task) => promise.then(() => function_(task)), Promise.resolve());",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serial` is only reached through that merged caller."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 51,
+          "original": "promise.then(() => function_(task))",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serial` is only reached through that merged caller."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 51,
+          "original": "function_(task)",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serial` is only reached through that merged caller."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 68,
+          "original": "return console.createTask;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: Node's `console` has no `createTask`."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 109,
+          "original": "const task = createTask(name);\n    return Promise.all(hooks.map((hook) => task.run(() => hook(...args))));",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelTaskCaller` is never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 110,
+          "original": "task.run(() => hook(...args))",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelTaskCaller` is never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 110,
+          "original": "hook(...args)",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelTaskCaller` is never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 117,
+          "original": "return hooks.reduce(\n    (promise, hookFunction) => promise.then(() => hookFunction(...(arguments_ || []))),\n    Promise.resolve(),\n  );",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serialCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 118,
+          "original": "promise.then(() => hookFunction(...(arguments_ || [])))",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serialCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 118,
+          "original": "hookFunction(...(arguments_ || []))",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serialCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 118,
+          "original": "arguments_ || []",
+          "replacement": "true",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serialCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 118,
+          "original": "arguments_ || []",
+          "replacement": "false",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serialCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 118,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `serialCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 125,
+          "original": "return Promise.all(hooks.map((hook) => hook(...(args || []))));",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 125,
+          "original": "hook(...(args || []))",
+          "replacement": "undefined",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 125,
+          "original": "args || []",
+          "replacement": "true",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 125,
+          "original": "args || []",
+          "replacement": "false",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelCaller` is deprecated and never called."
+        },
+        {
+          "file": "src/utils.ts",
+          "line": 125,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelCaller` is deprecated and never called."
         }
       ]
     },
@@ -238,6 +707,265 @@
           "original": "===",
           "replacement": "!==",
           "reason": "Applies to the `typeof key === \"bigint\"` operand (column 55): the Map keys in the corpus tests are strings and numbers, so a key that is neither (and would reach `bigint`) never occurs. The `typeof key === \"number\"` operand with the same replacement (column 28) is reached and killed in every mode; this entry covers only the survived-to-no-coverage change."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 156,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 167,
+          "original": "toLowerCase",
+          "replacement": "toUpperCase",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 222,
+          "original": "return seen;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 224,
+          "original": "seen.length === 0",
+          "replacement": "false",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 229,
+          "original": "if (entry !== null && typeof entry === \"object\") {\n        guard.add(entry as object);\n      }",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 229,
+          "original": "entry !== null",
+          "replacement": "true",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 229,
+          "original": "entry !== null && typeof entry === \"object\"",
+          "replacement": "true",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 229,
+          "original": "entry !== null && typeof entry === \"object\"",
+          "replacement": "false",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 229,
+          "original": "typeof entry === \"object\"",
+          "replacement": "true",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 229,
+          "original": "\"object\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 230,
+          "original": "guard.add(entry as object);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 242,
+          "original": "\"\"",
+          "replacement": "\"Oximut was here!\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 264,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 288,
+          "original": "[]",
+          "replacement": "[\"Oximut was here\"]",
+          "reason": "The `?? []` fallback of `getMaskPaths` is never evaluated (normalized settings always provide the mask paths); V8 coverage ignores it, so this was checked by recording every evaluation in an instrumented run of the corpus tests."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 352,
+          "original": "return this.hashToken(value);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 355,
+          "original": "return censor;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 375,
+          "original": "return { ...(source as object) } as T;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 375,
+          "original": "{ ...(source as object) }",
+          "replacement": "{}",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 395,
+          "original": "return source as T;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 417,
+          "original": "typeof key === \"bigint\"",
+          "replacement": "false",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 417,
+          "original": "\"bigint\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 452,
+          "original": "ctx.inertClones.add(maskedArray);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 469,
+          "original": "maskedArray[index] = this.matchesPath(ctx) ? this.censorValue(item, ctx) : this.recurse(item, ctx);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 471,
+          "original": "ctx.segmentStack.pop();",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 483,
+          "original": "return source as T;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 496,
+          "original": "toLowerCase",
+          "replacement": "toUpperCase",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 506,
+          "original": "matchedValue = undefined;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 526,
+          "original": "matchedValue = undefined;",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 787,
+          "original": "return \"null\";",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 787,
+          "original": "\"null\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 790,
+          "original": "return \"undefined\";",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 790,
+          "original": "\"undefined\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 797,
+          "original": "return String(value);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 804,
+          "original": "return \"[Circular]\";",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 804,
+          "original": "\"[Circular]\"",
+          "replacement": "\"\"",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 813,
+          "original": "return String(value);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 837,
+          "original": "return new MaskingEngine(settings, predicates);",
+          "replacement": "",
+          "reason": "V8 block coverage of the corpus tests reports this code with zero executions."
         }
       ]
     }
