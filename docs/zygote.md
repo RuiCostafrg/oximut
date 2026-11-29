@@ -155,19 +155,22 @@ and a loop pays it on every iteration); a worker forked from a template sets the
 global with its environment, because the template's modules already ran.
 
 A template is a process of its own and stays resident while its lanes run, so it is
-only built for a set of test files that **at least 16 lanes of the batch share**
-(a template that already exists is always used). The other lanes take the ordinary
-zygote path and get the same outcomes. A lane forked from a template only skips
-fetching and evaluating the imports of its test file, which is a few milliseconds for
-most files, while a template costs about 0.8 s of CPU and a resident process for as long
-as it lives; and templates build one after another, which left the lane slots idle. On
-es-toolkit-no-globalthis (1,323 mutants over 198 file sets, a median of 4 lanes each) the
-same run with and without templates measured, on CI at 2 and 4 workers, 258 s and 252 s
-of wall time with a template for every set against 200 s and 171 s without, 504 s and 639 s
-of CPU against 349 s and 429 s, and a peak aggregate RSS of 4.0 and 4.6 GiB against 2.8 and
-3.0 GiB, with the same outcomes. The sets that had 16 or more lanes were the only ones
-whose lanes ran faster from a template. `OXIMUT_PRECOLLECT_MIN_LANES=N` changes the
-minimum (1 builds one for every file set); the parity corpus sets it to 1.
+only built for a set of test files that **at least 6 lanes of the batch share** (a
+template that already exists is always used). The other lanes take the ordinary zygote
+path and get the same outcomes. A lane forked from a template only skips fetching and
+evaluating the imports of its test file: a few milliseconds for most of es-toolkit's
+files, much more for a heavy file such as tslog's, while a template costs about 0.8 s of
+CPU and a resident process for as long as it lives, and templates build one after another,
+which left the lane slots idle. On es-toolkit-no-globalthis (1,323 mutants over 198 file
+sets, a median of 4 lanes each) the same run with a template for every set and with none
+measured, on CI at 2 and 4 workers, 258 s and 252 s of wall time against 200 s and 171 s,
+504 s and 639 s of CPU against 349 s and 429 s, and a peak aggregate RSS of 4.0 and 4.6 GiB
+against 2.8 and 3.0 GiB, with the same outcomes; lanes of sets with fewer than 16 lanes
+ran no faster from a template. Without any template the perf-gate workloads regressed
+instead (colord-scale +69% wall, tslog +22%), and dropping tslog's two smallest sets
+(11 and 6 lanes) cost it 6% wall time and 7% CPU, which is why the minimum is 6 and not
+the 16 at which es-toolkit's templates break even. `OXIMUT_PRECOLLECT_MIN_LANES=N` changes
+the minimum (1 builds one for every file set); the parity corpus sets it to 1.
 
 A template is built per selected set of test files, on first use, by a hidden
 Vitest project, so fetches, resolves and RPC use Vitest's own pool code; its

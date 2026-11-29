@@ -54,12 +54,13 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
 const WARM_PROJECT = 'oximut-warm';
 // A template is a process of its own: it boots Node and Vitest, collects the test
 // file and stays resident for as long as its lanes need it, and a lane forked from it
-// only skips fetching and evaluating the file's imports. Measured on es-toolkit with
-// four to fifteen lanes per file that came to about 0.8 s of CPU per template against
-// no measurable gain per lane, and it left the slots idle while the templates built one
-// after another; a template pays off from roughly sixteen lanes (docs/zygote.md).
+// only skips fetching and evaluating the file's imports. For es-toolkit's small files
+// that saved no measurable time per lane and cost about 0.8 s of CPU per template, and
+// the templates build one after another, which left lane slots idle; a heavy file
+// (tslog's) is worth a template from a handful of lanes. This minimum keeps the sets
+// of the perf-gate workloads and drops the smallest ones (docs/zygote.md).
 // `OXIMUT_PRECOLLECT_MIN_LANES` overrides it for measuring.
-const DEFAULT_MIN_LANES_PER_TEMPLATE = 16;
+const DEFAULT_MIN_LANES_PER_TEMPLATE = 6;
 function minLanesPerTemplate(): number {
   const value = Number(process.env.OXIMUT_PRECOLLECT_MIN_LANES);
   return Number.isInteger(value) && value >= 1 ? value : DEFAULT_MIN_LANES_PER_TEMPLATE;

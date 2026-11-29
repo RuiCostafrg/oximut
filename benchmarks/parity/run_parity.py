@@ -277,7 +277,7 @@ def run_mode(binary, project, project_dir, mode, mode_args, workers, timeout, di
     counters_dir.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith('OXIMUT_ZYGOTE')}
     env['OXIMUT_ZYGOTE_COUNTERS_DIR'] = str(counters_dir)
-    # The adapter builds a precollect template only for a file set that sixteen lanes of a
+    # The adapter builds a precollect template only for a file set that six lanes of a
     # batch share, and the corpus is small: ask for one per file set, so that the default mode
     # still runs the templated path whose outcomes this harness compares.
     env['OXIMUT_PRECOLLECT_MIN_LANES'] = '1'

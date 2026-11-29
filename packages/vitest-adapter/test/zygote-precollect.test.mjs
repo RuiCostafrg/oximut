@@ -121,7 +121,7 @@ async function scenario(
   for (const name of Object.keys(env)) if (name.startsWith('OXIMUT_ZYGOTE')) delete env[name];
   Object.assign(env, {
     // The fixtures are tiny: a template for every file set, whatever the lane count
-    // (the default is a minimum of sixteen lanes per template).
+    // (the default is a minimum of six lanes per template).
     OXIMUT_PRECOLLECT_MIN_LANES: '1',
     OXIMUT_ZYGOTE_COUNTERS_DIR: join(root, 'counters'),
     ...(observe ? { OXIMUT_ZYGOTE_PRECOLLECT_GUARD: 'off' } : {}),
