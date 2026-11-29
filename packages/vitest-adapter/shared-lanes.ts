@@ -696,6 +696,17 @@ export class SharedLanes {
       for (const name of active) tainted.add(name);
     };
     const results: Response[] = new Array(jobs.length);
+    // Slots take lanes grouped by template: a lane that shares a template with an earlier one is
+    // taken right after it, so each template is needed for a short stretch and is retired when it
+    // ends, instead of waiting for lanes scattered over the whole batch. Results stay per position.
+    const first = new Map<string, number>();
+    for (const [position, key] of keys.entries())
+      if (key && !first.has(key)) first.set(key, position);
+    const rank = (position: number) => {
+      const key = keys[position];
+      return (key === undefined ? undefined : first.get(key)) ?? position;
+    };
+    const order = jobs.map((_, position) => position).sort((a, b) => rank(a) - rank(b) || a - b);
     let next = 0;
     let fatal: unknown;
     const slot = async (index: number) => {
@@ -703,7 +714,7 @@ export class SharedLanes {
       const pool = createPool(ctx);
       try {
         while (fatal === undefined && next < jobs.length) {
-          const position = next++;
+          const position = order[next++];
           const job = jobs[position];
           try {
             results[position] = await this.runLane(

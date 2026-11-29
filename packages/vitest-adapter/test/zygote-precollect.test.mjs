@@ -649,3 +649,34 @@ zygoteTest(
     assert.equal(result.counters.fallbacks, 0);
   },
 );
+
+zygoteTest(
+  'rolling lanes that share a template run one after another, whatever their order in the batch',
+  { timeout: 240000 },
+  async (t) => {
+    // Two template keys, interleaved in the batch, one slot: each template serves its lanes in a row
+    // (and can be retired at once) instead of staying resident while lanes of the other run between.
+    const result = await scenario(
+      t,
+      [
+        [
+          ['a1', true],
+          ['b1', true, 'both'],
+          ['a2', true],
+          ['b2', true, 'both'],
+          ['a3', true],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1' },
+      '',
+      'baseline',
+      1,
+    );
+    // Outcomes stay attributed to their own positions.
+    assert.deepEqual(result.outcomes, [['passed', 'passed', 'passed', 'passed', 'passed']]);
+    assert.deepEqual(
+      result.events.map((event) => event.active).filter(Boolean),
+      ['a1', 'a2', 'a3', 'b1', 'b2'],
+    );
+  },
+);
