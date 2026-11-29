@@ -511,3 +511,15 @@ test('a coverage directory is an absolute path offered to a collecting baseline 
   ])
     assert.throws(() => runtime.validateRequest(invalid), /coverageDir|baseline/);
 });
+
+test('a lane CPU budget is an optional positive integer of milliseconds', () => {
+  runtime.validateRequest({ ...mutant, deadlineMs: 5000, cpuBudgetMs: 1000 });
+  runtime.validateRequest({ ...mutant, deadlineMs: 5000 });
+  for (const bad of [0, -1, 1.5, '1000', null, 2147483648]) {
+    assert.throws(
+      () => runtime.validateRequest({ ...mutant, deadlineMs: 5000, cpuBudgetMs: bad }),
+      /Invalid cpuBudgetMs/,
+      String(bad),
+    );
+  }
+});

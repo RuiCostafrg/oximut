@@ -15,6 +15,7 @@ import {
 import {
   type CpuSample,
   classifyCpu,
+  cpuBudgetWaitMs,
   cpuTicks,
   killTree,
   sampleWindowMs,
@@ -148,6 +149,8 @@ export class SharedLanes {
   private deadline = 0;
   // Rolling batches: each lane's own deadline, from the moment that lane starts.
   private laneDeadlines = new Map<string, number>();
+  // Each lane's CPU budget, when its job has one: see `Request.cpuBudgetMs`.
+  private laneCpuBudgets = new Map<string, number>();
   // Rolling batches: lane workers that have not exited yet. One that already gave
   // its result and was killed is `draining`: its slot no longer owns it.
   private liveForks = new Set<{ slot: string; draining: boolean }>();
@@ -208,9 +211,13 @@ export class SharedLanes {
     this.files.clear();
     this.fileTests.clear();
     this.laneDeadlines.clear();
+    this.laneCpuBudgets.clear();
     if (!rolling)
-      for (const [index, job] of jobs.entries())
+      for (const [index, job] of jobs.entries()) {
         this.laneDeadlines.set(`oximut-lane-${index}`, started + job.deadlineMs);
+        if (job.cpuBudgetMs !== undefined)
+          this.laneCpuBudgets.set(`oximut-lane-${index}`, job.cpuBudgetMs);
+      }
     const modules = new Map<string, NonNullable<Request['mutation']>>();
     for (const job of jobs) {
       // Active-only modules cannot be served under one URL in concurrent lanes.
@@ -277,9 +284,12 @@ export class SharedLanes {
                   let timer: ReturnType<typeof setTimeout> | undefined;
                   // Reads the worker's CPU time shortly before the deadline stops it.
                   let sampler: ReturnType<typeof setTimeout> | undefined;
+                  // Stops the worker once it has used its CPU budget.
+                  let cpuWatch: ReturnType<typeof setTimeout> | undefined;
                   const clearTimers = () => {
                     clearTimeout(timer);
                     clearTimeout(sampler);
+                    clearTimeout(cpuWatch);
                   };
                   let finished = false;
                   let stopping = false;
@@ -394,7 +404,10 @@ export class SharedLanes {
                         },
                         Math.max(0, delay - window),
                       );
-                      timer = setTimeout(() => {
+                      // Stops the lane as a timeout: at its wall-clock deadline, or earlier
+                      // when its CPU budget is used up, which is what `known` says.
+                      const expire = (known?: TimeoutKind) => {
+                        clearTimers();
                         this.failures.set(name, HARD_DEADLINE);
                         if (worker instanceof ThreadsPoolWorker) {
                           // terminate() also stops synchronous infinite loops. The pool
@@ -405,13 +418,16 @@ export class SharedLanes {
                         } else {
                           const pid = forkPid();
                           const ticks = cpuTicks(pid);
-                          const kind = classifyCpu(
-                            before,
-                            ticks === undefined ? undefined : { ticks, at: performance.now() },
-                          );
+                          const kind =
+                            known ??
+                            classifyCpu(
+                              before,
+                              ticks === undefined ? undefined : { ticks, at: performance.now() },
+                            );
                           if (kind) this.timeoutKinds.set(name, kind);
                           note?.('lane_deadline_kind', {
                             kind: kind ?? null,
+                            cpuBudget: known !== undefined,
                             pid: pid ?? null,
                             zygote: Boolean(
                               (worker as unknown as { fork?: LaneFork }).fork?.oximutZygote,
@@ -426,7 +442,25 @@ export class SharedLanes {
                             'SIGKILL',
                           );
                         }
-                      }, delay);
+                      };
+                      timer = setTimeout(expire, delay);
+                      // A worker that burns through its CPU budget is looping, whatever
+                      // the clock says: its own CPU time does not stretch when the host
+                      // is busy. A thread's CPU time is the controller's, so only forked
+                      // workers have a budget.
+                      const budget = this.laneCpuBudgets.get(name);
+                      const origin = budget === undefined ? undefined : cpuTicks(forkPid());
+                      if (budget !== undefined && origin !== undefined) {
+                        const watch = () => {
+                          if (finished) return;
+                          const ticks = cpuTicks(forkPid());
+                          if (ticks === undefined) return;
+                          const wait = cpuBudgetWaitMs(origin, ticks, budget);
+                          if (wait > 0) cpuWatch = setTimeout(watch, wait);
+                          else expire('busy');
+                        };
+                        cpuWatch = setTimeout(watch, cpuBudgetWaitMs(origin, origin, budget));
+                      }
                     }
                     return send(message);
                   };
@@ -754,6 +788,8 @@ export class SharedLanes {
       ...(ready ? { OXIMUT_ZYGOTE_TEMPLATE: candidate } : {}),
     };
     this.laneDeadlines.set(name, performance.now() + job.deadlineMs);
+    if (job.cpuBudgetMs === undefined) this.laneCpuBudgets.delete(name);
+    else this.laneCpuBudgets.set(name, job.cpuBudgetMs);
     if (trace) this.laneMutants.set(name, job.mutation!.id);
     // Vitest only clears the specifications it runs. Results of this slot's
     // previous mutant must not survive for the files of this one.
