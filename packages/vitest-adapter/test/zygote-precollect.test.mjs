@@ -117,6 +117,8 @@ async function scenario(
     expectedSkipped: 0,
     reasons: [],
   };
+  // The same files in the other order: a template key of its own.
+  const reversed = { ...both, files: [testFile, otherFile] };
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (name.startsWith('OXIMUT_ZYGOTE')) delete env[name];
   Object.assign(env, {
@@ -165,6 +167,7 @@ async function scenario(
         ...(precollect === undefined ? {} : { precollect }),
         ...(selection === 'both' ? { selection: both } : {}),
         ...(selection === 'other' ? { selection: only } : {}),
+        ...(selection === 'reversed' ? { selection: reversed } : {}),
       }),
     );
     // A width below the lane count makes the batch rolling.
@@ -606,5 +609,43 @@ zygoteTest(
       const exited = mine.find((event) => event.event === 'lane_exit');
       assert.ok(killed && exited && exited.t >= killed.t, `${id}: killed then exited`);
     }
+  },
+);
+
+zygoteTest(
+  'rolling lanes retire a template once its last lane is done',
+  { timeout: 240000 },
+  async (t) => {
+    // Three template keys and one slot: the first batch walks through the templates in order, and
+    // each is needed only until its own lanes have finished. At most the two most recent stay
+    // resident for a following batch, so the oldest is retired when the third finishes and the
+    // second batch, which selects the first file again, has to build that template anew.
+    const result = await scenario(
+      t,
+      [
+        [
+          ['n1', true],
+          ['n2', true],
+          ['n3', true, 'other'],
+          ['n4', true, 'both'],
+        ],
+        [
+          ['n5', true],
+          ['n6', true],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1' },
+      '',
+      'baseline',
+      1,
+    );
+    assert.deepEqual(result.outcomes, [
+      ['passed', 'passed', 'passed', 'passed'],
+      ['passed', 'passed'],
+    ]);
+    assert.equal(result.counters.templates, 4);
+    assert.equal(result.counters.templated, 6);
+    assert.equal(result.counters.zygoteFailures, 0);
+    assert.equal(result.counters.fallbacks, 0);
   },
 );
