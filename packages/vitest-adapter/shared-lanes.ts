@@ -52,6 +52,18 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
   trace.emit('controller', event, { ...fields, eluActive: active, eluIdle: idle });
 };
 const WARM_PROJECT = 'oximut-warm';
+// A template is a process of its own: it boots Node and Vitest, collects the test
+// file and stays resident for as long as its lanes need it, and a lane forked from it
+// only skips fetching and evaluating the file's imports. Measured on es-toolkit with
+// four to fifteen lanes per file that came to about 0.8 s of CPU per template against
+// no measurable gain per lane, and it left the slots idle while the templates built one
+// after another; a template pays off from roughly sixteen lanes (docs/zygote.md).
+// `OXIMUT_PRECOLLECT_MIN_LANES` overrides it for measuring.
+const DEFAULT_MIN_LANES_PER_TEMPLATE = 16;
+function minLanesPerTemplate(): number {
+  const value = Number(process.env.OXIMUT_PRECOLLECT_MIN_LANES);
+  return Number.isInteger(value) && value >= 1 ? value : DEFAULT_MIN_LANES_PER_TEMPLATE;
+}
 // Vitest APIs whose effects a template cannot hand to a later run of the same
 // file: they act on module registries or process-wide state at load time.
 const TEMPLATE_UNSAFE =
@@ -644,29 +656,39 @@ export class SharedLanes {
     const templates = new Map<string, Promise<boolean>>();
     let building: Promise<unknown> = Promise.resolve(true);
     if (precollect) {
+      const keys: (string | undefined)[] = [];
+      const lanes = new Map<string, number>();
+      for (const [position, job] of jobs.entries()) {
+        const key = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
+        keys.push(key);
+        if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
+      }
+      // A template that already exists costs nothing more; a new one is built only for
+      // a file set that enough of this batch's lanes share. The other lanes take the
+      // ordinary zygote path, which gives the same outcomes.
+      const minimum = minLanesPerTemplate();
+      const wanted = new Set(
+        [...lanes]
+          .filter(([key, count]) => count >= minimum || this.templates.has(key))
+          .map(([key]) => key),
+      );
       // The controller outlives batches (a timeout no longer retires it), and a
       // template is a live process: keep only what this batch uses, so that the
       // run's process count and memory do not grow with the number of batches.
-      const needed = new Set<string>();
-      for (const [position, job] of jobs.entries()) {
-        const key = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
-        if (key) needed.add(key);
-      }
-      this.dropTemplatesExcept(needed);
-    }
-    if (precollect)
-      for (const [position, job] of jobs.entries()) {
-        const key = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
-        if (!key || templates.has(key)) continue;
+      this.dropTemplatesExcept(wanted);
+      for (const [position, key] of keys.entries()) {
+        if (!key || !wanted.has(key) || templates.has(key)) continue;
         const known = this.templates.get(key);
         if (known !== undefined) {
           templates.set(key, Promise.resolve(known));
           continue;
         }
-        const build = building.then(() => this.warm(key, plans[position].files)).catch(() => false);
+        const files = plans[position].files;
+        const build = building.then(() => this.warm(key, files)).catch(() => false);
         building = build;
         templates.set(key, build);
       }
+    }
     // Unhandled errors carry no project. One that arrives while lanes run taints
     // them all, as in a barrier batch; one that no lane can have caused (none
     // running) is not taken from any lane's result, but never goes unseen.
