@@ -17,7 +17,7 @@ binary and adapter directory (and zygote addon), then measures both before any o
 
 | workload | what it exercises | candidates | rounds |
 |---|---|---|---|
-| `colord-scale` | 206 mutants on the vendored colord corpus at 4 workers (per-mutant cost) | base, head and StrykerJS 10.1.1 | 1 warmup + 6 |
+| `colord-scale` | 206 mutants on the vendored colord corpus at 4 workers (per-mutant cost) | base, head and StrykerJS 10.1.1 | 1 warmup + 8 |
 | `ufo` | the pinned ufo project at 4 workers (start-up and test selection) | base and head | 1 warmup + 8 |
 | `tslog` | the pinned tslog project at 4 workers (start-up and test selection) | base and head | 1 warmup + 8 |
 | `es-toolkit-no-globalthis` | a large real project, hundreds of mutants | base and head | 1 warmup + 3 |
@@ -63,8 +63,8 @@ Per workload and per metric (wall, CPU, memory):
    fewer workers than matched, memory-pressure pauses), or too few rounds fails the gate. The gate
    never passes because it could not measure, and no label downgrades this.
 
-Tolerances are 5% for wall, CPU and memory, set in `benchmarks/perf-gate.json` (a workload may
-override them). See [Noise and tolerances](#noise-and-tolerances) for how they were chosen.
+Tolerances are 5% for wall, CPU and memory, except 8% for `colord-scale` memory, set in
+`benchmarks/perf-gate.json` (a workload may override them). See [Noise and tolerances](#noise-and-tolerances) for how they were chosen.
 
 ## Labels
 
@@ -117,4 +117,47 @@ other worker counts, other projects or larger scales is outside the gate.
 
 ## Noise and tolerances
 
-To be completed with the main-versus-main runs.
+The tolerances were chosen from null runs: head and base had identical source, so every ratio
+above 1.0 is runner and measurement noise. They ran as pull requests against the gate's own
+branch (the merge ref differs from the base only by a one-line documentation change; both
+sides are built separately from the same source). Each cell is the paired median ratio
+head/base with its 95% bootstrap interval, on the standard `pr` profile with 6 measured rounds on
+`colord-scale` (now 8) and 8 on `ufo` and `tslog`:
+
+| run | workload | wall | CPU | memory (Pss) |
+|---|---|---|---|---|
+| PR #109 (null change) | colord-scale | 0.996 (0.986-1.006) | 1.003 (0.991-1.006) | 1.020 (0.968-1.047) |
+| PR #109 (null change) | ufo | 0.998 (0.990-1.003) | 0.998 (0.994-1.006) | 0.998 (0.989-1.011) |
+| PR #109 (null change) | tslog | 0.999 (0.994-1.003) | 0.998 (0.994-1.001) | 0.980 (0.927-1.013) |
+| noise 1 | colord-scale | 1.030 (0.998-1.051) | 1.025 (0.992-1.046) | 1.037 (0.964-1.074) |
+| noise 1 | ufo | 1.007 (0.972-1.029) | 1.005 (0.987-1.027) | 1.000 (0.993-1.008) |
+| noise 1 | tslog | 0.991 (0.959-1.001) | 0.993 (0.962-1.008) | 1.002 (0.970-1.044) |
+| noise 2 | colord-scale | 0.996 (0.982-1.003) | 0.999 (0.987-1.002) | 0.976 (0.947-1.018) |
+| noise 2 | ufo | 1.002 (0.992-1.005) | 1.003 (0.989-1.007) | 1.003 (0.993-1.005) |
+| noise 2 | tslog | 0.998 (0.990-1.007) | 1.000 (0.992-1.005) | 1.013 (0.995-1.043) |
+| noise 3 | colord-scale | 1.006 (0.964-1.030) | 1.000 (0.993-1.022) | 0.975 (0.932-1.051) |
+| noise 3 | ufo | 1.002 (0.979-1.013) | 0.997 (0.989-1.004) | 0.998 (0.988-1.009) |
+| noise 3 | tslog | 1.006 (0.984-1.016) | 1.005 (0.981-1.017) | 0.998 (0.968-1.012) |
+
+All 36 gated cells (four runs, three workloads, three metrics) passed with no warning (the first
+run is this pull request's own, whose head differs from main only by the gate). Worst null medians:
+
+| workload | wall | CPU | memory (Pss) |
+|---|---|---|---|
+| colord-scale | 1.030 | 1.025 | 1.037 |
+| ufo | 1.007 | 1.005 | 1.003 |
+| tslog | 1.006 | 1.005 | 1.013 |
+
+The paired design cancels most drift: wall and CPU medians stayed within 3%, so the 5% tolerance
+leaves at least two points of margin, and the second condition (the interval must exclude 1.0)
+never held together with it in a null run (the highest interval lower bound on any metric was 1.0 or below). Memory on `colord-scale` is the noisy metric (Oximut samples its own Pss
+about once a second and a run is short): a null interval reached 1.074, so that one metric uses
+8%; on `ufo` and `tslog` memory noise is at most 1.3% and 5% stays.
+
+Regression proof: a throwaway branch added a 20 ms stall to every mutant worker. The gate failed
+on `colord-scale` wall time (median 1.078, interval 1.055-1.082, tolerance 1.05) and passed CPU and
+memory, as it must (the stall is idle time). The same stall moved `tslog` wall by 3.6% and `ufo` by
+1.7%, which is under the tolerance, so a wall regression smaller than the tolerance on those
+two workloads is not caught; `colord-scale` is the sensitive one. Rerun the null measurement
+(`workflow_dispatch` with `base: head`) after changing the runner image, the workloads or the
+tolerances.
