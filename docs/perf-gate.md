@@ -152,7 +152,11 @@ The paired design cancels most drift: wall and CPU medians stayed within 3%, so 
 leaves at least two points of margin, and the second condition (the interval must exclude 1.0)
 never held together with it in a null run (the highest interval lower bound on any metric was 1.0 or below). Memory on `colord-scale` is the noisy metric (Oximut samples its own Pss
 about once a second and a run is short): a null interval reached 1.074, so that one metric uses
-8%; on `ufo` and `tslog` memory noise is at most 1.3% and 5% stays.
+8%; on `ufo` and `tslog` the null medians stayed within 1.3% above 1.0 (the final run of this
+pull request measured `tslog` Pss at 0.944, 0.889-0.991: noisy in both directions, but a false
+failure needs a median above 1.05 with an interval above 1.0, which no null run produced) and 5%
+stays. Runners differ in CPU model between runs (Xeon Platinum 8573C and Xeon 6975P-C were both
+seen), so only ratios within one run are meaningful.
 
 Regression proof: a throwaway branch added a 20 ms stall to every mutant worker. The gate failed
 on `colord-scale` wall time (median 1.078, interval 1.055-1.082, tolerance 1.05) and passed CPU and
