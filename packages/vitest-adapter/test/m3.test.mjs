@@ -35,6 +35,15 @@ async function fixture(t) {
       join(root, 'a.test.ts'),
       `import { test, expect } from 'vitest'; import { enabled } from './source';
 let remembered; test('duplicate', () => { remembered = enabled(); });
+/** Test durations are timings of real runs: present and sane, never equal between two. */
+const untimed = (coverage) => ({
+  ...coverage,
+  tests: coverage.tests.map(({ durationMs, ...test }) => {
+    assert.ok(Number.isInteger(durationMs) && durationMs >= 0, JSON.stringify(test));
+    return test;
+  }),
+});
+
 test('duplicate', () => { expect(remembered).toBe(true); });`,
     ),
     writeFile(
@@ -177,7 +186,7 @@ test('M3 collects stable duplicate identities, explicit empty hits and preserves
   ]);
   assert.deepEqual(first.coverage.hits.find((hit) => hit.mutantId === uncalled).tests, []);
   const second = await run(root, collect(root));
-  assert.deepEqual(second.coverage, first.coverage);
+  assert.deepEqual(untimed(second.coverage), untimed(first.coverage));
   const selected = await run(root, {
     ...request(root, 'export const enabled = () => false;'),
     selection: selection(root),
@@ -201,7 +210,7 @@ test('M3 hands a collecting baseline’s coverage over as a file when offered a 
   assert.equal(sent.coverage, undefined);
   assert.match(sent.coverageFile, /^coverage-\d+-\d+\.json$/);
   const written = JSON.parse(await readFile(join(coverageDir, sent.coverageFile), 'utf8'));
-  assert.deepEqual(written, inline.coverage);
+  assert.deepEqual(untimed(written), untimed(inline.coverage));
   assert.throws(() => validateRequest({ ...request(root), coverageDir }), /coverageDir/);
 });
 
@@ -315,7 +324,7 @@ test('M3 persistent collection does not retain probes or test filters across job
   assert.equal(baseline.tests.passed, 3);
   assert.equal(baseline.coverage, undefined);
   const again = await send(collect(root));
-  assert.deepEqual(again.coverage, first.coverage);
+  assert.deepEqual(untimed(again.coverage), untimed(first.coverage));
 });
 
 test('M3 retains kills when a mutation dynamically skips another test', {
