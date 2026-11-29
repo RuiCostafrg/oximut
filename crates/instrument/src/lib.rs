@@ -705,11 +705,11 @@ fn switch(
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).map_err(|e| e.to_string())?;
     let parsed = Parser::new(&allocator, source, source_type).parse();
-    if may_shadow(&parsed.program, "process")
+    if process_conflict(&parsed.program)
         || injected_global_conflict(&parsed.program, Some(ACTIVE_MUTANT_SLOT))
         || source.contains(ACTIVE_MUTANT_SLOT)
     {
-        generated.diagnostics.push("mutation switching fallback: process, globalThis, reserved selector name, or with statement may interfere with the Node selector; using fresh static mutants".into());
+        generated.diagnostics.push("mutation switching fallback: a rewritten or shadowed process, globalThis, reserved selector name, or with statement may interfere with the Node selector; using fresh static mutants".into());
         return Ok((generated, Switch::Static));
     }
     let global_conflict = (probes && source.contains(PROBE_HOOK)).then_some("probe-reserved-name");
@@ -992,26 +992,57 @@ const ACTIVE_MUTANT_SLOT: &str = "__oximut_active__";
 const ACTIVE_MUTANT: &str =
     "(globalThis.__oximut_active__ ??= process.env.OXIMUT_ACTIVE_MUTANT ?? \"\")";
 
-/// Whether an injected free reference to `name` could resolve to something
-/// other than the global: the source names it, or a sloppy-mode `with` scope
-/// could supply a same-named property without naming it.
-fn may_shadow(program: &Program<'_>, name: &str) -> bool {
-    struct Use<'n>(&'n str, bool);
-    impl<'a> Visit<'a> for Use<'_> {
-        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.1 |= it.name == self.0;
-        }
+/// Whether the selector's free `process` (it reads `process.env`) could resolve to
+/// something other than the global process's environment. Reading `process` never
+/// changes what the selector sees (es-toolkit, pathe and most Node libraries do), so
+/// only what could redirect it counts: a binding named `process` (parameter,
+/// declaration, import), writing the identifier (`process = x`, `process++`,
+/// `for (process of xs)`, `({ process } = o)`), replacing or deleting
+/// `process.env` (a write to any other property is harmless, a computed one is
+/// not known), and a sloppy-mode `with` scope, which can supply a same-named
+/// property without naming it.
+fn process_conflict(program: &Program<'_>) -> bool {
+    struct Conflict(bool);
+    fn process_env(member: &MemberExpression<'_>) -> bool {
+        member
+            .object()
+            .without_parentheses()
+            .is_specific_id("process")
+            && member
+                .static_property_name()
+                .is_none_or(|name| name == "env")
+    }
+    impl<'a> Visit<'a> for Conflict {
         fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.1 |= it.name == self.0;
+            self.0 |= it.name == "process";
         }
         fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
-            self.1 = true;
+            self.0 = true;
             walk::walk_with_statement(self, it);
         }
+        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+            if let SimpleAssignmentTarget::AssignmentTargetIdentifier(target) = it {
+                self.0 |= target.name == "process";
+            }
+            self.0 |= it.as_member_expression().is_some_and(process_env);
+            walk::walk_simple_assignment_target(self, it);
+        }
+        fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+            self.0 |= it.operator == UnaryOperator::Delete
+                && it.argument.get_member_expr().is_some_and(process_env);
+            walk::walk_unary_expression(self, it);
+        }
+        fn visit_assignment_target_property_identifier(
+            &mut self,
+            it: &AssignmentTargetPropertyIdentifier<'a>,
+        ) {
+            self.0 |= it.binding.name == "process";
+            walk::walk_assignment_target_property_identifier(self, it);
+        }
     }
-    let mut found = Use(name, false);
-    found.visit_program(program);
-    found.1
+    let mut conflict = Conflict(false);
+    conflict.visit_program(program);
+    conflict.0
 }
 
 /// Probe expression evaluation without changing values, operand order, or the
@@ -1696,8 +1727,8 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             generate("src/a.ts", path, source).unwrap().mutants[0].code
         );
         assert!(!generated.mutants[0].code.contains("__oximut_m3_hit__"));
-        // process use: static mutants keep the separate probe-only module.
-        let source = "export const x = process.argv.length + 2;";
+        // A rewritten process.env: static mutants keep the separate probe-only module.
+        let source = "process.env = {}; export const x = process.argv.length + 2;";
         let (generated, coverage) = generate_switched_probed("src/a.ts", path, source).unwrap();
         assert!(
             generated
@@ -1738,6 +1769,90 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             assert_eq!(switched.mutants[0].code, static_mutant.code);
             assert_eq!(execute(source, ""), "7\n");
             assert_eq!(execute(&switched.mutants[0].code, ""), "3\n");
+        }
+    }
+
+    #[test]
+    fn files_that_only_read_process_are_switched() {
+        // Real Node code reads `process` all the time (pathe's resolve loop calls
+        // `process.cwd()`); a read cannot change what the injected selector reads.
+        let path = Path::new("/project/src/a.js");
+        for source in [
+            "console.log(process.argv.length > 0 ? 5 + 2 : 0);",
+            "process.env.OTHER = 'x'; console.log(5 + 2);",
+            "const cwd = process.cwd; console.log(typeof cwd === 'function' ? 5 + 2 : 0);",
+            "process.cwd = () => '/'; console.log(5 + 2 + process.cwd().length);",
+            "Object.assign(process.env, { OTHER: 'x' }); console.log(5 + 2);",
+        ] {
+            let shared = generate_switched("src/a.js", path, source).unwrap();
+            assert!(
+                !shared
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.contains("switching fallback")),
+                "{source}"
+            );
+            let subtraction = shared.mutants.iter().find(|m| m.original == "+").unwrap();
+            // The shared module runs its original code with no active mutant and the
+            // mutant with its id, exactly like the static mutant.
+            let fresh = generate("src/a.js", path, source).unwrap();
+            let static_mutant = fresh
+                .mutants
+                .iter()
+                .find(|m| m.id == subtraction.id)
+                .unwrap();
+            assert_eq!(
+                execute(&subtraction.code, ""),
+                execute(source, ""),
+                "{source}"
+            );
+            assert_eq!(
+                execute(&subtraction.code, &subtraction.id),
+                execute(&static_mutant.code, ""),
+                "{source}"
+            );
+            assert_ne!(
+                execute(&subtraction.code, &subtraction.id),
+                execute(source, "")
+            );
+        }
+    }
+
+    #[test]
+    fn what_could_redirect_the_selectors_process_falls_back_to_static_mutants() {
+        let path = Path::new("/project/src/a.js");
+        for source in [
+            "function f(process) { return 5 + 2; }",
+            "var process = {}; console.log(5 + 2);",
+            "import process from 'node:process'; console.log(5 + 2);",
+            "process = {}; console.log(5 + 2);",
+            "process += 1; console.log(5 + 2);",
+            "process++; console.log(5 + 2);",
+            "for (process of []) {} console.log(5 + 2);",
+            "({ process } = {}); console.log(5 + 2);",
+            "[process] = [{}]; console.log(5 + 2);",
+            "process.env = {}; console.log(5 + 2);",
+            "(process).env = {}; console.log(5 + 2);",
+            "process['env'] = {}; console.log(5 + 2);",
+            "process[key] = {}; console.log(5 + 2);",
+            "delete process.env; console.log(5 + 2);",
+            "var scope = {}; with (scope) { console.log(5 + 2); }",
+        ] {
+            let result = generate_switched("src/a.js", path, source).unwrap();
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.contains("switching fallback")),
+                "{source}"
+            );
+            // Each mutant carries its own module, with only its own edit.
+            let fresh = generate("src/a.js", path, source).unwrap();
+            assert_eq!(result.mutants.len(), fresh.mutants.len(), "{source}");
+            for (fallback, fresh) in result.mutants.iter().zip(&fresh.mutants) {
+                assert_eq!(fallback.code, fresh.code, "{source}");
+                assert!(!fallback.code.contains("__oximut_active__"), "{source}");
+            }
         }
     }
 

@@ -52,6 +52,31 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   full one. An explicit `--timeout-constant-ms` is used for every job and an explicit
   `--timeout-ms` is never derived. The report's `deadlineMs` is the deadline the first
   attempt ran under.
+* A rolling lane also has a **CPU budget**, which stops it before its wall-clock
+  deadline when it is looping:
+
+  ```text
+  lane CPU budget = baseline time of the test files the lane runs * --timeout-factor
+                    + 1000 ms of CPU time
+  ```
+
+  The adapter reads the lane worker's CPU time (`/proc/<pid>/stat`) from the moment
+  the worker is asked to run and stops the worker, with its process tree, as soon as
+  it has used the budget. The outcome is the same `timeout`, reported as `busy` (the
+  worker was on the CPU, so the zygote watchdog does not rerun it). Why a second limit
+  next to the first: a wall-clock deadline must leave room for a busy host, so its
+  constant is StrykerJS's 5 s, and every mutant that loops forever holds a worker for
+  all of it. A worker's CPU time does not stretch when the host is busy, and a lane
+  that finishes uses little of it: on traced es-toolkit runs (1209 lanes, 2 and 4
+  workers on 4 vCPUs) a lane of a selective run used 10 ms at the median and at most
+  200 ms, so 1000 ms leaves five times that to spare, while the 89 looping mutants
+  used the whole 5 s. A lane that waits on timers or a stalled process uses no CPU
+  and still gets the whole wall-clock deadline; a mutant that is slow but finishes
+  within the budget is never cut short. The budget applies only to forked workers of
+  the shared controller (not to thread isolation or ordinary workers), and an
+  explicit `--timeout-ms` or `--timeout-constant-ms` turns it off: the deadline you
+  chose is the only one. The report's `deadlineMs` stays the wall-clock deadline, so
+  a `timeout` that is far below it was stopped by the budget.
 * The result is bounded by 86400000 ms (24 h).
 
 An adapter that reports no per-file times (a custom adapter) gets the baseline job's wall

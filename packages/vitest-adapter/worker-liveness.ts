@@ -143,3 +143,23 @@ function signalKill(pid: number): void {
     process.kill(pid, 'SIGKILL');
   } catch {}
 }
+
+/** Never wait longer than this between two readings of a lane's CPU time. */
+const MAX_BUDGET_WAIT_MS = 250;
+/** Never poll faster than this: `/proc` times have 10 ms ticks. */
+const MIN_BUDGET_WAIT_MS = 25;
+
+/**
+ * How long to wait before reading a lane's CPU time again, given the ticks it had when
+ * it was asked to run (`origin`), the ticks it has now and its budget: 0 when the budget
+ * is used up. A worker uses at most a few cores' worth of CPU time per millisecond (the
+ * main thread plus V8's helper threads), so waiting half of what is left cannot miss the
+ * moment it is spent by more than the minimum wait; a looping worker spends it in a
+ * handful of readings, an idle one costs one reading every 250 ms.
+ */
+export function cpuBudgetWaitMs(origin: number, ticks: number, budgetMs: number): number {
+  const usedMs = (Math.max(0, ticks - origin) * 1000) / CLOCK_TICKS_PER_SECOND;
+  const left = budgetMs - usedMs;
+  if (left <= 0) return 0;
+  return Math.min(MAX_BUDGET_WAIT_MS, Math.max(MIN_BUDGET_WAIT_MS, left / 2));
+}

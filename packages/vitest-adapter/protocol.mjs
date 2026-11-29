@@ -74,6 +74,13 @@ export function validateRequest(value) {
   )
     throw new Error('Invalid deadlineMs');
   if (
+    value.cpuBudgetMs !== undefined &&
+    (!Number.isSafeInteger(value.cpuBudgetMs) ||
+      /** @type {number} */ (value.cpuBudgetMs) < 1 ||
+      /** @type {number} */ (value.cpuBudgetMs) > 2147483647)
+  )
+    throw new Error('Invalid cpuBudgetMs');
+  if (
     value.workers !== undefined &&
     (!Number.isSafeInteger(value.workers) ||
       /** @type {number} */ (value.workers) < 1 ||

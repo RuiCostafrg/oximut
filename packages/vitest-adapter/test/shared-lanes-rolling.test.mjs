@@ -291,6 +291,33 @@ test('a timeout says whether its worker was running, stalled or answering', {
   await c.close();
 });
 
+test('a lane that burns its CPU budget is stopped long before its wall-clock deadline', {
+  timeout: 240000,
+}, async (t) => {
+  const s = await fixture(t);
+  const c = await s.controller();
+  // `spin` loops on the CPU under a 60 s deadline but a 1 s budget; `stall` uses no CPU,
+  // so its budget never fires and it keeps its own, shorter, deadline; `f1` finishes.
+  const budget = (id, deadlineMs, cpuBudgetMs) => ({ ...s.job(id, deadlineMs), cpuBudgetMs });
+  const jobs = [budget('spin', 60000, 1000), budget('stall', 8000, 500), budget('f1', 60000, 1000)];
+  const started = Date.now();
+  const result = await c.run({ ...jobs[0], workers: 2, lanes: jobs });
+  const elapsed = Date.now() - started;
+  assert.deepEqual(summary(result.lanes), [
+    ['spin', 'timeout'],
+    ['stall', 'timeout'],
+    ['f1', 'passed'],
+  ]);
+  // Busy: it was stopped for what it had used, so no rerun on an ordinary worker is owed.
+  assert.equal(result.lanes[0].timeoutKind, 'busy');
+  assert.equal(result.lanes[1].timeoutKind, 'idle');
+  // The batch waited for `stall` (8 s) and never for `spin`'s 60 s deadline.
+  assert.ok(elapsed < 40000, `the batch took ${elapsed} ms: spin was not stopped at its budget`);
+  const log = await s.events();
+  gone([...new Set(log.map((event) => event.pid))]);
+  await c.close();
+});
+
 test('a lane stopped at its deadline takes its whole process tree with it', {
   timeout: 240000,
 }, async (t) => {

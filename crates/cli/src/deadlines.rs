@@ -36,6 +36,14 @@ pub const DEFAULT_TIMEOUT_CONSTANT_MS: u64 = 10_000;
 /// worker forks and the lane's reruns on an ordinary worker keep
 /// [`DEFAULT_TIMEOUT_CONSTANT_MS`].
 pub const DEFAULT_LANE_CONSTANT_MS: u64 = 5_000;
+/// The constant of a lane's CPU budget (see [`Deadlines::cpu_budget_for_lane`]): the CPU
+/// time a lane's worker may use beyond what its tests used in the baseline before it
+/// is stopped as a timeout, without waiting for the wall-clock deadline. Measured on
+/// traced es-toolkit runs (1209 lanes, 2 and 4 workers on 4 vCPUs): a lane that
+/// finished used 10 ms of CPU at the median, 150 to 200 ms at the maximum, among the
+/// lanes of a selective run, while the 89 looping mutants each held a worker for the
+/// whole 5 s constant. 1 s is five times the largest CPU time any finishing lane used.
+pub const DEFAULT_LANE_CPU_CONSTANT_MS: u64 = 1_000;
 /// Warming a spare controller runs no tests.
 pub const WARM_TIMEOUT_MS: u64 = 30_000;
 /// The largest `--timeout-factor`, so that `time * factor` stays representable.
@@ -54,6 +62,10 @@ pub struct Deadlines {
     /// Added to every other mutant job: it covers a cold controller's start-up and
     /// the fork of the worker too.
     pub constant_ms: u64,
+    /// The constant of a lane's CPU budget, or `None` for no budget: an explicit
+    /// `--timeout-ms` or `--timeout-constant-ms` is the user's own deadline and is
+    /// not second-guessed.
+    pub lane_cpu_constant_ms: Option<u64>,
 }
 
 impl Default for Deadlines {
@@ -64,6 +76,7 @@ impl Default for Deadlines {
             factor: DEFAULT_TIMEOUT_FACTOR,
             lane_constant_ms: DEFAULT_LANE_CONSTANT_MS,
             constant_ms: DEFAULT_TIMEOUT_CONSTANT_MS,
+            lane_cpu_constant_ms: Some(DEFAULT_LANE_CPU_CONSTANT_MS),
         }
     }
 }
@@ -82,6 +95,30 @@ impl Deadlines {
     /// The deadline of such a job when it runs as a lane of a shared controller.
     pub fn for_lane(&self, timings: &SuiteTimings, selection: Option<&Selection>) -> u64 {
         self.derive(timings, selection, self.lane_constant_ms)
+    }
+
+    /// The CPU time a lane's worker may use, from the moment it is asked to run, before
+    /// it is stopped as a timeout: the baseline time of the tests it runs times the
+    /// factor, plus [`DEFAULT_LANE_CPU_CONSTANT_MS`], as the deadline is derived.
+    ///
+    /// A wall-clock deadline has to leave room for a busy host (a lane waits for its
+    /// share of the CPU, and for its neighbours' garbage collection), so its constant is
+    /// StrykerJS's 5 s. A worker's own CPU time does not stretch with the load: a
+    /// mutant that loops has used its budget a second after it starts, whatever else
+    /// runs, and one that is only slow has used no more than its tests need. A lane
+    /// that waits on timers or on a stalled process uses no CPU and still gets the
+    /// whole deadline. `None` when there is no budget, or it would not fire before
+    /// the lane's deadline.
+    pub fn cpu_budget_for_lane(
+        &self,
+        timings: &SuiteTimings,
+        selection: Option<&Selection>,
+    ) -> Option<u64> {
+        if self.fixed_ms.is_some() {
+            return None;
+        }
+        let budget = self.derive(timings, selection, self.lane_cpu_constant_ms?);
+        (budget < self.for_lane(timings, selection)).then_some(budget)
     }
 
     /// What a lane's deadline gains when its job runs on an ordinary worker instead
@@ -380,6 +417,55 @@ mod tests {
         };
         assert_eq!(fixed.for_lane(&suite(), None), 1_234);
         assert_eq!(fixed.cold_extra_ms(), 0);
+    }
+
+    #[test]
+    fn a_lane_may_use_its_tests_time_plus_a_cpu_constant_before_its_deadline() {
+        let deadlines = Deadlines::default();
+        let selection = files(&["/a.test.ts"], 4, 10);
+        let time = (suite().run_time_ms(Some(&selection)) * DEFAULT_TIMEOUT_FACTOR).ceil() as u64;
+        // Same derivation as the deadline, with the smaller constant.
+        assert_eq!(
+            deadlines.cpu_budget_for_lane(&suite(), Some(&selection)),
+            Some(time + DEFAULT_LANE_CPU_CONSTANT_MS)
+        );
+        assert!(
+            deadlines
+                .cpu_budget_for_lane(&suite(), Some(&selection))
+                .unwrap()
+                < deadlines.for_lane(&suite(), Some(&selection))
+        );
+        // A mutant that runs the whole suite is given the whole suite's time.
+        let whole = deadlines.cpu_budget_for_lane(&suite(), None).unwrap();
+        assert_eq!(
+            whole,
+            (40_200.0 * DEFAULT_TIMEOUT_FACTOR) as u64 + DEFAULT_LANE_CPU_CONSTANT_MS
+        );
+        // An explicit deadline or constant is the user's own: no budget under it.
+        for explicit in [
+            Deadlines {
+                fixed_ms: Some(1_234),
+                ..Deadlines::default()
+            },
+            Deadlines {
+                lane_cpu_constant_ms: None,
+                ..Deadlines::default()
+            },
+        ] {
+            assert_eq!(
+                explicit.cpu_budget_for_lane(&suite(), Some(&selection)),
+                None
+            );
+        }
+        // A budget that would not fire before the deadline is not sent.
+        let generous = Deadlines {
+            lane_constant_ms: 500,
+            ..Deadlines::default()
+        };
+        assert_eq!(
+            generous.cpu_budget_for_lane(&suite(), Some(&selection)),
+            None
+        );
     }
 
     #[test]
