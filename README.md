@@ -43,6 +43,20 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 - Control total process-tree memory and avoid excessive concurrency.
 - Explain every mutant result and every fallback in machine-readable reports.
 
+## Install
+
+On Ubuntu 24.04 x86-64, install the prebuilt package from npm and run it with
+the `oximut` command:
+
+```sh
+npm install --save-dev @lotinha/oximut
+npx oximut --help
+```
+
+The package is scoped because npm does not accept the unscoped name `oximut`;
+the command is unchanged. See the [installation guide](docs/install.md) for
+other channels and requirements.
+
 ## Start here
 
 - [Implementation plan](PLAN.md): milestones, dependencies, and acceptance gates.

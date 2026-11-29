@@ -31,6 +31,7 @@ ARCHIVE = "validated-prefix.tar.gz"
 BUNDLE = "lib/oximut"
 LAUNCHER = "bin/oximut"
 NPM_LAUNCHER = "bin/oximut-npm"
+NPM_NAME = "@lotinha/oximut"  # npm rejects the unscoped name; the command stays "oximut".
 TS_PRELOAD = f"{BUNDLE}/packages/vitest-adapter/npm-typescript.mjs"
 BINARY = f"{BUNDLE}/oximut"
 ADDON = f"{BUNDLE}/packages/vitest-adapter/native/build/zygote-fork.node"
@@ -158,7 +159,7 @@ def package_files(archive, files, evidence, prefix_digest, version):
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", node)
             and evidence["toolVersions"]["node"] == f"v{node}", "prefix package metadata mismatch")
     manifest = {
-        "name": "oximut",
+        "name": NPM_NAME,
         "version": version,
         "description": "Mutation testing for JavaScript and TypeScript with Vitest",
         "license": "MIT",

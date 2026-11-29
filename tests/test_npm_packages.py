@@ -100,7 +100,7 @@ class NpmPackageTest(unittest.TestCase):
                 self.assertEqual(archive.extractfile(f"package/{name}").read(), contents)
             manifest = json.load(archive.extractfile("package/package.json"))
             self.assertEqual(manifest["bin"], {"oximut": NPM.NPM_LAUNCHER})
-            self.assertEqual((manifest["name"], manifest["version"]), ("oximut", VERSION))
+            self.assertEqual((manifest["name"], manifest["version"]), ("@lotinha/oximut", VERSION))
             self.assertEqual((manifest["os"], manifest["cpu"], manifest["libc"]),
                              (["linux"], ["x64"], ["glibc"]))
             self.assertTrue({"scripts", "dependencies", "optionalDependencies", "devDependencies",
@@ -139,7 +139,7 @@ class NpmPackageTest(unittest.TestCase):
 
         commands = project / "node_modules"
         env = {**os.environ, "NODE_OPTIONS": "--import=data:text/javascript,globalThis.base%3D40"}
-        original = subprocess.run([commands / "oximut" / NPM.LAUNCHER, worker], cwd=project,
+        original = subprocess.run([commands / "@lotinha" / "oximut" / NPM.LAUNCHER, worker], cwd=project,
                                   env=env, capture_output=True, text=True, timeout=15)
         self.assertNotEqual(original.returncode, 0)
         self.assertIn("ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING", original.stderr)

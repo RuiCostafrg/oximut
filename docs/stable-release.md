@@ -21,13 +21,19 @@ Review the [release checklist](maintenance.md) against the final revision.
 5. Verify the attached `oximut.rb` against the same release workflow, tag, and
    commit, then open its update PR in the public Homebrew tap. Run the formula's
    fresh and persistent installation smoke on Ubuntu 24.04 x86-64 before merging.
-6. Publish the attested `oximut-1.0.0.tgz` to npm. For a newly registered
-   package, use an authenticated maintainer session for the first publication
-   and configure npm's trusted publisher for `npm-publish.yml` with the
-   `release` environment afterward. When the trusted publisher is configured,
-   dispatch the workflow with `gh workflow run npm-publish.yml --ref v1.0.0`.
-   It verifies the release attestation and stages the tarball for approval on npm.
-   npm provenance identifies the tag and commit used for the staging run.
+6. Publish the attested `oximut-VERSION.tgz` to npm as `@lotinha/oximut`
+   (npm blocks the unscoped `oximut`; the command is unchanged). Dispatch
+   the workflow from the release tag with the same tag as its input, for
+   example `gh workflow run npm-publish.yml --ref vX.Y.Z -f tag=vX.Y.Z`.
+   It checks that the tag is a stable semver tag with a published release,
+   verifies the release attestation and the scoped manifest name, and stages
+   the tarball. The maintainer account uses device 2FA and npm routes
+   publishes through staging, so the maintainer approves the staged package
+   on npmjs.com. npm provenance identifies the tag and commit used for the
+   staging run. Version 1.0.0 was published once by hand from a repack of the
+   release asset with only the manifest name and README install line changed,
+   so its `oximut-1.0.0.tgz` asset (which keeps the unscoped name) is not
+   re-staged by this workflow; it applies to later releases.
 
 The stable prefix is `validated-prefix.tar.gz`. It uses the same layout as the
 RC prefix and carries the launcher, executable, adapter, locked dependencies,

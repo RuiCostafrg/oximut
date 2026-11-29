@@ -1,7 +1,22 @@
 name: Npm publication
 
+# The npm package is the scoped `@lotinha/oximut`: npm rejects the unscoped
+# name as too similar to an existing package. The installed command is still
+# `oximut`. Dispatch this workflow with `--ref vX.Y.Z` and the same tag as the
+# `tag` input. It verifies the attested release package and stages it.
+#
+# The maintainer account uses device 2FA and npm routes publishes through
+# staging, so this workflow only stages the package; the maintainer then
+# approves it on npmjs.com. npm trusted publishing (OIDC) can replace that
+# manual login once it is configured for `@lotinha/oximut` in the package
+# settings; see docs/npm-packaging.md.
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to publish to npm, such as v1.0.1. It must also be the ref this workflow runs from.
+        required: true
+        type: string
 
 permissions: {}
 
@@ -13,7 +28,7 @@ jobs:
   stage:
     if: >-
       github.repository == 'RuiCostafrg/oximut' &&
-      github.ref == 'refs/tags/v1.0.0' &&
+      github.ref == format('refs/tags/{0}', inputs.tag) &&
       github.actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -23,9 +38,17 @@ jobs:
       attestations: read
       id-token: write
     env:
-      TAG: v1.0.0
-      PACKAGE: oximut-1.0.0.tgz
+      TAG: ${{ inputs.tag }}
+      NPM_NAME: '@lotinha/oximut'
     steps:
+      - name: Validate the release tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "Tag must be a stable semver tag such as v1.0.1: $TAG" >&2; exit 1; }
+          test "$GITHUB_REF" = "refs/tags/$TAG" || { echo "Run this workflow from the $TAG tag." >&2; exit 1; }
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "PACKAGE=oximut-${TAG#v}.tgz" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.3.1'
@@ -54,16 +77,17 @@ jobs:
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           tar -xOzf "assets/$PACKAGE" package/package.json |
-            jq -e '.name == "oximut" and .version == "1.0.0" and (.private != true) and (has("scripts") | not)' >/dev/null
+            jq -e --arg name "$NPM_NAME" --arg version "$VERSION" \
+              '.name == $name and .version == $version and (.private != true) and (has("scripts") | not)' >/dev/null
       - name: Stage the verified npm package
         run: |
           set -euo pipefail
           file="./assets/$PACKAGE"
           integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
           errors="$RUNNER_TEMP/npm-view.err"
-          if existing=$(npm view oximut@1.0.0 dist.integrity 2>"$errors"); then
+          if existing=$(npm view "$NPM_NAME@$VERSION" dist.integrity 2>"$errors"); then
             test "$existing" = "$integrity" || { echo 'Published npm package differs from release bytes.' >&2; exit 1; }
-            echo 'oximut@1.0.0 is already published with the expected integrity.' >> "$GITHUB_STEP_SUMMARY"
+            echo "$NPM_NAME@$VERSION is already published with the expected integrity." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           grep -qx 'npm error code E404' "$errors" || { cat "$errors" >&2; exit 1; }

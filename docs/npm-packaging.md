@@ -23,6 +23,12 @@ compares the tarball's file inventory, bytes, and normalized modes with the
 prefix. `BUILD-PROVENANCE.json` records the source archive, prefix, and binary
 digests. The trusted R3 artifact supplies the prefix and its checksum together.
 
+The npm package name is `@lotinha/oximut`: npm rejects the unscoped `oximut`
+as too similar to an existing package. The generated manifest sets
+`"name": "@lotinha/oximut"` while `bin` stays `{"oximut": "bin/oximut-npm"}`, so
+the installed command is `oximut`. The tarball file keeps the name
+`oximut-VERSION.tgz`.
+
 The tarball retains the runtime under `lib/oximut`, including the full locked
 dependency tree and native addon. It omits the internal npm-generated
 `node_modules/.bin` symlinks, which npm drops during extraction and the
@@ -38,3 +44,17 @@ and checks the npm-linked command's version. The existing mutation smoke
 exercises the packaged fresh and persistent adapters, including actual
 zygote forks. Release packaging should include this native smoke. Omitting the
 flag is useful for inspecting package contents on a different build host.
+
+## Publish
+
+`.github/workflows/npm-publish.yml` is dispatched from a release tag with that
+tag as its `tag` input. It verifies the attested release tarball and runs
+`npm stage publish`. The maintainer account uses device 2FA and npm routes
+publishes through staging, so the maintainer approves the staged package on
+npmjs.com.
+
+To replace that manual approval path with npm trusted publishing (OIDC),
+open the `@lotinha/oximut` package settings on npmjs.com, add a trusted
+publisher for the GitHub repository `RuiCostafrg/oximut` with workflow file
+`npm-publish.yml` (and the `release` environment), then adjust the workflow to
+publish with the trusted identity. Nothing in this repository enables it.
