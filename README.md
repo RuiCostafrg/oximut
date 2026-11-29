@@ -79,6 +79,7 @@ other channels and requirements.
 - [Recorded M0 results](benchmarks/results/2026-10-23-m0-arm64/README.md): five-repeat baselines and lifecycle evidence.
 - [Recorded M6 results](benchmarks/results/2026-10-26-m6-arm64/README.md): clean and incremental measurements, regressions, and release decision.
 - [Benchmark harness](benchmarks/README.md): commands and measurement limitations.
+- [Performance gate](docs/perf-gate.md): the CI check that fails a performance regression against the base commit.
 
 ## Run the feasibility checks
 
