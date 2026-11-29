@@ -65,11 +65,13 @@ graphs have no support claim.
 
 ## Mutation operators
 
-Eight families are on by default; `--mutators` selects a subset (a report records
-exactly which). Each mutant replaces one token that Oxc identifies as the operator of
-its node, so operator-looking text in comments or strings is never touched. The
-operators and replacements follow StrykerJS's operators of the same names, so the
-mutants are equivalent to Stryker's wherever the tables overlap.
+Sixteen families are on by default; `--mutators` selects a subset (a report records
+exactly which). Each mutant is one edit that Oxc locates in the syntax tree: an
+operator token, a literal, a statement list or an expression, so text that merely looks
+like code in a comment or a string is never touched. The operators and replacements
+follow StrykerJS's operators of the same names (the source of each is the
+`packages/instrument` mutators of StrykerJS 10), so the mutants are equivalent to
+Stryker's wherever the tables overlap; the differences are listed below.
 
 | Family | Rewrites | StrykerJS operator |
 | --- | --- | --- |
@@ -81,6 +83,48 @@ mutants are equivalent to Stryker's wherever the tables overlap.
 | `unary-operator` | `-x` → `+x`, `+x` → `-x`, `~x` → `x`, `!x` → `x` | UnaryOperator, plus BooleanLiteral's negation removal |
 | `update-operator` | `x++` → `x--`, `x--` → `x++`, `++x` → `--x`, `--x` → `++x` | UpdateOperator |
 | `assignment-operator` | `+=` ↔ `-=`, `*=` ↔ `/=`, `<<=` ↔ `>>=`, `&=` ↔ `\|=`, `&&=` ↔ `\|\|=`, `%=` → `*=`, `??=` → `&&=` | AssignmentOperator |
+| `string-literal` | `"x"` → `""`; `""` → `"Oximut was here!"`; `` `a${b}` `` → ` `` `; `` `` `` → `` `Oximut was here!` `` | StringLiteral |
+| `array-declaration` | `[a, b]` → `[]`; `[]` → `["Oximut was here"]`; `new Array(a, b)` / `Array(a, b)` → `new Array()` / `Array()`; `new Array()` / `Array()` → `new Array([])` / `Array([])` | ArrayDeclaration |
+| `object-literal` | `{ a: 1 }` → `{}` (empty objects are left alone) | ObjectLiteral |
+| `conditional-expression` | an `if` test → `true` and `false`; a loop test (`while`, `do`-`while`, `for`) → `false`; a comparison (`==`, `!=`, `===`, `!==`, `<`, `<=`, `>`, `>=`) or `&&`/`\|\|` anywhere → `true` and `false`, minus the constant its logical parent already applies (`false` under `\|\|`, `true` under `&&`); the statements of a `case` that does something → nothing (fall through) | ConditionalExpression |
+| `block-statement` | the statements of a non-empty block or function body → nothing | BlockStatement |
+| `optional-chaining` | `a?.b` → `a.b`, `a?.[x]` → `a[x]`, `a?.()` → `a()`, one `?.` at a time | OptionalChaining |
+| `method-expression` | Stryker's table: `endsWith` ↔ `startsWith`, `every` ↔ `some`, `min` ↔ `max`, `toLowerCase` ↔ `toUpperCase`, `toLocaleLowerCase` ↔ `toLocaleUpperCase`, `trimEnd` ↔ `trimStart`, `setDate`/`setUTCDate` → `setTime` (and `setTime` → `setDate`), `setFullYear` ↔ `setMonth`, `setHours` ↔ `setMinutes`, `setSeconds` ↔ `setMilliseconds` and the same four `setUTC*` pairs; `charAt`, `filter`, `reverse`, `slice`, `sort`, `substr`, `substring` and `trim` calls are removed, leaving the receiver (`s.trim()` → `s`) | MethodExpression |
+| `arrow-function` | `() => x` → `() => undefined` (body only; an arrow already returning `undefined` is left alone) | ArrowFunction |
+
+Where a switch or replacement would be unsafe the family is conservative, and each
+omission is diagnosed:
+
+* **Strings and templates** are not mutated in import/export declarations, `require()`,
+  `import()` and `Symbol()` arguments, directives and string-valued expression statements,
+  JSX attribute values, `export default "x"`, property keys (quoted, computed or
+  class), TypeScript type positions, enums or namespaces. A template literal that is the
+  quasi of a tagged template is not mutated either: a tag receives the template's parts,
+  and Oximut's mutation switch would hand it a plain value.
+* **Blocks** keep directives (`"use strict"`); static blocks and empty bodies have no
+  mutant; the body of a constructor that calls `super(...)` is not emptied (a derived
+  class that never calls `super` only throws when built). StrykerJS only protects
+  such constructors in TypeScript classes with parameter properties or initialized fields.
+* **`case` clauses** that declare names (`let`, `const`, `class`, `function`) are not
+  emptied: the names belong to the whole `switch`.
+* **Optional chains** are mutated one `?.` at a time and switched as a whole chain, never
+  as one element. A chain that is the operand of `delete` or the callee of a call or tagged
+  template (`delete a?.b`, `(a?.b)()`) is not mutated: parenthesizing it would turn a
+  reference into a value.
+* `arrow-function` replaces the arrow's body, so parameters, defaults and patterns still
+  run (StrykerJS replaces the whole arrow with `() => undefined`).
+* `conditional-expression` follows StrykerJS in not mutating the test of a ternary unless it
+  is itself a comparison or `&&`/`\|\|`; it does not mutate a missing `for (;;)` test.
+* `new Array` without parentheses is not mutated.
+
+Not supported:
+
+* **Regular expressions** (StrykerJS's `Regex` operator, which uses the weapon-regex
+  library): regex literals and `new RegExp("...")` strings are left as they are, and
+  `regex` is not a family. Reimplementing weapon-regex's rewrites was judged riskier than
+  leaving them out: a wrong rewrite would be a false survivor. Benchmarks that compare with
+  StrykerJS exclude its `Regex` operator.
+* Stryker's `ArithmeticOperator` `%` rewrite and the `for (;;)` test above.
 
 Notes:
 
@@ -92,13 +136,22 @@ Notes:
   The replacement is empty and the reported original is the `!` token.
 * A mutant is dropped, with a diagnostic, when its operator token cannot be located
   between its operands, when a prefix replacement would fuse with the preceding
-  token (`a-+b` would become `a--b`; `typeof!x` would lose its keyword), or when
-  the edited file no longer parses.
+  token (`a-+b` would become `a--b`; `typeof!x` would lose its keyword), when the
+  replacement leaves the file unchanged, or when the edited file no longer parses
+  (`1?.b` would become `1.b`).
+* Edits that yield exactly the same file produce one mutant, except for the first three
+  families, whose mutants are never merged; when a newer family would repeat an older
+  family's mutant (`if (true)` → `if (false)`), the older mutant is the one kept.
 * Mutant identities hash file identity, content, span, family and replacement, so
   adding families never changes the identity of a mutant that an older family
-  produced.
+  produced; the unit tests record identities from before the operator families and
+  from each wave of families added since.
 * Selecting families shapes instrumentation too: unselected families add no mutation
   switches or coverage probes, and the instrumentation cache keys on the selection.
+* The shared (switched) module keeps every mutant's meaning: a family that removes or
+  replaces whole subtrees (arrays, objects, blocks, strings) leaves one copy of what it
+  encloses, and a block is guarded with `if (active) {} else { .. }` because a statement
+  cannot sit in a conditional expression.
 
 Test selection is on by default (`--no-test-selection` opts out) and retains whole test files when attribution is sound;
 uncertain attribution falls back to broader execution. External files, services,

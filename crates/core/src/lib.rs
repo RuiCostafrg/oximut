@@ -651,13 +651,21 @@ pub struct Report {
 }
 
 /// Every mutator family this version can generate, sorted.
-pub const MUTATOR_FAMILIES: [&str; 8] = [
+pub const MUTATOR_FAMILIES: [&str; 16] = [
     "arithmetic",
+    "array-declaration",
+    "arrow-function",
     "assignment-operator",
+    "block-statement",
     "boolean-literal",
     "comparison-boundary",
+    "conditional-expression",
     "equality-operator",
     "logical-operator",
+    "method-expression",
+    "object-literal",
+    "optional-chaining",
+    "string-literal",
     "unary-operator",
     "update-operator",
 ];
