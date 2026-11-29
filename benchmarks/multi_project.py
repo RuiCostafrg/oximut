@@ -329,7 +329,21 @@ def usable_cpus():
 
 # --- one measured run ----------------------------------------------------------------------
 
-RUN_METRICS = ('wall_seconds', 'cpu_seconds', 'peak_aggregate_rss_bytes', 'peak_process_count')
+RUN_METRICS = ('wall_seconds', 'cpu_seconds', 'peak_aggregate_rss_bytes', 'peak_aggregate_pss_bytes',
+               'peak_process_count')
+
+
+def save_memory_profile(row, directory, label):
+    """With OXIMUT_PROFILE_MEMORY=1: per-process Pss over time, for benchmarks/memory_attribution.py.
+
+    Bulky, so it is popped from the row and kept beside the run's log, never in the record.
+    """
+    timeline = row.pop('memory_timeline', None)
+    snapshot = row.pop('peak_pss_snapshot', None)
+    row.pop('peak_rss_snapshot', None)
+    if timeline is not None:
+        (directory / 'memory-profile.json').write_text(json.dumps(
+            {'label': label, 'timeline': timeline, 'peak_pss_snapshot': snapshot}))
 
 
 def harness_errors(row, allowed_exit):
@@ -452,6 +466,7 @@ def run_cell(args, project, checkout):
             print(f'round {index}{" (warmup)" if warmup else ""}: {tool}', flush=True)
             row = measurement.run_command(command, project_dir, directory / 'output.log',
                                           args.timeout, .02, 16_777_216, env)
+            save_memory_profile(row, directory, tool)
             try:
                 extra = analyze(tool, row, report, project_dir, args.workers)
             except BenchmarkError as error:
@@ -471,7 +486,8 @@ def run_cell(args, project, checkout):
                 maps[(index, tool)] = outcomes
                 cell['first_outcomes'].setdefault(tool, outcomes)
             print(f"  wall={stored['wall_seconds']:.2f}s cpu={stored['cpu_seconds']:.2f}s "
-                  f"rss={stored['peak_aggregate_rss_bytes'] / 2**20:.0f}MiB mutants={stored.get('mutants')} "
+                  f"rss={stored['peak_aggregate_rss_bytes'] / 2**20:.0f}MiB "
+                  f"pss={(stored.get('peak_aggregate_pss_bytes') or 0) / 2**20:.0f}MiB mutants={stored.get('mutants')} "
                   f"counts={stored.get('counts')}", flush=True)
             shutil.rmtree(project_dir, ignore_errors=True)  # bulky and reproducible; reports/logs stay
     if {'oximut', 'stryker'} <= cell['first_outcomes'].keys():

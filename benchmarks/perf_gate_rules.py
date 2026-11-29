@@ -39,6 +39,7 @@ METRIC_NAMES = {
     'cpu_seconds': 'CPU time (process tree)',
     'memory_pss_bytes': 'peak memory (Pss)',
     'memory_rss_bytes': 'peak memory (summed RSS)',
+    'memory_harness_pss_bytes': 'peak memory (Pss, harness)',
 }
 # Gated metrics in display order; memory resolves to Pss, or to RSS when a report lacks it.
 GATED = ('wall_seconds', 'cpu_seconds', 'memory_pss_bytes')
@@ -178,9 +179,11 @@ def evaluate_workload(name, settings, tolerances, measurement):
                        'denominator_median': statistics.median(b for _, b in pairs), **stats})
     targets_ = settings.get('absolute')
     if targets_ is not None:
-        for metric in ('wall_seconds', 'cpu_seconds', 'memory_rss_bytes'):
+        for metric in ('wall_seconds', 'cpu_seconds', 'memory_rss_bytes', 'memory_harness_pss_bytes'):
             pairs = paired(rounds, 'head', 'stryker', metric)
             if not valid_pairs(pairs):
+                if metric == 'memory_harness_pss_bytes':
+                    continue  # a measurement from before the harness recorded Pss, or a kernel without it
                 checks.extend(harness(f'missing or non-positive Stryker {metric} measurements'))
                 continue
             stats = ratio_stats(pairs)

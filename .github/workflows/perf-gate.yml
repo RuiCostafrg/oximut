@@ -52,6 +52,10 @@ on:
         type: string
         default: ''
         description: 'Space-separated labels to apply as if set on a pull request, e.g. perf-gate:accept-regression'
+      memory_profile:
+        type: boolean
+        default: false
+        description: 'Sample every process of each run (Pss, private pages) into memory-profile.json for benchmarks/memory_attribution.py; a diagnostic run, not for a verdict'
 
 permissions:
   contents: read
@@ -194,6 +198,8 @@ jobs:
           sha256sum "$BINARY_DIR"/*-oximut
       - name: Measure base and head in interleaved rounds
         shell: bash
+        env:
+          OXIMUT_PROFILE_MEMORY: ${{ inputs.memory_profile && '1' || '0' }}
         run: |
           echo "usable CPUs: $(nproc)"
           grep -m1 'model name' /proc/cpuinfo || true

@@ -56,11 +56,37 @@ class ProcessStatsTests(unittest.TestCase):
             total,errors=runner.aggregate_rollup_rss({99:{'starttime':9876}},details)
         self.assertEqual(reader.call_count,2)
         self.assertEqual(errors,[])
-        self.assertEqual(details,[{'pid':99,'ppid':12,'starttime':9876,'rss_bytes':total,'comm':'worker'}])
+        self.assertEqual(details,[{'pid':99,'ppid':12,'starttime':9876,'rss_bytes':total,'comm':'worker','cmdline':''}])
         details=[]
         with mock.patch.object(Path,'read_text',side_effect=['Rss: 123 kB',stat]):
             self.assertEqual(runner.aggregate_rollup_rss({99:{'starttime':9875}},details),(0,[]))
         self.assertEqual(details,[])
+
+    def test_rollup_pss_and_private_split_are_parsed_and_summed(self):
+        """Pss is the like-for-like memory figure: a page two forks share is counted once in total."""
+        rollup = ('Rss: 200 kB\nPss: 120 kB\nShared_Clean: 80 kB\nShared_Dirty: 0 kB\n'
+                  'Private_Clean: 20 kB\nPrivate_Dirty: 100 kB\nAnonymous: 100 kB\nPss_Anon: 90 kB\n')
+        self.assertEqual(runner.parse_rollup_fields(rollup), {
+            'Pss': 120 * 1024, 'Shared_Clean': 80 * 1024, 'Shared_Dirty': 0, 'Private_Clean': 20 * 1024,
+            'Private_Dirty': 100 * 1024, 'Anonymous': 100 * 1024})
+        self.assertEqual(runner.parse_rollup_fields('Pss: x kB\nPss: 1 MB\n'), {})
+        tail = ['S', '12', '34'] + ['0'] * 16 + ['9876', '1234', '7']
+        stat = '99 (worker) ' + ' '.join(tail)
+        extras, details = {}, []
+        with mock.patch.object(Path, 'read_text', side_effect=[rollup, stat]):
+            total, errors = runner.aggregate_rollup_rss({99: {'starttime': 9876}}, details, extras)
+        self.assertEqual((total, errors, extras['pss_bytes']), (200 * 1024, [], 120 * 1024))
+        self.assertEqual(details[0]['pss_bytes'], 120 * 1024)
+        self.assertEqual(details[0]['private_dirty_bytes'], 100 * 1024)
+        # A Pss above Rss is never believed; a kernel without Pss yields no Pss claim at all.
+        extras = {}
+        with mock.patch.object(Path, 'read_text', side_effect=['Rss: 10 kB\nPss: 99 kB\n', stat]):
+            runner.aggregate_rollup_rss({99: {'starttime': 9876}}, None, extras)
+        self.assertEqual(extras['pss_bytes'], 10 * 1024)
+        extras = {}
+        with mock.patch.object(Path, 'read_text', side_effect=['Rss: 10 kB\n', stat]):
+            runner.aggregate_rollup_rss({99: {'starttime': 9876}}, None, extras)
+        self.assertIsNone(extras['pss_bytes'])
 
     def test_tree_tracks_reparented_and_nested_children_but_excludes_other_jobs(self):
         def stat(pid, ppid, pgrp=10, start=100):
