@@ -78,7 +78,7 @@ One cell is one project at one worker count: Stryker `concurrency` = Oximut `--w
 (always passed explicitly: Oximut's default is `auto`, which would not match the cell's count). Each round runs
 plain Vitest (suite time, for diagnosis), Oximut and Stryker sequentially in clean private copies with no
 cache, alternating the order, using the same process-tree measurement as the other campaigns
-(`benchmarks/run.py`: wall, CPU from `wait4` rusage, peak aggregate RSS). A cell fails (and records why)
+(`benchmarks/run.py`: wall, CPU from `wait4` rusage, peak aggregate RSS and peak aggregate Pss). A cell fails (and records why)
 when a run times out, a command fails, the Oximut baseline fails, Oximut reports engine failures
 (infrastructure error, resource exhaustion) or ran fewer workers than requested. Oximut timeouts are detections
 (a complete run, like Stryker's) and invalid mutants keep the run (they are real behavior) but flag it incomplete, and so do memory-pressure pauses of
@@ -93,7 +93,7 @@ different CPUs to different cells; compare ratios within a row, not wall times a
 
 `benchmarks/multi_project_report.py` (the workflow's summary job) writes one table per kind with: project,
 mutants (Oximut / Stryker), workers, CPU model, medians of Oximut and Stryker wall, wall ratio with a 95%
-interval, CPU ratio, RSS ratio, the Oximut outcome sha (`mutation_identity_outcome_sha256`, as in the
+interval, CPU ratio, RSS ratio, Pss ratio, the Oximut outcome sha (`mutation_identity_outcome_sha256`, as in the
 parity corpus), and killed / survived / no-coverage counts of both tools. Ratios are Oximut divided by
 Stryker, paired per round; the interval is the deterministic paired percentile bootstrap used by
 `benchmarks/targets.py` (about the min-max range at 3 rounds). Further tables show where the time goes
@@ -104,6 +104,15 @@ Flags call out cells worth a second look: Oximut slower than Stryker, a wall rat
 a detection-rate gap of 10 percentage points or more between the tools, shared mutants classified
 differently, one tool generating twice as many mutants, outcomes that differ between rounds, and an
 incomplete Oximut run.
+
+Memory is reported two ways because it is easy to misread. RSS is summed per process, so a page that
+forked workers share is counted once per process (it overstates Oximut); Pss divides every shared page
+among the processes that map it and is the memory the machine actually holds. Both come from the same
+sampler (`smaps_rollup` of every process of the tree, every 20 ms) for both tools. Dispatch with
+`memory_profile` (or run with `OXIMUT_PROFILE_MEMORY=1`) to record every process of every run (Pss,
+private pages, parent, command line) in `memory-profile.json`, and
+`python3 benchmarks/memory_attribution.py <cell dir>` to attribute the peak to the Rust CLI, the
+scheduler, the controller, the zygote, the templates and the lanes, and to see when it happens.
 
 ```sh
 cargo build --release -p oximut-cli

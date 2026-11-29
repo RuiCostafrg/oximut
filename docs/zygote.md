@@ -203,8 +203,11 @@ and the timeline trace has a `template_ineligible` event with the details.
 `OXIMUT_ZYGOTE_PRECOLLECT_GUARD=off` disables the guard, for measuring its cost.
 
 Known deviations: a test file's top-level code runs once in the template and
-again in the child, and templates (one per selected file set) stay resident,
-which costs memory. The diagnostics report how many mutants were eligible.
+again in the child. A template (one per selected file set) is a live process, tens
+of MiB, so a rolling batch retires each one as soon as the last lane that needs it
+has finished and its exit has been reaped; the two most recent stay for a following
+batch that selects the same files. The diagnostics report how many mutants were
+eligible.
 
 ## Rolling lanes (automatic with two or more workers)
 

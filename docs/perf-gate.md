@@ -36,12 +36,14 @@ Each run records:
 * wall seconds;
 * CPU seconds: user plus system of the whole process tree, from `wait4` (the same measurement as
   the other benchmarks);
-* peak memory two ways. **Pss**, Oximut's own peak of the proportional set size (from the report's
+* peak memory three ways. **Pss**, Oximut's own peak of the proportional set size (from the report's
   `resources.peakAggregateRssBytes`: every shared page divided among the processes that map it, so
-  copy-on-write pages that forks share are counted once), and the harness's **summed RSS**
-  (peak of the sum of `smaps_rollup` Rss, which counts a shared page once per process). Memory
-  regressions are judged on Pss; summed RSS is recorded, shown, and used for the comparison with
-  Stryker (which has no Pss);
+  copy-on-write pages that forks share are counted once); the harness's **summed RSS** (peak of the
+  sum of `smaps_rollup` Rss, which counts a shared page once per process); and the harness's own
+  **Pss** of the whole process tree (peak of the sum of `smaps_rollup` Pss, sampled the same way
+  for every tool). Memory regressions against the base are judged on Oximut's own Pss. Against
+  Stryker, which has no Pss of its own, both harness figures are shown: summed RSS overstates
+  Oximut (its forks share pages), the harness Pss is the like-for-like one;
 * the mutation outcome digest (`outcome_sha256`: a digest of every exact mutation identity and its
   outcome).
 
@@ -54,8 +56,10 @@ Per workload and per metric (wall, CPU, memory):
    (deterministic percentile bootstrap, 10000 draws, as the other benchmarks). A median above the
    tolerance whose interval includes 1.0 is a warning (not significant: rerun it).
 2. **Absolute targets** (`colord-scale`, Oximut/Stryker median ratio): fail above 0.50 for wall
-   time and 0.80 for CPU time. Peak memory against Stryker is about 0.9 today, short of the 0.80
-   goal: it is printed with the gap and never fails; only rule 1 applies to it.
+   time and 0.80 for CPU time. Peak memory against Stryker is printed twice, never enforced
+   absolutely (only rule 1 applies to it): as summed RSS (which counts a page the forks share once
+   per process, so it overstates Oximut) and as the harness's own Pss of the whole process tree for
+   both tools (the memory the machine actually holds), each with the gap to the 0.80 goal.
 3. **Outcome identity.** Head and base must produce the same `outcome_sha256` on every workload,
    in every round. A pull request that changes mutant generation or outcomes on purpose uses the
    `perf-gate:outcomes-changed` label (see below).
