@@ -335,7 +335,7 @@ impl Cache {
             .join("instrumentation")
             .join(format!("{key}.json"));
         if self.report.enabled {
-            if let Ok(entry) = read::<Artifact>(&location)
+            if let Ok(mut entry) = read::<Artifact>(&location)
                 && entry.schema_version == SCHEMA
                 && entry.complete
                 && entry.fingerprint == key
@@ -346,6 +346,7 @@ impl Cache {
                     )
             {
                 self.report.instrumentation_hits += 1;
+                entry.generated.share_modules();
                 return Ok((entry.generated, entry.probe));
             }
             self.report.instrumentation_misses += 1;

@@ -22,6 +22,27 @@ pub struct Generated {
     pub diagnostics: Vec<String>,
 }
 
+impl Generated {
+    /// Make mutants whose module and source map are equal share one allocation each.
+    ///
+    /// Generation shares them already; a deserialized value (a cache hit) holds a copy per
+    /// mutant, and a file can have hundreds of mutants.
+    pub fn share_modules(&mut self) {
+        let mut previous: Option<(Arc<str>, Arc<serde_json::Value>)> = None;
+        for mutant in &mut self.mutants {
+            if let Some((code, map)) = &previous {
+                if *mutant.code == **code {
+                    mutant.code = Arc::clone(code);
+                }
+                if *mutant.map == **map {
+                    mutant.map = Arc::clone(map);
+                }
+            }
+            previous = Some((Arc::clone(&mutant.code), Arc::clone(&mutant.map)));
+        }
+    }
+}
+
 /// The mutator families a run selects; empty selects every family.
 pub type Families = BTreeSet<String>;
 
@@ -1161,6 +1182,21 @@ pub fn generate(
     source: &str,
     families: &Families,
 ) -> Result<Generated, String> {
+    generate_with(identity, path, source, families, true)
+}
+
+/// `generate`, optionally without each mutant's edited module and source map: the edit is
+/// still rendered, reparsed and deduplicated, then dropped, and the mutant carries an empty
+/// module. For callers that replace every mutant's module (a switched file shares one) or
+/// only need identities and locations. The per-character source map is the expensive part:
+/// about five bytes of map per byte of code, for every mutant of the file.
+fn generate_with(
+    identity: &str,
+    path: &Path,
+    source: &str,
+    families: &Families,
+    materialize: bool,
+) -> Result<Generated, String> {
     if source.len() > u32::MAX as usize {
         return Err("source exceeds Oxc span size".into());
     }
@@ -1189,6 +1225,8 @@ pub fn generate(
     let normalized_identity = identity.replace('\\', "/");
     let mut mutants = vec![];
     let mut distinct = BTreeSet::new();
+    let no_code: Arc<str> = Arc::from("");
+    let no_map = Arc::new(serde_json::Value::Null);
     for edit in collector.edits {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
@@ -1249,8 +1287,16 @@ pub fn generate(
                 start: position(source, start),
                 end: position(source, end),
             },
-            map: mapped_code(&file, source, &code, &origins).into(),
-            code: code.into(),
+            map: if materialize {
+                Arc::new(mapped_code(&file, source, &code, &origins))
+            } else {
+                Arc::clone(&no_map)
+            },
+            code: if materialize {
+                Arc::from(code)
+            } else {
+                Arc::clone(&no_code)
+            },
             load_time: edit.load_time,
         });
     }
@@ -1323,7 +1369,23 @@ fn switch(
     families: &Families,
     probes: bool,
 ) -> Result<(Generated, Switch), String> {
-    let mut generated = generate(identity, path, source, families)?;
+    let (mut generated, switched) = switch_shared(identity, path, source, families, probes)?;
+    if matches!(switched, Switch::Static) && !generated.mutants.is_empty() {
+        // Static mutants each carry their own module, which the shared pass did not render.
+        generated.mutants = generate(identity, path, source, families)?.mutants;
+    }
+    Ok((generated, switched))
+}
+
+/// `switch` with static mutants left without their modules (see `generate_with`).
+fn switch_shared(
+    identity: &str,
+    path: &Path,
+    source: &str,
+    families: &Families,
+    probes: bool,
+) -> Result<(Generated, Switch), String> {
+    let mut generated = generate_with(identity, path, source, families, false)?;
     if generated.mutants.is_empty() {
         return Ok((generated, Switch::Static));
     }
@@ -1719,7 +1781,8 @@ pub fn generate_probes(
     source: &str,
     families: &Families,
 ) -> Result<oximut_core::Mutation, String> {
-    let generated = generate(identity, path, source, families)?;
+    // Only the identities and locations are used: no module is rendered per mutant.
+    let generated = generate_with(identity, path, source, families, false)?;
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).map_err(|e| e.to_string())?;
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -2281,6 +2344,48 @@ await run();
             "{code}\nconst first = f(5, 2); globalThis.__oximut_active__ = '{id}'; console.log(first, f(5, 2));"
         );
         assert_eq!(execute(&forked, ""), "7 3\n");
+    }
+
+    #[test]
+    fn mutants_of_a_switched_file_share_one_module_and_one_map() {
+        let source = "export const f = (a, b) => a + b * 2 - (a < b ? 1 : 0);";
+        let path = Path::new("/project/src/a.ts");
+        let (generated, coverage) = generate_switched_probed("src/a.ts", path, source).unwrap();
+        assert!(generated.mutants.len() > 2);
+        let first = &generated.mutants[0];
+        assert!(!first.code.is_empty() && first.map["mappings"].as_str().is_some());
+        for mutant in &generated.mutants {
+            assert!(Arc::ptr_eq(&mutant.code, &first.code), "{}", mutant.id);
+            assert!(Arc::ptr_eq(&mutant.map, &first.map), "{}", mutant.id);
+        }
+        // The probe transform of a probed file is that very module.
+        let coverage = coverage.unwrap();
+        assert!(Arc::ptr_eq(&coverage.code, &first.code));
+        // Static mutants (a shadowed `process` forces the fallback) each carry their own edited file.
+        let (fallback, _) = generate_switched_probed(
+            "src/a.ts",
+            path,
+            "function f(process) { return 1 + 2 + 3; }",
+        )
+        .unwrap();
+        assert!(fallback.mutants.len() > 1);
+        assert_ne!(fallback.mutants[0].code, fallback.mutants[1].code);
+        assert!(fallback.mutants.iter().all(|m| !m.map.is_null()));
+    }
+
+    #[test]
+    fn a_deserialized_file_regains_its_sharing() {
+        let source = "export const f = (a, b) => a + b * 2;";
+        let generated = generate_switched("src/a.ts", Path::new("/p/a.ts"), source).unwrap();
+        let mut restored: Generated =
+            serde_json::from_slice(&serde_json::to_vec(&generated).unwrap()).unwrap();
+        let (first, second) = (&restored.mutants[0], &restored.mutants[1]);
+        assert!(!Arc::ptr_eq(&first.code, &second.code));
+        restored.share_modules();
+        let (first, second) = (&restored.mutants[0], &restored.mutants[1]);
+        assert!(Arc::ptr_eq(&first.code, &second.code));
+        assert!(Arc::ptr_eq(&first.map, &second.map));
+        assert_eq!(restored.mutants[0].code, generated.mutants[0].code);
     }
 
     #[test]
