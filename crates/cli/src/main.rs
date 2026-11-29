@@ -1422,7 +1422,25 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         .enumerate()
         .flat_map(|(index, group)| group.iter().map(move |module| (module.file.clone(), index)))
         .collect();
-    let coverage_size = encoded_len(&probe_transforms);
+    let mut coverage_size = encoded_len(&probe_transforms);
+    // The coverage run needs the probes' code, not their source maps, and a high
+    // resolution map is several times the size of its module: a project with
+    // thousands of mutants would otherwise lose test selection for want of a few
+    // megabytes. The modules mutants run are sent separately, with their maps.
+    if collect && coverage_size > budget {
+        for probe in &mut probe_transforms {
+            probe.map = serde_json::json!({
+                "version": 3, "sources": [probe.file], "names": [], "mappings": "",
+            })
+            .into();
+        }
+        let stripped = encoded_len(&probe_transforms);
+        diagnostics.push(format!(
+            "coverage transforms ({coverage_size} bytes) exceed the {budget}-byte request budget; \
+             the coverage run carries their code without source maps ({stripped} bytes)"
+        ));
+        coverage_size = stripped;
+    }
     let coverage_fits = coverage_size <= budget;
     // Resident modules identical to a coverage transform are not sent twice.
     let residual = |group: &Arc<Vec<Mutation>>, coverage: bool| -> Option<Arc<Vec<Mutation>>> {
