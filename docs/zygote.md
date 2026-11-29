@@ -102,6 +102,8 @@ adapter saw that the worker was alive and working:
   mutant burns CPU to the last millisecond. Progress events are not used: a
   synchronous loop blocks the event loop that would send them, and the V8 deadlock
   happened during garbage collection, which also occurs after tests started.
+- A lane that uses up its CPU budget before its deadline ([deadlines.md](deadlines.md))
+  is stopped as `busy` without the sampling window: it has proved itself by its CPU time.
 - A `busy` or `test-timeout` timeout is the mutant's own: **no rerun**, the verdict
   stands, and the diagnostics count it (`zygote watchdog: N timeouts kept without a
   rerun`).

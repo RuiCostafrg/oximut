@@ -49,6 +49,12 @@ export interface Request {
   root: string;
   config: string;
   deadlineMs: number;
+  /**
+   * Lanes of the shared controller: stop the lane's worker as a timeout once it has used
+   * this much CPU time since it was asked to run, whatever its wall-clock `deadlineMs`
+   * still allows. Optional; ignored for every other kind of job.
+   */
+  cpuBudgetMs?: number;
   /** Per-baseline file concurrency; mutants always use one worker. */
   workers?: number;
   mutation: null | { id: string; file: string; code: string; map: Record<string, unknown> };

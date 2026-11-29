@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import {
   classifyCpu,
+  cpuBudgetWaitMs,
   cpuTicks,
   killTree,
   processTree,
@@ -51,6 +52,19 @@ test('cpu time that fills a fifth of the window or more is busy, less is idle', 
   assert.equal(classifyCpu(before, { ticks: 30, at: 2000 }), 'busy');
   assert.equal(classifyCpu(before, { ticks: 29, at: 2000 }), 'idle');
   assert.equal(classifyCpu(before, { ticks: 10, at: 2000 }), 'idle');
+});
+
+test('a CPU budget is checked again after half of what is left, and no later than 250 ms', () => {
+  // 100 ticks per second: 10 ms each. Nothing used yet, budget 1 s: look again at 250 ms.
+  assert.equal(cpuBudgetWaitMs(500, 500, 1000), 250);
+  // 100 ms used of 300 ms: half of the 200 ms left.
+  assert.equal(cpuBudgetWaitMs(0, 10, 300), 100);
+  // Close to the budget the wait shrinks to the 25 ms floor, not to zero.
+  assert.equal(cpuBudgetWaitMs(0, 98, 1000), 25);
+  // Used up, or more: stop now. A counter that went backwards counts as nothing used.
+  assert.equal(cpuBudgetWaitMs(0, 100, 1000), 0);
+  assert.equal(cpuBudgetWaitMs(0, 250, 1000), 0);
+  assert.equal(cpuBudgetWaitMs(100, 40, 1000), 250);
 });
 
 test('readings that say too little tell nothing', () => {

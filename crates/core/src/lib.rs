@@ -127,6 +127,13 @@ pub struct Request {
     /// selection precollection cannot serve), `None` means the option is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precollect: Option<bool>,
+    /// A lane of the shared controller: stop its worker as a timeout once the worker
+    /// has used this much CPU time since it was asked to run, even if the wall-clock
+    /// `deadline_ms` is still far off. A looping mutant burns CPU, a slow one does not
+    /// burn more than its tests need, and CPU time does not stretch when the host is
+    /// busy (see docs/deadlines.md). Ignored by every other kind of job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_budget_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -852,6 +859,7 @@ mod tests {
             selection: None,
             bypass_zygote: None,
             precollect: None,
+            cpu_budget_ms: None,
         };
         let mut response = Response {
             lanes: None,
@@ -908,6 +916,7 @@ mod tests {
             selection: None,
             bypass_zygote: None,
             precollect: None,
+            cpu_budget_ms: None,
         };
         let result = |job: &str, outcome| Response {
             lanes: None,
