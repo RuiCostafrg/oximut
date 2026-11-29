@@ -54,6 +54,8 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
 const WARM_PROJECT = 'oximut-warm';
 // Resident templates kept after their last lane of a batch, for a following batch that needs them.
 const IDLE_TEMPLATES = 2;
+// How far ahead of the lane being taken a template is built, in lanes per slot.
+const LOOKAHEAD_LANES_PER_SLOT = 3;
 // Vitest APIs whose effects a template cannot hand to a later run of the same
 // file: they act on module registries or process-wide state at load time.
 const TEMPLATE_UNSAFE =
@@ -668,15 +670,44 @@ export class SharedLanes {
       }
       this.dropTemplatesExcept(new Set(remaining.keys()));
     }
+    // Slots take lanes grouped by template: a lane that shares a template with an earlier one is
+    // taken right after it, so each template is needed for a short stretch and is retired when it
+    // ends, instead of waiting for lanes scattered over the whole batch. Results stay per position.
+    const first = new Map<string, number>();
+    for (const [position, key] of keys.entries())
+      if (key && !first.has(key)) first.set(key, position);
+    const rank = (position: number) => {
+      const key = keys[position];
+      return (key === undefined ? undefined : first.get(key)) ?? position;
+    };
+    const order = jobs.map((_, position) => position).sort((a, b) => rank(a) - rank(b) || a - b);
+    // A template is built when the slots come within `LOOKAHEAD_LANES_PER_SLOT * slots` lanes of
+    // the first lane that needs it, not at once: builds are faster than the lanes of a large group,
+    // so building everything first leaves every template resident at the same time.
+    let next = 0;
+    const waiting: { index: number; release: () => void }[] = [];
+    const releaseBuilds = (all = false) => {
+      for (let i = waiting.length - 1; i >= 0; i--)
+        if (all || waiting[i].index <= next + LOOKAHEAD_LANES_PER_SLOT * slots)
+          waiting.splice(i, 1)[0].release();
+    };
+    const reached = (index: number) =>
+      index <= next + LOOKAHEAD_LANES_PER_SLOT * slots
+        ? Promise.resolve()
+        : new Promise<void>((release) => waiting.push({ index, release }));
     if (precollect)
-      for (const [position, key] of keys.entries()) {
+      for (const [index, position] of order.entries()) {
+        const key = keys[position];
         if (!key || templates.has(key)) continue;
         const known = this.templates.get(key);
         if (known !== undefined) {
           templates.set(key, Promise.resolve(known));
           continue;
         }
-        const build = building.then(() => this.warm(key, plans[position].files)).catch(() => false);
+        const build = building
+          .then(() => reached(index))
+          .then(() => this.warm(key, plans[position].files))
+          .catch(() => false);
         building = build;
         templates.set(key, build);
       }
@@ -696,18 +727,6 @@ export class SharedLanes {
       for (const name of active) tainted.add(name);
     };
     const results: Response[] = new Array(jobs.length);
-    // Slots take lanes grouped by template: a lane that shares a template with an earlier one is
-    // taken right after it, so each template is needed for a short stretch and is retired when it
-    // ends, instead of waiting for lanes scattered over the whole batch. Results stay per position.
-    const first = new Map<string, number>();
-    for (const [position, key] of keys.entries())
-      if (key && !first.has(key)) first.set(key, position);
-    const rank = (position: number) => {
-      const key = keys[position];
-      return (key === undefined ? undefined : first.get(key)) ?? position;
-    };
-    const order = jobs.map((_, position) => position).sort((a, b) => rank(a) - rank(b) || a - b);
-    let next = 0;
     let fatal: unknown;
     const slot = async (index: number) => {
       const name = `oximut-lane-${index}`;
@@ -715,6 +734,7 @@ export class SharedLanes {
       try {
         while (fatal === undefined && next < jobs.length) {
           const position = order[next++];
+          releaseBuilds();
           const job = jobs[position];
           try {
             results[position] = await this.runLane(
@@ -748,6 +768,8 @@ export class SharedLanes {
     };
     try {
       await Promise.all(Array.from({ length: slots }, (_, index) => slot(index)));
+      // Slots have stopped (all lanes taken, or a fatal error): no build waits for them any more.
+      releaseBuilds(true);
       await building;
       // No killed worker may outlive the batch: its exit is what the CLI checks. Nor may a
       // template this batch retired.
