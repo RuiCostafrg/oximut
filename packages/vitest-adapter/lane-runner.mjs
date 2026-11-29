@@ -11,6 +11,8 @@ const trace = process.env.OXIMUT_TRACE_TIMELINE
 export default class LaneRunner extends TestRunner {
   constructor(config) {
     super(config);
+    // THROWAWAY: artificial 20 ms stall per mutant worker, to prove the perf gate fails.
+    if (process.env.OXIMUT_ACTIVE_MUTANT) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (!trace) return;
     // Vitest-side phases of one lane worker: runner built, collection (importing
     // and registering the test files), execution of the collected tests.
