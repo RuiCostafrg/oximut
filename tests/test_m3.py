@@ -11,7 +11,7 @@ from test_m1 import BINARY, LEGACY_FAMILIES, REPO
 
 
 class PreciseSelection(unittest.TestCase):
-    def run_fixture(self, config, source, selection, execution='fresh'):
+    def run_fixture(self, config, source, selection, execution='fresh', granularity='file'):
         root = REPO / 'fixtures' / 'm3'
         sources = [source] if isinstance(source, str) else source
         with tempfile.TemporaryDirectory(prefix='oximut-m3-acceptance-') as temporary:
@@ -22,8 +22,12 @@ class PreciseSelection(unittest.TestCase):
                 '--execution', execution, '--workers', '1',
                 '--order-seed', '73', '--report', str(report), *LEGACY_FAMILIES,
             ]
-            # Selection is on by default; the full-suite runs opt out explicitly.
+            # Selection is on by default; the full-suite runs opt out explicitly. The
+            # acceptance runs below name file granularity, the conservative reference that
+            # never loses a kill; `granularity=None` leaves the default (per test).
             command.append('--test-selection' if selection else '--no-test-selection')
+            if selection and granularity:
+                command += ['--test-selection-granularity', granularity]
             result = subprocess.run(command, cwd=REPO, text=True, capture_output=True, timeout=240)
             self.assertIn(result.returncode, (0, 1), result.stdout + result.stderr)
             payload = json.loads(report.read_text())
@@ -109,6 +113,77 @@ class PreciseSelection(unittest.TestCase):
         )
         self.assert_equivalent(full, persistent)
         self.assertEqual(before, self.fixture_sources(), 'Selection changed fixture sources')
+
+    def test_per_test_selection_runs_only_covering_tests_and_loses_only_shared_state_kills(self):
+        full = self.run_fixture('vitest.config.ts', 'src/subject.ts', False)
+        by_file = self.run_fixture('vitest.config.ts', 'src/subject.ts', True)
+        by_test = {}
+        for execution in ('fresh', 'persistent'):
+            by_test[execution] = self.run_fixture(
+                'vitest.config.ts', 'src/subject.ts', True, execution=execution, granularity=None)
+        file_selection = {m['id']: m['selection'] for m in by_file['mutants']}
+        for execution, report in by_test.items():
+            with self.subTest(execution=execution):
+                self.assertTrue(report['baseline']['coverage']['complete'])
+                coverage = report['baseline']['coverage']
+                names = {test['id']: test['name'] for test in coverage['tests']}
+                narrowed = 0
+                for mutant in report['mutants']:
+                    selection = mutant['selection']
+                    reference = file_selection[mutant['id']]
+                    # Same files and a never-larger run; what is left out is reported, not lost.
+                    self.assertEqual(selection['mode'], reference['mode'], mutant)
+                    self.assertEqual(selection['files'], reference['files'], mutant)
+                    self.assertEqual(
+                        selection['selectedTests'] + selection.get('filteredTests', 0),
+                        reference['selectedTests'], mutant)
+                    for file, ids in selection.get('fileTests', {}).items():
+                        self.assertIn(file, selection['files'], mutant)
+                        self.assertTrue(ids and len(ids) == len(set(ids)), mutant)
+                        self.assertTrue(set(ids) <= set(names), mutant)
+                    narrowed += selection.get('filteredTests', 0) > 0
+                    if selection['mode'] == 'full':
+                        self.assertEqual(selection['selectedTests'], selection['totalTests'], mutant)
+                self.assertGreater(narrowed, 0, 'per-test selection narrowed no mutant')
+                # Differences from the full suite are exactly the mutants a later test observes
+                # without hitting them: hit by 'transition state' alone, killed only by
+                # 'observe transitioned state'. StrykerJS perTest accepts the same loss.
+                transition = {
+                    hit['mutantId'] for hit in coverage['hits']
+                    if hit['tests'] and all(names[i] == 'transition state' for i in hit['tests'])
+                }
+                self.assertTrue(transition, coverage)
+                full_outcomes, outcomes = self.outcome_map(full), self.outcome_map(report)
+                for mutant_id, outcome in full_outcomes.items():
+                    selected_outcome = outcomes[mutant_id]
+                    if selected_outcome == outcome or (
+                            selected_outcome == 'no-coverage' and outcome == 'survived'):
+                        continue
+                    self.assertIn(mutant_id, transition, (mutant_id, outcome, selected_outcome))
+                    self.assertEqual((outcome, selected_outcome), ('killed', 'survived'), mutant_id)
+                self.assertTrue(any(
+                    full_outcomes[i] == 'killed' and outcomes[i] == 'survived' for i in transition),
+                    'the shared-state trap no longer distinguishes the granularities')
+        # The file granularity is the sound reference: it keeps every kill.
+        self.assert_equivalent(full, by_file)
+        self.assertEqual(
+            {i for i, o in self.outcome_map(full).items() if o == 'killed'},
+            {i for i, o in self.outcome_map(by_file).items() if o == 'killed'})
+
+    def test_duplicate_names_keep_their_file_whole_and_say_why(self):
+        report = self.run_fixture('vitest.config.ts', 'src/subject.ts', True, granularity=None)
+        coverage = report['baseline']['coverage']
+        self.assertTrue(any(
+            path.endswith('hooks-and-duplicate-names.test.ts') for path in coverage.get('wholeFiles', {})
+        ), coverage)
+        hooks = [m for m in report['mutants']
+                 if any(f.endswith('hooks-and-duplicate-names.test.ts')
+                        for f in m['selection']['files'])]
+        self.assertTrue(hooks)
+        for mutant in hooks:
+            selection = mutant['selection']
+            self.assertFalse(any(f.endswith('hooks-and-duplicate-names.test.ts')
+                                 for f in selection.get('fileTests', {})), mutant)
 
     def test_one_unprobeable_file_does_not_widen_other_files(self):
         sources = ['src/environment.ts', 'src/shadowed.ts', 'src/plain.ts']

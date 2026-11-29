@@ -5,20 +5,29 @@ export {
   MAX_RESPONSE_BYTES,
   restoreLaneResidents,
   SHARED_LANE_RESIDENT,
+  selectionMatches,
   validateRequest,
 } from './protocol.mjs';
 
 export interface Selection {
   mode: 'files' | 'full' | 'none';
   files: string[];
+  /**
+   * Per-test selection: for each selected file that runs only some of its tests, the
+   * Vitest ids of those tests. A selected file that is absent runs whole.
+   */
+  fileTests?: Record<string, string[]>;
+  /** Tests that run (covering tests of a filtered file, every test of a whole one). */
   selectedTests: number;
+  /** Tests of the selected files that the filters leave out; Vitest reports them skipped. */
+  filteredTests?: number;
   totalTests: number;
   expectedSkipped?: number;
   reasons: string[];
 }
 export interface Coverage {
   complete: boolean;
-  tests: { id: string; file: string; name: string }[];
+  tests: { id: string; file: string; name: string; durationMs?: number }[];
   hits: {
     mutantId: string;
     tests: string[];
@@ -27,6 +36,8 @@ export interface Coverage {
     testRanges?: [number, number][];
   }[];
   reasons: string[];
+  /** Files that must run whole under per-test selection, with the reason. */
+  wholeFiles?: Record<string, string>;
 }
 
 export interface Request {

@@ -5,7 +5,13 @@ import { performance } from 'node:perf_hooks';
 import { setImmediate as waitForPoolBookkeeping } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createVitest, ForksPoolWorker, ThreadsPoolWorker, version } from 'vitest/node';
-import { envelope, type Request, type Response, type Result } from './protocol.ts';
+import {
+  envelope,
+  type Request,
+  type Response,
+  type Result,
+  selectionMatches,
+} from './protocol.ts';
 import {
   type CpuSample,
   classifyCpu,
@@ -25,6 +31,8 @@ type Context = Awaited<ReturnType<typeof createVitest>>;
 type LanePlan = {
   name: string;
   files: string[];
+  /** Per-test selection: the Vitest task ids to run in a file; other files run whole. */
+  fileTests: Record<string, string[]>;
   selected: Awaited<ReturnType<Context['globTestSpecifications']>>;
 };
 const runner = fileURLToPath(new URL('./lane-runner.mjs', import.meta.url));
@@ -132,6 +140,7 @@ export class SharedLanes {
   private pool: 'forks' | 'threads' = 'forks';
   private modules = new Map<string, NonNullable<Request['mutation']>>();
   private files = new Map<string, string[]>();
+  private fileTests = new Map<string, Record<string, string[]>>();
   private failures = new Map<string, string>();
   // Lanes stopped at their deadline: whether the worker was on the CPU, for the
   // CLI's zygote watchdog (see worker-liveness.ts).
@@ -197,6 +206,7 @@ export class SharedLanes {
     this.failures.clear();
     this.timeoutKinds.clear();
     this.files.clear();
+    this.fileTests.clear();
     this.laneDeadlines.clear();
     if (!rolling)
       for (const [index, job] of jobs.entries())
@@ -359,7 +369,10 @@ export class SharedLanes {
                       const run = message as unknown as {
                         context: { files: { filepath: string }[] };
                       };
-                      run.context.files = this.files.get(name)!.map((filepath) => ({ filepath }));
+                      run.context.files = this.files.get(name)!.map((filepath) => ({
+                        filepath,
+                        ...this.testIds(name, filepath),
+                      }));
                       const delay = Math.max(
                         1,
                         (this.laneDeadlines.get(name) ?? this.deadline) - performance.now(),
@@ -511,6 +524,7 @@ export class SharedLanes {
     for (const [index, job] of jobs.entries()) {
       const plan = await this.plan(specs, `oximut-lane-${index}`, job);
       this.files.set(plan.name, plan.files);
+      this.fileTests.set(plan.name, plan.fileTests);
       plans.push(plan);
     }
     for (const [index, job] of jobs.entries()) {
@@ -723,6 +737,7 @@ export class SharedLanes {
     const project = ctx.projects[index];
     const plan = await this.plan(specs, name, job);
     this.files.set(name, plan.files);
+    this.fileTests.set(name, plan.fileTests);
     this.failures.delete(name);
     this.timeoutKinds.delete(name);
     tainted.delete(name);
@@ -773,6 +788,12 @@ export class SharedLanes {
     }
     sample('lane_job_end', { lane: name, mutant: job.mutation!.id, position });
     return this.laneResult(job, index, ctx.state.getTestModules(), tainted.has(name), 2048);
+  }
+
+  /** The `testIds` a lane's run message carries for one file: nothing when it runs whole. */
+  private testIds(lane: string, file: string): { testIds?: string[] } {
+    const ids = this.fileTests.get(lane)?.[resolve(file)];
+    return ids ? { testIds: ids } : {};
   }
 
   /** Barrier fallback for more lanes than slots: `slots` lanes at a time. */
@@ -850,12 +871,7 @@ export class SharedLanes {
                   : tests.passed
                     ? 'passed'
                     : 'skipped';
-    if (
-      outcome === 'passed' &&
-      job.selection &&
-      (tests.passed + tests.skipped !== job.selection.selectedTests ||
-        tests.skipped !== (job.selection.expectedSkipped ?? 0))
-    )
+    if (outcome === 'passed' && job.selection && !selectionMatches(job.selection, tests))
       outcome = 'infrastructure-error';
     // Why a timeout happened, for the CLI's zygote watchdog: the worker either
     // answered (Vitest's own test timeout) or was stopped at the deadline.
@@ -892,7 +908,12 @@ export class SharedLanes {
         throw new Error('Shared lanes require Node test files');
       this.nodeFiles.add(spec.moduleId);
     }
-    return { name, files: selected.map((spec) => spec.moduleId), selected };
+    return {
+      name,
+      files: selected.map((spec) => spec.moduleId),
+      fileTests: job.selection?.mode === 'files' ? (job.selection.fileTests ?? {}) : {},
+      selected,
+    };
   }
 
   /**

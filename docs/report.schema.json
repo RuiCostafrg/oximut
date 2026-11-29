@@ -138,7 +138,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "file", "name"],
-      "properties": { "id": { "type": "string" }, "file": { "type": "string" }, "name": { "type": "string" } }
+      "properties": {
+        "id": { "type": "string" },
+        "file": { "type": "string" },
+        "name": { "type": "string" },
+        "durationMs": { "type": "number", "minimum": 0, "description": "The test's time in the instrumented baseline, when the adapter reports it; only used to derive per-test deadlines." }
+      }
     },
     "hit": {
       "type": "object",
@@ -167,7 +172,12 @@
         "complete": { "type": "boolean" },
         "tests": { "type": "array", "items": { "$ref": "#/$defs/testIdentity" } },
         "hits": { "type": "array", "items": { "$ref": "#/$defs/hit" } },
-        "reasons": { "type": "array", "items": { "type": "string" } }
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "wholeFiles": {
+          "type": "object",
+          "description": "Test files that run whole under per-test selection, with the reason (for example duplicate-test-names).",
+          "additionalProperties": { "type": "string" }
+        }
       }
     },
     "cgroup": {
@@ -217,7 +227,13 @@
       "properties": {
         "mode": { "enum": ["full", "files", "none"] },
         "files": { "type": "array", "items": { "type": "string" } },
-        "selectedTests": { "type": "integer", "minimum": 0 },
+        "fileTests": {
+          "type": "object",
+          "description": "Per-test selection: for each selected file that runs only some of its tests, the ids of those tests. A selected file that is absent runs whole.",
+          "additionalProperties": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+        },
+        "selectedTests": { "type": "integer", "minimum": 0, "description": "Tests that run." },
+        "filteredTests": { "type": "integer", "minimum": 1, "description": "Tests of the selected files that per-test selection leaves out (reported skipped by the runner); absent when 0." },
         "totalTests": { "type": "integer", "minimum": 0 },
         "expectedSkipped": { "type": "integer", "minimum": 0 },
         "reasons": { "type": "array", "items": { "type": "string" } }
