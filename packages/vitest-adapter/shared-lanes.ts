@@ -132,7 +132,7 @@ type LaneFork = {
 /** The slice of the zygote pool (zygote/pool.cjs) that precollection uses. */
 export interface TemplatePool {
   templateReady(name: string): boolean;
-  dropTemplate(name: string): void;
+  dropTemplate(name: string): Promise<void> | void;
   dropTemplates(): void;
 }
 
@@ -169,6 +169,8 @@ export class SharedLanes {
   // How many batches have needed each template key: a retirement that a later batch
   // overtook (the key was needed again while the lanes' exits drained) is cancelled.
   private templateUses = new Map<string, number>();
+  // Retirements in flight: a batch is not answered while a template it retired is still dying.
+  private retirements = new Set<Promise<void>>();
   // The files the template being built collects.
   private warmFiles: string[] = [];
   // Test files (with their setup files) free of template-unsafe Vitest APIs.
@@ -736,8 +738,10 @@ export class SharedLanes {
     try {
       await Promise.all(Array.from({ length: slots }, (_, index) => slot(index)));
       await building;
-      // No killed worker may outlive the batch: its exit is what the CLI checks.
+      // No killed worker may outlive the batch: its exit is what the CLI checks. Nor may a
+      // template this batch retired.
       await this.drainExits();
+      await Promise.all([...this.retirements]);
     } finally {
       state.catchError = catchError;
       this.laneDeadlines.clear();
@@ -1104,15 +1108,16 @@ export class SharedLanes {
    */
   private retireTemplate(key: string) {
     const uses = this.templateUses.get(key);
-    void this.drainExits().then(
-      () => {
+    const retired = this.drainExits()
+      .then(async () => {
         if (this.templateUses.get(key) !== uses) return;
         this.templates.delete(key);
-        this.templatePool?.dropTemplate(key);
+        await this.templatePool?.dropTemplate(key);
         trace?.emit('controller', 'template_retired', { key });
-      },
-      () => {},
-    );
+      })
+      .catch(() => {});
+    this.retirements.add(retired);
+    void retired.then(() => this.retirements.delete(retired));
   }
 
   /** Drop every template whose key is not in `keep`, killing its zygote. */
