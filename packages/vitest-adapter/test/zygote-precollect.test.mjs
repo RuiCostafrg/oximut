@@ -120,6 +120,9 @@ async function scenario(
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (name.startsWith('OXIMUT_ZYGOTE')) delete env[name];
   Object.assign(env, {
+    // The fixtures are tiny: a template for every file set, whatever the lane count
+    // (the default is a minimum of six lanes per template).
+    OXIMUT_PRECOLLECT_MIN_LANES: '1',
     OXIMUT_ZYGOTE_COUNTERS_DIR: join(root, 'counters'),
     ...(observe ? { OXIMUT_ZYGOTE_PRECOLLECT_GUARD: 'off' } : {}),
     ...environment,
@@ -403,6 +406,64 @@ zygoteTest(
         .sort(),
       ['fn', 'n3', 'n4', 'none', 'top'],
     );
+  },
+);
+
+zygoteTest(
+  'rolling lanes build a template only for a file set that enough of the batch shares',
+  { timeout: 240000 },
+  async (t) => {
+    // Two lanes on sample.test.ts, one on other.test.ts and two on both: with a
+    // minimum of two lanes the single `other` lane takes the ordinary zygote path.
+    const result = await scenario(
+      t,
+      [
+        [
+          ['fn', true],
+          ['none', true],
+          ['n1', true, 'other'],
+          ['n3', true, 'both'],
+          ['n4', true, 'both'],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1', OXIMUT_PRECOLLECT_MIN_LANES: '2' },
+      '',
+      'baseline',
+      2,
+    );
+    // Same outcomes as with a template for every file set.
+    assert.deepEqual(result.outcomes, [['failed', 'passed', 'passed', 'passed', 'passed']]);
+    assert.equal(result.counters.templates, 2);
+    assert.equal(result.counters.templated, 4);
+    assert.equal(result.counters.zygoteFailures, 0);
+    assert.equal(result.counters.fallbacks, 0);
+    assert.deepEqual(result.alive, [[]]);
+  },
+);
+
+zygoteTest(
+  'rolling lanes build no template when no file set reaches the minimum',
+  { timeout: 240000 },
+  async (t) => {
+    const result = await scenario(
+      t,
+      [
+        [
+          ['fn', true],
+          ['none', true],
+          ['n1', true, 'other'],
+          ['n3', true, 'both'],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1', OXIMUT_PRECOLLECT_MIN_LANES: '3' },
+      '',
+      'baseline',
+      2,
+    );
+    assert.deepEqual(result.outcomes, [['failed', 'passed', 'passed', 'passed']]);
+    assert.equal(result.counters.templates, undefined);
+    assert.equal(result.counters.zygoteFailures, 0);
+    assert.deepEqual(result.alive, [[]]);
   },
 );
 
