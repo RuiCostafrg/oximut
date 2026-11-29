@@ -31,7 +31,7 @@ type Context = Awaited<ReturnType<typeof createVitest>>;
 type LanePlan = {
   name: string;
   files: string[];
-  /** Per-test selection: the Vitest task ids to run in a file; other files run whole. */
+  /** Per-test selection: the full test names to run in a file; other files run whole. */
   fileTests: Record<string, string[]>;
   selected: Awaited<ReturnType<Context['globTestSpecifications']>>;
 };
@@ -371,7 +371,7 @@ export class SharedLanes {
                       };
                       run.context.files = this.files.get(name)!.map((filepath) => ({
                         filepath,
-                        ...this.testIds(name, filepath),
+                        ...this.testNames(name, filepath),
                       }));
                       const delay = Math.max(
                         1,
@@ -790,10 +790,10 @@ export class SharedLanes {
     return this.laneResult(job, index, ctx.state.getTestModules(), tainted.has(name), 2048);
   }
 
-  /** The `testIds` a lane's run message carries for one file: nothing when it runs whole. */
-  private testIds(lane: string, file: string): { testIds?: string[] } {
-    const ids = this.fileTests.get(lane)?.[resolve(file)];
-    return ids ? { testIds: ids } : {};
+  /** The `testNames` a lane's run message carries for one file: nothing when it runs whole. */
+  private testNames(lane: string, file: string): { testNames?: string[] } {
+    const names = this.fileTests.get(lane)?.[resolve(file)];
+    return names ? { testNames: names } : {};
   }
 
   /** Barrier fallback for more lanes than slots: `slots` lanes at a time. */

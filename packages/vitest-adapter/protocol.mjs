@@ -220,7 +220,7 @@ export function validateRequest(value) {
 }
 
 /**
- * Per-test selection: optional `fileTests` (selected file -> unique ids of the tests of
+ * Per-test selection: optional `fileTests` (selected file -> unique full names of the tests of
  * that file to run) and the count of tests those filters leave out.
  *
  * @param {Record<string, unknown>} selected

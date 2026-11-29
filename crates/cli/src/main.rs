@@ -1559,7 +1559,6 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 hits: vec![],
                 reasons: vec![coverage_file_error.unwrap_or_else(|| "missing-coverage".into())],
                 unprobed: BTreeMap::new(),
-                whole_files: BTreeMap::new(),
             });
             // Adapters send long hit lists as index runs; selection reads them as runs.
             if collected_coverage.check_ranges().is_err() {
@@ -1620,7 +1619,6 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             hits: vec![],
             reasons: vec!["coverage-request-exceeds-limit".into()],
             unprobed: BTreeMap::new(),
-            whole_files: BTreeMap::new(),
         });
     }
     phase_wall_ms.insert(
@@ -2783,7 +2781,6 @@ mod tests {
             ],
             reasons: vec![],
             unprobed: BTreeMap::new(),
-            whole_files: BTreeMap::new(),
         };
         validate_coverage(&coverage, &inventory, &root, &tests).unwrap();
         let selected = BTreeSet::from(["a"]);

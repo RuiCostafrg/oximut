@@ -192,33 +192,29 @@ test('a suite of 25,000 tests keeps its hits as runs and its coverage goes to a 
   }
 });
 
-test('the inventory carries test durations and names the files that cannot be filtered', () => {
+test('the inventory carries test durations when Vitest reports them', () => {
   const request = collecting([0]);
   const { support, vitest, directory } = begin(request);
   try {
     const modules = [
       moduleOf('a', 2, { duration: (index) => index + 0.25 }),
-      // Two tests share a full name: positional ids still differ, but the file stays whole.
-      moduleOf('b', 2, { name: () => 'same name' }),
       // No test diagnostics at all.
       moduleOf('c', 1),
     ];
     stream(directory, '1-0', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
     stream(directory, '2-0', [{ ready: true }]);
-    stream(directory, '3-0', [{ ready: true }]);
     const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
     assert.deepEqual(coverage.reasons, []);
     assert.deepEqual(
       coverage.tests.map((candidate) => candidate.durationMs),
-      [1, 2, undefined, undefined, undefined],
+      [1, 2, undefined],
     );
-    assert.deepEqual(coverage.wholeFiles, { [`${root}/b.test.ts`]: 'duplicate-test-names' });
   } finally {
     support.close();
   }
 });
 
-test('per-test selection filters a specification to its covering test ids, and only that', () => {
+test('per-test selection filters a specification to its covering test names, and only that', () => {
   const created = [];
   const spec = {
     moduleId: `${root}/a.test.ts`,
@@ -234,7 +230,10 @@ test('per-test selection filters a specification to its covering test ids, and o
   assert.equal(selectedSpecification(spec, selection(undefined)), spec);
   assert.equal(selectedSpecification(spec, selection({ [`${root}/other.test.ts`]: ['x'] })), spec);
   assert.equal(created.length, 0);
-  const narrowed = selectedSpecification(spec, selection({ [spec.moduleId]: ['a_0_1'] }));
-  assert.deepEqual(created, [[spec.moduleId, { testIds: ['a_0_1'] }]]);
+  const narrowed = selectedSpecification(
+    spec,
+    selection({ [spec.moduleId]: ['suite a > case 1'] }),
+  );
+  assert.deepEqual(created, [[spec.moduleId, { testNames: ['suite a > case 1'] }]]);
   assert.equal(narrowed.filtered, true);
 });

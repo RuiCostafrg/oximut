@@ -120,9 +120,10 @@ pub struct SuiteTimings {
     total_tests: u64,
     /// Baseline file concurrency, since a mutant runs its files one after another.
     workers: u64,
-    /// Per test id: how long it took in the instrumented baseline. Only for files whose
-    /// tests all reported a time, so a partial sum never understates a deadline.
-    tests: HashMap<String, f64>,
+    /// Per test (file, full name): how long it took in the instrumented baseline. Only
+    /// for files whose tests all reported a time, so a partial sum never understates a
+    /// deadline.
+    tests: HashMap<(String, String), f64>,
     /// Per file, the sum of those test times: the part of the file's time that a
     /// per-test selection that skips some of its tests does not pay.
     file_tests_ms: BTreeMap<String, f64>,
@@ -167,7 +168,10 @@ impl SuiteTimings {
             .collect();
         for test in &coverage.tests {
             if let (true, Some(ms)) = (timed.contains(test.file.as_str()), test.duration_ms) {
-                let entry = self.tests.entry(test.id.clone()).or_insert(0.0);
+                let entry = self
+                    .tests
+                    .entry((test.file.clone(), test.name.clone()))
+                    .or_insert(0.0);
                 *entry = entry.max(ms);
             }
         }
@@ -183,13 +187,14 @@ impl SuiteTimings {
     /// file's fixed cost plus the tests it runs, when those were measured.
     fn file_ms(&self, file: &str, selection: &Selection) -> Option<f64> {
         let whole = self.files.get(file).copied()?;
-        let Some(ids) = selection.file_tests.get(file) else {
+        let Some(names) = selection.file_tests.get(file) else {
             return Some(whole);
         };
         let (Some(all), Some(run)) = (
             self.file_tests_ms.get(file),
-            ids.iter()
-                .map(|id| self.tests.get(id).copied())
+            names
+                .iter()
+                .map(|name| self.tests.get(&(file.to_string(), name.clone())).copied())
                 .sum::<Option<f64>>(),
         ) else {
             return Some(whole);
@@ -426,7 +431,7 @@ mod tests {
             tests: tests
                 .iter()
                 .map(|(id, file, duration_ms)| oximut_core::TestIdentity {
-                    id: (*id).into(),
+                    id: format!("id-{id}"),
                     file: (*file).into(),
                     name: (*id).into(),
                     duration_ms: *duration_ms,
@@ -435,7 +440,6 @@ mod tests {
             hits: vec![],
             reasons: vec![],
             unprobed: Default::default(),
-            whole_files: Default::default(),
         }
     }
 

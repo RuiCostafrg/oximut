@@ -86,12 +86,12 @@ index runs into `tests`, ascending and disjoint, with `tests` empty. Selection h
 `files`, or `none` in current implementation), selected `files`,
 `selectedTests` (the tests that run), `totalTests`, `expectedSkipped`, and fallback/evidence
 `reasons`. Per-test selection (the default; `--test-selection-granularity test`) adds `fileTests`,
-the ids of the covering tests for each selected file that runs only some of its tests (a
+the full names of the covering tests for each selected file that runs only some of its tests (a
 selected file that is absent runs whole), and `filteredTests`, the tests of the selected files
 it leaves out, which the runner reports skipped; `selectedTests + filteredTests` is what a
 file-level selection would have run. `--test-selection-granularity file` retains every test of a
-hit file to preserve sequential state. A test identity may carry `durationMs`, and
-`coverage.wholeFiles` names files that run whole under per-test selection, with the reason.
+hit file to preserve sequential state. A test identity may carry `durationMs`. A partly hit file with two tests of one full name
+runs whole, with the reason `whole-file: <file>: duplicate-test-names`.
 
 The `cache` object reports `enabled`, `outcomesEnabled`, optional `fingerprint`,
 `reason`, `instrumentationHits`, `instrumentationMisses`, `outcomeHits`,

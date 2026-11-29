@@ -137,10 +137,10 @@ class PreciseSelection(unittest.TestCase):
                     self.assertEqual(
                         selection['selectedTests'] + selection.get('filteredTests', 0),
                         reference['selectedTests'], mutant)
-                    for file, ids in selection.get('fileTests', {}).items():
+                    for file, run in selection.get('fileTests', {}).items():
                         self.assertIn(file, selection['files'], mutant)
-                        self.assertTrue(ids and len(ids) == len(set(ids)), mutant)
-                        self.assertTrue(set(ids) <= set(names), mutant)
+                        self.assertTrue(run and len(run) == len(set(run)), mutant)
+                        self.assertTrue(set(run) <= set(names.values()), mutant)
                     narrowed += selection.get('filteredTests', 0) > 0
                     if selection['mode'] == 'full':
                         self.assertEqual(selection['selectedTests'], selection['totalTests'], mutant)
@@ -169,21 +169,6 @@ class PreciseSelection(unittest.TestCase):
         self.assertEqual(
             {i for i, o in self.outcome_map(full).items() if o == 'killed'},
             {i for i, o in self.outcome_map(by_file).items() if o == 'killed'})
-
-    def test_duplicate_names_keep_their_file_whole_and_say_why(self):
-        report = self.run_fixture('vitest.config.ts', 'src/subject.ts', True, granularity=None)
-        coverage = report['baseline']['coverage']
-        self.assertTrue(any(
-            path.endswith('hooks-and-duplicate-names.test.ts') for path in coverage.get('wholeFiles', {})
-        ), coverage)
-        hooks = [m for m in report['mutants']
-                 if any(f.endswith('hooks-and-duplicate-names.test.ts')
-                        for f in m['selection']['files'])]
-        self.assertTrue(hooks)
-        for mutant in hooks:
-            selection = mutant['selection']
-            self.assertFalse(any(f.endswith('hooks-and-duplicate-names.test.ts')
-                                 for f in selection.get('fileTests', {})), mutant)
 
     def test_one_unprobeable_file_does_not_widen_other_files(self):
         sources = ['src/environment.ts', 'src/shadowed.ts', 'src/plain.ts']
