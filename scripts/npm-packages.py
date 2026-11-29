@@ -275,7 +275,7 @@ def smoke_install(tarball, expected, evidence):
             "--cache", project / "cache",
             tarball,
         ], cwd=project, writable=[project], readonly=[tarball])
-        prefix = project / "node_modules/oximut"
+        prefix = project / "node_modules" / NPM_NAME
         verify_install(prefix, expected)
         command = project / "node_modules/.bin/oximut"
         require(command.is_symlink() and command.resolve() == prefix / NPM_LAUNCHER,
