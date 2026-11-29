@@ -1,0 +1,58 @@
+{
+  "notes": [
+    "Configuration of the performance gate (benchmarks/perf_gate.py, docs/perf-gate.md).",
+    "tolerances: a paired median ratio head/base above 1 + tolerance, with a 95% bootstrap interval entirely above 1.0, fails the gate. They start at 5% (the maintainer's figure) and are tuned from main-vs-main noise runs of the gate itself (workflow_dispatch with base=head): a tolerance must sit well above the largest median ratio those runs produced. The measured spread is recorded in docs/perf-gate.md.",
+    "memory: gated on Oximut's own peak (Pss, from the report); summed RSS is recorded and shown but not gated, because it counts copy-on-write pages once per process.",
+    "absolute: Oximut/Stryker median ratio ceilings for colord-scale (the project goals: wall 0.50, CPU 0.80). Memory is 0.80 as a goal only; it is reported and never enforced absolutely because the current ratio is about 0.9.",
+    "workloads: profile 'pr' runs on every relevant pull request, 'full' only for the perf-full label, nightly and manual runs. rounds are measured rounds after the warmups; min_rounds is the least a verdict needs."
+  ],
+  "tolerances": {
+    "wall_seconds": 0.05,
+    "cpu_seconds": 0.05,
+    "memory": 0.05
+  },
+  "workloads": {
+    "colord-scale": {
+      "kind": "colord",
+      "profile": "pr",
+      "manifest": "colord-scale",
+      "workers": 4,
+      "warmups": 1,
+      "rounds": 6,
+      "min_rounds": 5,
+      "timeout": 600,
+      "absolute": {"wall_seconds": 0.50, "cpu_seconds": 0.80},
+      "memory_goal_vs_stryker": 0.80
+    },
+    "ufo": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "ufo",
+      "workers": 4,
+      "warmups": 1,
+      "rounds": 8,
+      "min_rounds": 5,
+      "timeout": 600
+    },
+    "tslog": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "tslog",
+      "workers": 4,
+      "warmups": 1,
+      "rounds": 8,
+      "min_rounds": 5,
+      "timeout": 600
+    },
+    "es-toolkit-no-globalthis": {
+      "kind": "multi-project",
+      "profile": "full",
+      "project": "es-toolkit-no-globalthis",
+      "workers": 4,
+      "warmups": 1,
+      "rounds": 3,
+      "min_rounds": 3,
+      "timeout": 1800
+    }
+  }
+}
