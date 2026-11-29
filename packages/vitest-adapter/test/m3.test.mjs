@@ -17,6 +17,15 @@ const probe = `export const enabled = () => (globalThis.__oximut_m3_hit__?.("${c
 export const uncalled = () => (globalThis.__oximut_m3_hit__?.("${uncalled}"), false);
 export const hook = () => (globalThis.__oximut_m3_hit__?.("${hook}"), true);`;
 
+/** Test durations are timings of real runs: present and sane, never equal between two. */
+const untimed = (coverage) => ({
+  ...coverage,
+  tests: coverage.tests.map(({ durationMs, ...test }) => {
+    assert.ok(Number.isInteger(durationMs) && durationMs >= 0, JSON.stringify(test));
+    return test;
+  }),
+});
+
 async function fixture(t) {
   await mkdir(join(repository, '.oximut'), { recursive: true });
   const root = await mkdtemp(join(repository, '.oximut/m3-adapter-'));
@@ -35,15 +44,6 @@ async function fixture(t) {
       join(root, 'a.test.ts'),
       `import { test, expect } from 'vitest'; import { enabled } from './source';
 let remembered; test('duplicate', () => { remembered = enabled(); });
-/** Test durations are timings of real runs: present and sane, never equal between two. */
-const untimed = (coverage) => ({
-  ...coverage,
-  tests: coverage.tests.map(({ durationMs, ...test }) => {
-    assert.ok(Number.isInteger(durationMs) && durationMs >= 0, JSON.stringify(test));
-    return test;
-  }),
-});
-
 test('duplicate', () => { expect(remembered).toBe(true); });`,
     ),
     writeFile(

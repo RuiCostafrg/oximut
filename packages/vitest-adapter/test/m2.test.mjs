@@ -663,7 +663,15 @@ test('M2 parallel baseline overlaps fresh forks, preserves coverage and restores
   assert.equal(parallel.coverage.complete, true);
   assert.deepEqual(parallel.tests, serial.tests);
   assert.equal(parallel.outcome, serial.outcome);
-  assert.deepEqual(parallel.coverage, serial.coverage);
+  // Test durations are timings of two real runs: present and sane, never equal.
+  const untimed = (coverage) => ({
+    ...coverage,
+    tests: coverage.tests.map(({ durationMs, ...test }) => {
+      assert.ok(Number.isInteger(durationMs) && durationMs >= 0, JSON.stringify(test));
+      return test;
+    }),
+  });
+  assert.deepEqual(untimed(parallel.coverage), untimed(serial.coverage));
   await writeFile(observations, '');
   const selection = {
     mode: 'files',
