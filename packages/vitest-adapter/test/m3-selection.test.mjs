@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { attachBaselineEvidence } from '../baseline-evidence.ts';
 import { MAX_RESPONSE_BYTES } from '../protocol.mjs';
-import { SelectionSupport } from '../m3-selection.ts';
+import { SelectionSupport, selectedSpecification } from '../m3-selection.ts';
 
 const root = '/project';
 const id = (index) => index.toString(16).padStart(64, '0');
@@ -27,7 +27,11 @@ function fakeVitest() {
     ],
   };
 }
-function moduleOf(file, count) {
+function moduleOf(
+  file,
+  count,
+  { name = (index) => `case ${index} handles an ordinary example`, duration } = {},
+) {
   return {
     moduleId: `${root}/${file}.test.ts`,
     children: {
@@ -35,9 +39,10 @@ function moduleOf(file, count) {
         Array.from({ length: count }, (_, index) => ({
           // Vitest ids: a hash per file, then the test's position.
           id: `${file}_0_${index}`,
-          fullName: `suite ${file} > case ${index} handles an ordinary example`,
+          fullName: `suite ${file} > ${name(index)}`,
           options: {},
           result: () => ({ state: 'passed' }),
+          diagnostic: () => (duration === undefined ? undefined : { duration: duration(index) }),
         })),
     },
   };
@@ -185,4 +190,50 @@ test('a suite of 25,000 tests keeps its hits as runs and its coverage goes to a 
     support.close();
     rmSync(outputs, { recursive: true, force: true });
   }
+});
+
+test('the inventory carries test durations when Vitest reports them', () => {
+  const request = collecting([0]);
+  const { support, vitest, directory } = begin(request);
+  try {
+    const modules = [
+      moduleOf('a', 2, { duration: (index) => index + 0.25 }),
+      // No test diagnostics at all.
+      moduleOf('c', 1),
+    ];
+    stream(directory, '1-0', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
+    stream(directory, '2-0', [{ ready: true }]);
+    const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
+    assert.deepEqual(coverage.reasons, []);
+    assert.deepEqual(
+      coverage.tests.map((candidate) => candidate.durationMs),
+      [1, 2, undefined],
+    );
+  } finally {
+    support.close();
+  }
+});
+
+test('per-test selection filters a specification to its covering test names, and only that', () => {
+  const created = [];
+  const spec = {
+    moduleId: `${root}/a.test.ts`,
+    project: {
+      createSpecification: (moduleId, options) => {
+        created.push([moduleId, options]);
+        return { filtered: true, moduleId, ...options };
+      },
+    },
+  };
+  const selection = (fileTests) => ({ mode: 'files', files: [spec.moduleId], fileTests });
+  assert.equal(selectedSpecification(spec, undefined), spec);
+  assert.equal(selectedSpecification(spec, selection(undefined)), spec);
+  assert.equal(selectedSpecification(spec, selection({ [`${root}/other.test.ts`]: ['x'] })), spec);
+  assert.equal(created.length, 0);
+  const narrowed = selectedSpecification(
+    spec,
+    selection({ [spec.moduleId]: ['suite a > case 1'] }),
+  );
+  assert.deepEqual(created, [[spec.moduleId, { testNames: ['suite a > case 1'] }]]);
+  assert.equal(narrowed.filtered, true);
 });

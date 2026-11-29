@@ -11,8 +11,10 @@ Oxc and executes them with bounded worker concurrency, with text and JSON report
 execution is the default: it shares transformed code and one Vitest controller across mutants while
 every mutant still runs in a fresh test process (StrykerJS likewise reuses its test-runner process).
 `--execution fresh` opts out and remains the correctness reference used in CI.
-Test selection is on by default: it collects baseline mutant hits and retains covering test files,
-with full-suite fallbacks when attribution is uncertain (`--no-test-selection` opts out).
+Test selection is on by default: it collects baseline mutant hits and runs only the covering
+tests of each hit file, as StrykerJS `coverageAnalysis: perTest` does, with full-suite fallbacks
+when attribution is uncertain (`--no-test-selection` opts out; `--test-selection-granularity file`
+runs every test of each hit file instead, the conservative reference).
 On Linux the zygote, precollected templates and rolling lanes turn on automatically when their
 prerequisites hold (`--no-zygote`, `--no-zygote-precollect` and `--no-rolling-lanes` opt out).
 See [Defaults and opt-outs](docs/zygote.md#defaults-and-opt-outs).

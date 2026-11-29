@@ -135,6 +135,10 @@ pub struct TestIdentity {
     pub id: String,
     pub file: String,
     pub name: String,
+    /// How long the test took in the instrumented baseline (including its hooks), when
+    /// the adapter reports it. Only used to derive tighter deadlines for per-test selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -166,16 +170,53 @@ pub struct Coverage {
     pub unprobed: std::collections::BTreeMap<String, String>,
 }
 
+/// A per-test selection names at most this many covering tests; a mutant covered by
+/// more runs whole files instead, so a request stays far below the transport limit.
+const MAX_FILTERED_IDS: usize = 20_000;
+
+/// How finely a mutant's tests are selected from the baseline's hits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Granularity {
+    /// Every test of each file a covering test lives in (the file-level reference).
+    File,
+    /// Only the covering tests of each such file, as StrykerJS `perTest` does.
+    #[default]
+    Test,
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Selection {
     pub mode: String,
     pub files: Vec<String>,
+    /// Per-test selection: for each file that runs only some of its tests, the full
+    /// names (`Coverage::tests`, `suite > test`) of those tests, unique within the file.
+    /// Vitest task ids cannot be used: they embed the project name, which differs
+    /// between the baseline and a lane. A selected file that is absent runs whole.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub file_tests: std::collections::BTreeMap<String, Vec<String>>,
+    /// Tests that run: the covering tests of a filtered file, every test of a whole one.
     pub selected_tests: u64,
+    /// Tests of the selected files that the filters leave out. The runner still
+    /// reports them, as skipped, so a response counts `selected_tests + filtered_tests`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub filtered_tests: u64,
     pub total_tests: u64,
+    /// Tests the baseline itself skipped within the selected tests (not the filtered ones).
     #[serde(default)]
     pub expected_skipped: u64,
     pub reasons: Vec<String>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+impl Selection {
+    /// The tests a passing response of this selection reports in all (run and skipped).
+    pub fn reported_tests(&self) -> u64 {
+        self.selected_tests + self.filtered_tests
+    }
 }
 
 impl Coverage {
@@ -233,13 +274,22 @@ impl Coverage {
         Ok(())
     }
 
-    /// Preserve every test in a hit file: later tests may observe state changed
-    /// by an earlier test without executing the mutated expression themselves.
-    pub fn select(&self, mutant_id: &str) -> Selection {
+    /// The tests a mutant must run, from the baseline's hits.
+    ///
+    /// File granularity preserves every test in a hit file: later tests may observe
+    /// state changed by an earlier test without executing the mutated expression
+    /// themselves. Test granularity runs only the covering tests of each hit file
+    /// (hooks still run for them), as StrykerJS `perTest` does; a file that
+    /// has two tests of one full name (names are the filter), or whose tests all cover
+    /// the mutant, runs whole. Hits outside any test (module load, setup, `beforeAll`) select the
+    /// full suite at either granularity.
+    pub fn select(&self, mutant_id: &str, granularity: Granularity) -> Selection {
         let mut selection = Selection {
             mode: "full".into(),
             files: vec![],
+            file_tests: Default::default(),
             selected_tests: self.tests.len() as u64,
+            filtered_tests: 0,
             total_tests: self.tests.len() as u64,
             expected_skipped: 0,
             reasons: self.reasons.clone(),
@@ -264,22 +314,30 @@ impl Coverage {
             return selection;
         }
         let hit = hit.expect("checked above");
-        let files: std::collections::BTreeSet<&String> = if hit.test_ranges.is_empty() {
+        // Indices into `self.tests` of the covering tests, ascending and unique.
+        let covering: Vec<usize> = if hit.test_ranges.is_empty() {
             let ids = hit.tests.as_slice();
             // Sets, so that a mutant every test of a large suite reaches costs a pass over
             // the tests, not a pass per test.
-            let known: std::collections::HashSet<_> =
-                self.tests.iter().map(|test| test.id.as_str()).collect();
-            if ids.iter().any(|id| !known.contains(id.as_str())) {
-                selection.reasons.push("unknown-test-identity".into());
-                return selection;
-            }
-            let wanted: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
-            self.tests
+            let position: std::collections::HashMap<_, _> = self
+                .tests
                 .iter()
-                .filter(|test| wanted.contains(test.id.as_str()))
-                .map(|test| &test.file)
-                .collect()
+                .enumerate()
+                .map(|(index, test)| (test.id.as_str(), index))
+                .collect();
+            let mut indices = Vec::with_capacity(ids.len());
+            for id in ids {
+                match position.get(id.as_str()) {
+                    Some(&index) => indices.push(index),
+                    None => {
+                        selection.reasons.push("unknown-test-identity".into());
+                        return selection;
+                    }
+                }
+            }
+            indices.sort_unstable();
+            indices.dedup();
+            indices
         } else {
             // Index runs, as an adapter sends them: no per-test ids are built.
             if !hit.tests.is_empty() || !self.ranges_are_valid(hit) {
@@ -288,16 +346,58 @@ impl Coverage {
             }
             hit.test_ranges
                 .iter()
-                .flat_map(|&[first, last]| &self.tests[first as usize..=last as usize])
-                .map(|test| &test.file)
+                .flat_map(|&[first, last]| first as usize..=last as usize)
                 .collect()
         };
-        selection.selected_tests = self
-            .tests
-            .iter()
-            .filter(|test| files.contains(&test.file))
-            .count() as u64;
-        selection.files = files.into_iter().cloned().collect();
+        let mut hit_per_file: std::collections::BTreeMap<&String, Vec<usize>> = Default::default();
+        for &index in &covering {
+            hit_per_file
+                .entry(&self.tests[index].file)
+                .or_default()
+                .push(index);
+        }
+        // Only files that some test hits matter: their size, and for a partly hit file
+        // whether its full names are unique (they are what the adapter filters by).
+        let mut tests_per_file: std::collections::HashMap<&String, u64> = Default::default();
+        let mut duplicated: std::collections::HashSet<&String> = Default::default();
+        let mut seen: std::collections::HashSet<(&String, &str)> = Default::default();
+        for test in &self.tests {
+            if hit_per_file.contains_key(&test.file) {
+                *tests_per_file.entry(&test.file).or_default() += 1;
+                if !seen.insert((&test.file, test.name.as_str())) {
+                    duplicated.insert(&test.file);
+                }
+            }
+        }
+        selection.selected_tests = 0;
+        let too_many = granularity == Granularity::Test && covering.len() > MAX_FILTERED_IDS;
+        if too_many {
+            selection.reasons.push("per-test-names-too-many".into());
+        }
+        for (file, indices) in &hit_per_file {
+            let total = tests_per_file[file];
+            let whole =
+                granularity == Granularity::File || too_many || indices.len() as u64 == total;
+            if whole {
+                selection.selected_tests += total;
+            } else if duplicated.contains(file) {
+                selection.selected_tests += total;
+                selection
+                    .reasons
+                    .push(format!("whole-file: {file}: duplicate-test-names"));
+            } else {
+                selection.selected_tests += indices.len() as u64;
+                selection.filtered_tests += total - indices.len() as u64;
+                selection.file_tests.insert(
+                    (*file).clone(),
+                    indices
+                        .iter()
+                        .map(|&index| self.tests[index].name.clone())
+                        .collect(),
+                );
+            }
+        }
+        selection.files = hit_per_file.keys().map(|file| (*file).clone()).collect();
         selection.mode = if selection.files.is_empty() {
             "none"
         } else {
@@ -307,8 +407,10 @@ impl Coverage {
         selection.reasons.push(
             if selection.files.is_empty() {
                 "complete-baseline-without-hits"
-            } else {
+            } else if granularity == Granularity::File || too_many {
                 "whole-file-preserves-sequential-state-and-hooks"
+            } else {
+                "covering-tests-only"
             }
             .into(),
         );
@@ -464,8 +566,8 @@ impl Response {
         }
         if let Some(selection) = &request.selection
             && self.outcome == TestOutcome::Passed
-            && (executed_tests != selection.selected_tests
-                || self.tests.skipped != selection.expected_skipped)
+            && (executed_tests != selection.reported_tests()
+                || self.tests.skipped != selection.expected_skipped + selection.filtered_tests)
         {
             return Err("selected passing run did not execute the expected test inventory".into());
         }
@@ -962,17 +1064,20 @@ mod tests {
                 TestIdentity {
                     id: "first".into(),
                     file: "/a.test.ts".into(),
-                    name: "duplicate".into(),
+                    name: "first test".into(),
+                    duration_ms: None,
                 },
                 TestIdentity {
                     id: "later".into(),
                     file: "/a.test.ts".into(),
-                    name: "duplicate".into(),
+                    name: "suite > later test".into(),
+                    duration_ms: None,
                 },
                 TestIdentity {
                     id: "other".into(),
                     file: "/b.test.ts".into(),
                     name: "other".into(),
+                    duration_ms: None,
                 },
             ],
             hits: vec![
@@ -1028,7 +1133,10 @@ mod tests {
         assert_eq!(ids("explicit").tests, ["later"]);
         assert!(compact.hits.iter().all(|hit| hit.test_ranges.is_empty()));
         // Expanded hits select as explicit ones do.
-        assert_eq!(compact.select("apart").files, ["/a.test.ts", "/b.test.ts"]);
+        assert_eq!(
+            compact.select("apart", Granularity::File).files,
+            ["/a.test.ts", "/b.test.ts"]
+        );
         // The ranges never reach a report.
         assert!(
             !serde_json::to_string(&compact)
@@ -1046,6 +1154,7 @@ mod tests {
                     id: format!("{file:06x}_{test}"),
                     file: format!("/project/test/f{file:05}.test.ts"),
                     name: format!("suite {file} > case {test} handles an ordinary example"),
+                    duration_ms: None,
                 })
             })
             .collect::<Vec<_>>();
@@ -1095,22 +1204,22 @@ mod tests {
         coverage.check_ranges().unwrap();
         assert_eq!(coverage.range_ids(), 1 + 150 + 25_000);
 
-        let narrow = coverage.select("narrow");
+        let narrow = coverage.select("narrow", Granularity::File);
         assert_eq!(narrow.mode, "files");
         assert_eq!(narrow.files, ["/project/test/f00007.test.ts"]);
         assert_eq!((narrow.selected_tests, narrow.total_tests), (50, 25_000));
 
-        let three = coverage.select("three");
+        let three = coverage.select("three", Granularity::File);
         assert_eq!(three.mode, "files");
         assert_eq!(three.files.len(), 3);
         assert_eq!(three.selected_tests, 150);
 
         // Reaching every test is the only way to select the whole suite.
-        let all = coverage.select("all");
+        let all = coverage.select("all", Granularity::File);
         assert_eq!(all.mode, "files");
         assert_eq!(all.files.len(), 500);
         assert_eq!(all.selected_tests, 25_000);
-        assert_eq!(coverage.select("unreached").mode, "none");
+        assert_eq!(coverage.select("unreached", Granularity::File).mode, "none");
 
         // Selection never built ids: the runs are still runs.
         assert!(coverage.hits.iter().all(|hit| hit.tests.is_empty()));
@@ -1120,14 +1229,14 @@ mod tests {
     fn selection_refuses_malformed_runs_instead_of_narrowing() {
         let mut coverage = huge(4, 5);
         coverage.hits[0].test_ranges = vec![[3, 99]];
-        let outside = coverage.select("narrow");
+        let outside = coverage.select("narrow", Granularity::File);
         assert_eq!(outside.mode, "full");
         assert!(outside.reasons.contains(&"invalid-test-ranges".to_string()));
         coverage.hits[0].test_ranges = vec![[2, 4], [3, 3]];
-        assert_eq!(coverage.select("narrow").mode, "full");
+        assert_eq!(coverage.select("narrow", Granularity::File).mode, "full");
         coverage.hits[0].test_ranges = vec![[0, 0]];
         coverage.hits[0].tests = vec!["000000_0".into()];
-        assert_eq!(coverage.select("narrow").mode, "full");
+        assert_eq!(coverage.select("narrow", Granularity::File).mode, "full");
         assert!(coverage.check_ranges().is_err());
     }
 
@@ -1267,13 +1376,13 @@ mod tests {
     #[test]
     fn selection_keeps_sequential_observers_and_requires_explicit_empty_hit() {
         let coverage = coverage();
-        let selected = coverage.select("covered");
+        let selected = coverage.select("covered", Granularity::File);
         assert_eq!(selected.mode, "files");
         assert_eq!(selected.files, ["/a.test.ts"]);
         assert_eq!(selected.selected_tests, 2);
         assert_eq!(selected.total_tests, 3);
-        assert_eq!(coverage.select("uncovered").mode, "none");
-        assert_eq!(coverage.select("missing").mode, "full");
+        assert_eq!(coverage.select("uncovered", Granularity::File).mode, "none");
+        assert_eq!(coverage.select("missing", Granularity::File).mode, "full");
     }
 
     #[test]
@@ -1283,7 +1392,7 @@ mod tests {
             .unprobed
             .insert("loose".into(), "src/e.ts: probe-globalThis-conflict".into());
         // The unprobed mutant never reads as uncovered, even with no hit record.
-        let loose = coverage.select("loose");
+        let loose = coverage.select("loose", Granularity::File);
         assert_eq!(loose.mode, "full");
         assert_eq!(loose.selected_tests, 3);
         assert_eq!(
@@ -1291,11 +1400,11 @@ mod tests {
             ["unprobed-file: src/e.ts: probe-globalThis-conflict"]
         );
         // Every other mutant keeps its narrow selection.
-        assert_eq!(coverage.select("covered").mode, "files");
-        assert_eq!(coverage.select("uncovered").mode, "none");
+        assert_eq!(coverage.select("covered", Granularity::File).mode, "files");
+        assert_eq!(coverage.select("uncovered", Granularity::File).mode, "none");
         // Run-level uncertainty still widens everything, with its own reasons.
         coverage.complete = false;
-        let all = coverage.select("covered");
+        let all = coverage.select("covered", Granularity::File);
         assert_eq!(all.mode, "full");
         assert!(all.reasons.contains(&"incomplete-attribution".to_string()));
     }
@@ -1310,27 +1419,141 @@ mod tests {
             outside_test: true,
             ..Default::default()
         });
-        let setup = coverage.select("setup");
+        let setup = coverage.select("setup", Granularity::File);
         assert_eq!(setup.mode, "full");
         assert_eq!(setup.selected_tests, 3);
         assert_eq!(setup.reasons, ["outside-test-execution"]);
-        assert_eq!(coverage.select("covered").mode, "files");
-        assert_eq!(coverage.select("uncovered").mode, "none");
+        assert_eq!(coverage.select("covered", Granularity::File).mode, "files");
+        assert_eq!(coverage.select("uncovered", Granularity::File).mode, "none");
     }
 
     #[test]
     fn uncertain_attribution_always_selects_full_suite() {
         let mut coverage = coverage();
         coverage.hits[0].outside_test = true;
-        assert_eq!(coverage.select("covered").mode, "full");
+        assert_eq!(coverage.select("covered", Granularity::File).mode, "full");
         coverage.hits[0].outside_test = false;
         coverage.hits[0].tests.push("unknown".into());
-        assert_eq!(coverage.select("covered").mode, "full");
+        assert_eq!(coverage.select("covered", Granularity::File).mode, "full");
         coverage.complete = false;
-        assert_eq!(coverage.select("uncovered").mode, "full");
+        assert_eq!(coverage.select("uncovered", Granularity::File).mode, "full");
         coverage.complete = true;
         coverage.reasons.push("unsupported-context".into());
-        assert_eq!(coverage.select("uncovered").mode, "full");
+        assert_eq!(coverage.select("uncovered", Granularity::File).mode, "full");
+    }
+
+    #[test]
+    fn test_granularity_runs_only_the_covering_tests_of_each_hit_file() {
+        let coverage = coverage();
+        let selected = coverage.select("covered", Granularity::Test);
+        assert_eq!(selected.mode, "files");
+        assert_eq!(selected.files, ["/a.test.ts"]);
+        assert_eq!(
+            selected.file_tests,
+            std::collections::BTreeMap::from([(
+                "/a.test.ts".to_string(),
+                vec!["first test".to_string()]
+            )])
+        );
+        assert_eq!(
+            (
+                selected.selected_tests,
+                selected.filtered_tests,
+                selected.total_tests
+            ),
+            (1, 1, 3)
+        );
+        assert_eq!(selected.reported_tests(), 2);
+        assert_eq!(selected.reasons, ["covering-tests-only"]);
+        // The file-level reference keeps the whole file and filters nothing.
+        let whole = coverage.select("covered", Granularity::File);
+        assert!(whole.file_tests.is_empty());
+        assert_eq!((whole.selected_tests, whole.filtered_tests), (2, 0));
+        // No hit at all and run-wide fallbacks do not depend on granularity.
+        assert_eq!(coverage.select("uncovered", Granularity::Test).mode, "none");
+        assert_eq!(coverage.select("missing", Granularity::Test).mode, "full");
+    }
+
+    #[test]
+    fn a_file_whose_tests_all_cover_the_mutant_runs_whole_and_duplicate_names_say_why() {
+        let mut coverage = coverage();
+        coverage.hits[0].tests = vec!["first".into(), "later".into(), "other".into()];
+        let all = coverage.select("covered", Granularity::Test);
+        assert!(all.file_tests.is_empty());
+        assert_eq!((all.selected_tests, all.filtered_tests), (3, 0));
+        // `a` is partially hit but two of its tests share a full name, which is all the
+        // adapter can filter by: it runs whole, and the reason is kept.
+        coverage.hits[0].tests = vec!["first".into(), "other".into()];
+        coverage.tests[1].name = coverage.tests[0].name.clone();
+        let selected = coverage.select("covered", Granularity::Test);
+        assert!(selected.file_tests.is_empty());
+        assert_eq!((selected.selected_tests, selected.filtered_tests), (3, 0));
+        assert!(
+            selected
+                .reasons
+                .contains(&"whole-file: /a.test.ts: duplicate-test-names".to_string())
+        );
+    }
+
+    #[test]
+    fn a_filtered_selection_is_reported_as_run_plus_skipped_tests() {
+        let mut request: Request = serde_json::from_value(serde_json::json!({
+            "protocol": 1, "runId": "r", "jobId": "j", "generation": 0,
+            "kind": "mutant", "root": "/project", "config": "/project/vitest.config.ts",
+            "deadlineMs": 1000, "mutation": null
+        }))
+        .unwrap();
+        request.selection = Some(coverage().select("covered", Granularity::Test));
+        let mut response = Response {
+            lanes: None,
+            protocol: 1,
+            run_id: "r".into(),
+            job_id: "j".into(),
+            generation: 0,
+            outcome: TestOutcome::Passed,
+            tests: Tests {
+                passed: 1,
+                failed: 0,
+                skipped: 1,
+            },
+            errors: vec![],
+            coverage: None,
+            coverage_file: None,
+            resident: None,
+            file_timings: None,
+            timeout_kind: None,
+        };
+        assert!(response.validate(&request).is_ok());
+        // Both tests ran: the filter did not apply, which a selected pass must not accept.
+        response.tests = Tests {
+            passed: 2,
+            failed: 0,
+            skipped: 0,
+        };
+        assert!(response.validate(&request).is_err());
+    }
+
+    #[test]
+    fn huge_suites_filter_without_expanding_unselected_files() {
+        let coverage = huge(500, 50);
+        let narrow = coverage.select("narrow", Granularity::Test);
+        assert_eq!(narrow.files, ["/project/test/f00007.test.ts"]);
+        assert_eq!(
+            (
+                narrow.selected_tests,
+                narrow.filtered_tests,
+                narrow.total_tests
+            ),
+            (1, 49, 25_000)
+        );
+        assert_eq!(
+            narrow.file_tests["/project/test/f00007.test.ts"],
+            ["suite 7 > case 3 handles an ordinary example"]
+        );
+        // Reaching every test of a file keeps that file whole.
+        let three = coverage.select("three", Granularity::Test);
+        assert_eq!((three.selected_tests, three.filtered_tests), (150, 0));
+        assert!(three.file_tests.is_empty());
     }
 
     #[test]
@@ -1341,7 +1564,7 @@ mod tests {
             "deadlineMs": 1000, "mutation": null
         }))
         .unwrap();
-        request.selection = Some(coverage().select("covered"));
+        request.selection = Some(coverage().select("covered", Granularity::File));
         let mut response = Response {
             lanes: None,
             protocol: 1,

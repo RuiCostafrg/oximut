@@ -153,7 +153,8 @@ Notes:
   encloses, and a block is guarded with `if (active) {} else { .. }` because a statement
   cannot sit in a conditional expression.
 
-Test selection is on by default (`--no-test-selection` opts out) and retains whole test files when attribution is sound;
+Test selection is on by default (`--no-test-selection` opts out) and runs the covering tests of each hit file when
+attribution is sound (`--test-selection-granularity file` keeps whole test files, the conservative reference);
 uncertain attribution falls back to broader execution. External files, services,
 time, randomness, and other undeclared behavior remain outside outcome-cache
 correctness guarantees. Outcome caching requires the user assertion

@@ -64,6 +64,58 @@ test('TS compatibility exports use the same runtime implementation and byte limi
   assert.equal(runtime.MAX_RESPONSE_BYTES, 1024 * 1024);
 });
 
+const filtered = {
+  mode: 'files',
+  files: ['/project/sample.test.ts', '/project/other.test.ts'],
+  fileTests: { '/project/sample.test.ts': ['a_0_1', 'a_0_2'] },
+  selectedTests: 4,
+  filteredTests: 3,
+  totalTests: 9,
+  reasons: [],
+};
+
+test('per-test selections validate their filters and count run plus filtered tests', () => {
+  assert.equal(runtime.validateRequest({ ...mutant, selection: filtered }), undefined);
+  for (const bad of [
+    // A filter for a file the selection does not run, or with no test, or with duplicates.
+    { ...filtered, fileTests: { '/project/elsewhere.test.ts': ['a_0_1'] } },
+    { ...filtered, fileTests: { '/project/sample.test.ts': [] } },
+    { ...filtered, fileTests: { '/project/sample.test.ts': ['a_0_1', 'a_0_1'] } },
+    { ...filtered, fileTests: { '/project/sample.test.ts': [''] } },
+    { ...filtered, fileTests: { '/project/sample.test.ts': [1] } },
+    { ...filtered, fileTests: [] },
+    // Filters need a count of what they leave out; and more tests cannot be reported than exist.
+    { ...filtered, filteredTests: undefined },
+    { ...filtered, filteredTests: 0 },
+    { ...filtered, filteredTests: 6 },
+    { ...filtered, filteredTests: 1.5 },
+    // More filtered ids than tests that run.
+    { ...filtered, selectedTests: 1 },
+    // A count of filtered tests without a filter, or filters in full mode.
+    { ...selection, filteredTests: 1 },
+    { ...filtered, mode: 'full', files: [], selectedTests: 9 },
+  ])
+    assert.throws(() => runtime.validateRequest({ ...mutant, selection: bad }), {
+      message: 'Invalid test selection',
+    });
+});
+
+test('a passing run must report the selected tests passed and every other test skipped', () => {
+  const matches = runtime.selectionMatches;
+  assert.equal(matches({ selectedTests: 2 }, { passed: 2, failed: 0, skipped: 0 }), true);
+  assert.equal(
+    matches({ selectedTests: 2, expectedSkipped: 1 }, { passed: 1, failed: 0, skipped: 1 }),
+    true,
+  );
+  // Per-test: the filtered tests are reported skipped in addition to the selected ones.
+  const selected = { selectedTests: 4, filteredTests: 3, expectedSkipped: 0 };
+  assert.equal(matches(selected, { passed: 4, failed: 0, skipped: 3 }), true);
+  // The filter did not apply (everything ran), or hit different tests.
+  assert.equal(matches(selected, { passed: 7, failed: 0, skipped: 0 }), false);
+  assert.equal(matches(selected, { passed: 3, failed: 0, skipped: 3 }), false);
+  assert.equal(matches(selected, { passed: 4, failed: 0, skipped: 2 }), false);
+});
+
 test('validation accepts existing boundary, mutation, coverage and selection requests unchanged', () => {
   for (const value of [
     baseline,

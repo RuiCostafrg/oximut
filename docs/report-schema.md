@@ -84,8 +84,14 @@ test identity IDs in `tests`, and `outsideTest`. For a very large suite (more th
 test ids in all), a hit lists its tests as `testRanges` instead: inclusive `[first, last]`
 index runs into `tests`, ascending and disjoint, with `tests` empty. Selection has `mode` (`full`,
 `files`, or `none` in current implementation), selected `files`,
-`selectedTests`, `totalTests`, `expectedSkipped`, and fallback/evidence `reasons`.
-Whole files are retained to preserve sequential state and hooks.
+`selectedTests` (the tests that run), `totalTests`, `expectedSkipped`, and fallback/evidence
+`reasons`. Per-test selection (the default; `--test-selection-granularity test`) adds `fileTests`,
+the full names of the covering tests for each selected file that runs only some of its tests (a
+selected file that is absent runs whole), and `filteredTests`, the tests of the selected files
+it leaves out, which the runner reports skipped; `selectedTests + filteredTests` is what a
+file-level selection would have run. `--test-selection-granularity file` retains every test of a
+hit file to preserve sequential state. A test identity may carry `durationMs`. A partly hit file with two tests of one full name
+runs whole, with the reason `whole-file: <file>: duplicate-test-names`.
 
 The `cache` object reports `enabled`, `outcomesEnabled`, optional `fingerprint`,
 `reason`, `instrumentationHits`, `instrumentationMisses`, `outcomeHits`,

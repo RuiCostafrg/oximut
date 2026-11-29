@@ -1007,6 +1007,7 @@ fn fingerprint_inputs(
         &serde_json::to_vec(&(
             options.execution == Execution::Persistent,
             options.test_selection,
+            options.test_selection.then_some(options.granularity),
             options.isolation,
             &options.deadlines,
             options.workers,
@@ -1087,6 +1088,7 @@ mod tests {
             isolation: crate::Isolation::default(),
             order_seed: None,
             test_selection: false,
+            granularity: Default::default(),
             cache: true,
             cache_inputs_complete: true,
             cache_policy: CachePolicy::Always,

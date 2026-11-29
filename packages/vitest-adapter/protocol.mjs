@@ -199,7 +199,9 @@ export function validateRequest(value) {
       /** @type {number} */ (selected.selectedTests) < 1 ||
       !Number.isSafeInteger(selected.totalTests) ||
       /** @type {number} */ (selected.totalTests) <
-        /** @type {number} */ (selected.selectedTests) ||
+        /** @type {number} */ (selected.selectedTests) +
+          /** @type {number} */ (selected.filteredTests ?? 0) ||
+      !validFilters(selected) ||
       (selected.expectedSkipped !== undefined &&
         (!Number.isSafeInteger(selected.expectedSkipped) ||
           /** @type {number} */ (selected.expectedSkipped) < 0 ||
@@ -215,6 +217,52 @@ export function validateRequest(value) {
       throw new Error('Invalid test selection');
   }
   if (value.pool !== undefined && value.pool !== 'threads') throw new Error('Invalid pool');
+}
+
+/**
+ * Per-test selection: optional `fileTests` (selected file -> unique full names of the tests of
+ * that file to run) and the count of tests those filters leave out.
+ *
+ * @param {Record<string, unknown>} selected
+ */
+function validFilters(selected) {
+  const { fileTests, filteredTests } = selected;
+  if (fileTests === undefined) return filteredTests === undefined || filteredTests === 0;
+  if (!record(fileTests) || selected.mode !== 'files') return false;
+  if (!Number.isSafeInteger(filteredTests) || /** @type {number} */ (filteredTests) < 1)
+    return false;
+  const files = /** @type {string[]} */ (selected.files);
+  let ids = 0;
+  for (const [file, tests] of Object.entries(fileTests)) {
+    if (
+      !files.includes(file) ||
+      !Array.isArray(tests) ||
+      tests.length === 0 ||
+      !tests.every((id) => typeof id === 'string' && id !== '') ||
+      new Set(tests).size !== tests.length
+    )
+      return false;
+    ids += tests.length;
+  }
+  // Every filtered test runs, so they cannot outnumber the tests that run.
+  return ids <= /** @type {number} */ (selected.selectedTests);
+}
+
+/**
+ * Whether a passing run reported exactly the tests its selection promised: the selected
+ * tests passed, and the baseline-skipped tests plus every test a filter left out are
+ * reported skipped. A filter that did not apply (or applied to a different inventory)
+ * fails this, so a pass never stands on tests nobody chose.
+ *
+ * @param {{ selectedTests: number, filteredTests?: number, expectedSkipped?: number }} selection
+ * @param {{ passed: number, failed: number, skipped: number }} tests
+ */
+export function selectionMatches(selection, tests) {
+  const filtered = selection.filteredTests ?? 0;
+  return (
+    tests.passed + tests.failed + tests.skipped === selection.selectedTests + filtered &&
+    tests.skipped === (selection.expectedSkipped ?? 0) + filtered
+  );
 }
 
 /**
