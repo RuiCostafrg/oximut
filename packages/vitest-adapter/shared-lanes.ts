@@ -537,11 +537,11 @@ export class SharedLanes {
       this.width = width;
       this.pool = pool;
       // Lane, template and zygote workers (and every lane forked from them) run with a bounded
-      // young generation (heap-flags.ts).
+      // young generation (heap-flags.ts). A worker thread takes no V8 flag in its execArgv.
       for (const project of context.projects)
         project.config.execArgv = [
           ...project.config.execArgv,
-          ...semiSpaceArgs(project.config.execArgv),
+          ...(pool === 'forks' ? semiSpaceArgs(project.config.execArgv) : []),
           ...(getCompileCacheDir()
             ? ['--require', fileURLToPath(new URL('./compile-cache.cjs', import.meta.url))]
             : []),

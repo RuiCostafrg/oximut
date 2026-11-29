@@ -195,11 +195,11 @@ async function command(name: string, args: Request): Promise<unknown> {
     // signal, so a fork-only preload flushes the cache on Vitest's stop
     // request. V8 validates cached code against source and flags.
     // Every worker of every project (the zygote is keyed by its arguments) runs with the same
-    // bounded young generation (heap-flags.ts).
+    // bounded young generation (heap-flags.ts), except threads, which take no V8 flag in execArgv.
     for (const project of vitest.projects)
       project.config.execArgv = [
         ...project.config.execArgv,
-        ...semiSpaceArgs(project.config.execArgv),
+        ...(pool === 'forks' ? semiSpaceArgs(project.config.execArgv) : []),
         ...(getCompileCacheDir() ? ['--require', compileCacheFlush] : []),
       ];
     if (
