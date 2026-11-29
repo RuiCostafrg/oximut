@@ -227,6 +227,23 @@ has finished and its exit has been reaped; the two most recent stay for a follow
 batch that selects the same files. The diagnostics report how many mutants were
 eligible.
 
+## Memory
+
+Where the peak goes is measured, not guessed: `benchmarks/memory_attribution.py` attributes a
+run's peak Pss to the Rust CLI, the scheduler, the controller, the zygote, the templates and the
+lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Three things keep it down:
+
+- the mutants of a switched file share one module and one source map instead of a copy each;
+- a template is built when the slots come within three lanes per slot of the first lane that
+  needs it, the slots take the lanes of a template together, and the template is retired once its
+  last lane is done, so only the templates in use (and a short lookahead) are resident;
+- the controller and the lane, template and zygote workers run with the V8 young generation capped
+  at 8 MiB per semi-space (`--max-semi-space-size=8`). Node lets it grow to 31 MiB and keeps every
+  page it touched; after a forced collection the controller's young generation was 62 MiB
+  committed with nothing in it, out of 350 to 440 MiB resident. `OXIMUT_MAX_SEMI_SPACE_MIB`
+  overrides the cap (0 leaves Node's default); a `--max-semi-space-size` of your own, on the
+  process or in `NODE_OPTIONS`, is never overridden.
+
 ## Rolling lanes (automatic with two or more workers)
 
 With the shared controller, mutants can run as batches of `width` lanes: a

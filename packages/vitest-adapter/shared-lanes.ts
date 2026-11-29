@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { setImmediate as waitForPoolBookkeeping } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createVitest, ForksPoolWorker, ThreadsPoolWorker, version } from 'vitest/node';
+import { semiSpaceArgs } from './heap-flags.ts';
 import {
   envelope,
   type Request,
@@ -535,13 +536,16 @@ export class SharedLanes {
       this.context = context;
       this.width = width;
       this.pool = pool;
-      if (getCompileCacheDir())
-        for (const project of context.projects)
-          project.config.execArgv = [
-            ...project.config.execArgv,
-            '--require',
-            fileURLToPath(new URL('./compile-cache.cjs', import.meta.url)),
-          ];
+      // Lane, template and zygote workers (and every lane forked from them) run with a bounded
+      // young generation (heap-flags.ts).
+      for (const project of context.projects)
+        project.config.execArgv = [
+          ...project.config.execArgv,
+          ...semiSpaceArgs(project.config.execArgv),
+          ...(getCompileCacheDir()
+            ? ['--require', fileURLToPath(new URL('./compile-cache.cjs', import.meta.url))]
+            : []),
+        ];
       // A new context owns new servers, module graphs and transform services.
       this.transforms.clear();
       this.shareTransforms(context, batch.root);
