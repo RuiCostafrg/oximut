@@ -765,6 +765,7 @@ fn runtime_identity(options: &Options) -> Result<Vec<u8>, String> {
     }
     let existing = super::descendants(std::process::id());
     let mut child = command.spawn().map_err(|e| format!("node runtime: {e}"))?;
+    super::processes::register_group(child.id());
     let deadline = Instant::now() + Duration::from_millis(options.deadlines.baseline_ms.min(5_000));
     let mut owned = std::collections::BTreeMap::new();
     let result = loop {

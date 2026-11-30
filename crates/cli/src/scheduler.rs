@@ -185,6 +185,7 @@ fn spawn_with_channel(command: &mut Command) -> Result<(std::process::Child, Uni
     let child = command
         .spawn()
         .map_err(|e| format!("could not start scheduler worker: {e}"))?;
+    crate::processes::register_group(child.id());
     drop(theirs);
     ours.set_nonblocking(true)
         .map_err(|e| format!("scheduler channel: {e}"))?;

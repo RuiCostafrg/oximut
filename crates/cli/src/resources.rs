@@ -1,4 +1,10 @@
-//! Linux sampled admission control. Never claims to install an OS hard limit.
+//! Linux and macOS sampled admission control. Never claims to install an OS hard
+//! limit. Linux measures proportional set size (Pss) from `/proc`; macOS has no
+//! Pss and measures plain resident set size (RSS) through libproc.
+// Linux-only parsers (stat/smaps/Pss) are unused on macOS; they stay unit-tested.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(target_os = "macos")]
+use super::processes::resident_bytes;
 use super::{
     Options,
     processes::{ProcessTable, identity, read_proc},
@@ -248,6 +254,37 @@ pub fn merge_retry_resources(current: &mut serde_json::Value, previous: &serde_j
         }
     }
 }
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // libc points to mach2 for the Mach calls; this crate adds no dependency
+fn thread_cpu_ns() -> Option<(u64, u64)> {
+    unsafe extern "C" {
+        fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> libc::c_int;
+    }
+    // macOS has no RUSAGE_THREAD; the Mach thread info gives the same split.
+    let thread = unsafe { libc::mach_thread_self() };
+    let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::THREAD_BASIC_INFO_COUNT;
+    let status = unsafe {
+        libc::thread_info(
+            thread,
+            libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
+            (&mut info as *mut libc::thread_basic_info).cast(),
+            &mut count,
+        )
+    };
+    unsafe { mach_port_deallocate(libc::mach_task_self(), thread) };
+    if status != libc::KERN_SUCCESS {
+        return None;
+    }
+    let ns = |time: libc::time_value_t| -> Option<u64> {
+        let sec: u64 = time.seconds.try_into().ok()?;
+        let usec: u64 = time.microseconds.try_into().ok()?;
+        sec.checked_mul(1_000_000_000)?
+            .checked_add(usec.checked_mul(1_000)?)
+    };
+    Some((ns(info.user_time)?, ns(info.system_time)?))
+}
+#[cfg(not(target_os = "macos"))]
 fn thread_cpu_ns() -> Option<(u64, u64)> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // RUSAGE_THREAD measures only this Linux thread, excluding workers/forks.
@@ -283,6 +320,12 @@ fn timespec_ns(ts: libc::timespec) -> Option<u64> {
     sec.checked_mul(1_000_000_000)?.checked_add(nsec)
 }
 
+#[cfg(not(target_os = "macos"))]
+const MEASUREMENT: &str = "Peaks and decisions use exact Linux /proc smaps_rollup Pss samples (Rss if the rollup has no Pss) (forced and periodic escalations at least once per second), approximate stat RSS fallback on older/restricted kernels; other periodic samples use kernel counters only to decide escalation; main CLI and all descendants, each shared page divided among the processes mapping it (proportional set size, so a copy-on-write page shared by forks is counted once in total)";
+/// macOS has no Pss: resident set size is charged to every process mapping a
+/// page, so a tree of copy-on-write forks is priced above its real footprint.
+#[cfg(target_os = "macos")]
+const MEASUREMENT: &str = "Peaks and decisions use macOS libproc resident set size (RSS, proc_pidinfo PROC_PIDTASKINFO; macOS has no proportional set size) samples (forced and periodic escalations at least once per second); main CLI and all owned processes (descendants plus orphans inside owned process groups), each process charged its full RSS, so pages shared copy-on-write between forks are counted once per process";
 pub const MIB: u64 = 1024 * 1024;
 /// Conservative RSS assumed per baseline fork before any has been measured.
 const UNMEASURED_FORK_BYTES: u64 = 256 * MIB;
@@ -478,6 +521,49 @@ pub fn cpu_limit() -> usize {
     }
     limit.max(1)
 }
+/// macOS: `MemTotal` is `hw.memsize`; `MemAvailable` counts free, inactive and
+/// speculative pages from the VM statistics (compressed pages are not counted).
+#[cfg(target_os = "macos")]
+fn meminfo(key: &str) -> Option<u64> {
+    match key {
+        "MemTotal" => {
+            let mut bytes: u64 = 0;
+            let mut size = std::mem::size_of::<u64>();
+            let status = unsafe {
+                libc::sysctlbyname(
+                    c"hw.memsize".as_ptr(),
+                    (&mut bytes as *mut u64).cast(),
+                    &mut size,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            (status == 0 && bytes > 0).then_some(bytes)
+        }
+        "MemAvailable" => {
+            let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+            let mut count = libc::HOST_VM_INFO64_COUNT;
+            #[allow(deprecated)]
+            let status = unsafe {
+                libc::host_statistics64(
+                    libc::mach_host_self(),
+                    libc::HOST_VM_INFO64,
+                    (&mut stats as *mut libc::vm_statistics64).cast(),
+                    &mut count,
+                )
+            };
+            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+            if status != libc::KERN_SUCCESS || page <= 0 {
+                return None;
+            }
+            // `free_count` already includes the speculative pages.
+            let pages = u64::from(stats.free_count) + u64::from(stats.inactive_count);
+            pages.checked_mul(page as u64)
+        }
+        _ => None,
+    }
+}
+#[cfg(not(target_os = "macos"))]
 fn meminfo(key: &str) -> Option<u64> {
     read_proc("/proc/meminfo").ok()?.lines().find_map(|line| {
         let (name, rest) = line.split_once(':')?;
@@ -492,6 +578,13 @@ fn meminfo(key: &str) -> Option<u64> {
             .flatten()
     })
 }
+/// macOS has no smaps rollup: plain resident size, which is also the cheap
+/// counter, so exact and counter samples agree.
+#[cfg(target_os = "macos")]
+fn rss(pid: u32) -> Result<Option<u64>, String> {
+    resident_bytes(pid)
+}
+#[cfg(not(target_os = "macos"))]
 fn rss(pid: u32) -> Result<Option<u64>, String> {
     // stat's RSS counter can lag resident allocations by tens of MiB. A rollup
     // walks the mappings and gives admission a current resident working set.
@@ -552,6 +645,11 @@ fn rss(pid: u32) -> Result<Option<u64>, String> {
     Ok(Some(pages.saturating_mul(page_size as u64)))
 }
 // Kernel counters are an escalation hint, never admission or peak evidence.
+#[cfg(target_os = "macos")]
+fn rss_counter(pid: u32) -> Result<Option<u64>, String> {
+    resident_bytes(pid)
+}
+#[cfg(not(target_os = "macos"))]
 fn rss_counter(pid: u32) -> Result<Option<u64>, String> {
     let statm = match read_proc(format!("/proc/{pid}/statm")) {
         Ok(statm) => statm,
@@ -719,6 +817,10 @@ impl Budget {
         let profiling = profile_enabled();
         let budget_cpu_start = profiling.then(precise_thread_cpu_ns).flatten();
         let budget_cpu_failures = u64::from(profiling && budget_cpu_start.is_none());
+        #[cfg(target_os = "macos")]
+        super::processes::mac::list_pids()
+            .map_err(|e| format!("macOS libproc accounting required: {e}"))?;
+        #[cfg(not(target_os = "macos"))]
         fs::read_dir("/proc").map_err(|e| format!("Linux /proc accounting required: {e}"))?;
         let cgroups = memory_cgroups()?;
         let physical = meminfo("MemTotal").ok_or("host memory accounting unavailable")?;
@@ -735,7 +837,7 @@ impl Budget {
             budget_bytes: budget,
             reserve_bytes: reserve,
             cgroups,
-            measurement: "Peaks and decisions use exact Linux /proc smaps_rollup Pss samples (Rss if the rollup has no Pss) (forced and periodic escalations at least once per second), approximate stat RSS fallback on older/restricted kernels; other periodic samples use kernel counters only to decide escalation; main CLI and all descendants, each shared page divided among the processes mapping it (proportional set size, so a copy-on-write page shared by forks is counted once in total)",
+            measurement: MEASUREMENT,
             enforcement: "best-effort sampled admission and process-tree cancellation; existing cgroup limits are OS-enforced; no new hard cap installed",
             sample_interval_ms: SAMPLE_MS,
             peak_aggregate_rss_bytes: 0,

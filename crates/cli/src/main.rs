@@ -542,32 +542,40 @@ fn enable_subreaper() -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+/// macOS has no child subreaper. Ownership is emulated: supervised children get
+/// their own process group (registered via `processes::register_group`) and
+/// `processes::identity` attributes orphans left in an owned group to this
+/// process. See `processes::mac`.
+#[cfg(target_os = "macos")]
 fn enable_subreaper() -> Result<(), String> {
-    Err("M1 execution requires Linux or Android process-tree cleanup support".into())
+    Ok(())
+}
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+fn enable_subreaper() -> Result<(), String> {
+    Err("M1 execution requires Linux, Android or macOS process-tree cleanup support".into())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 fn process_identity(pid: u32) -> Option<(u32, u64)> {
     processes::identity(pid).ok().flatten()
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 fn still_owned(pid: u32, start: u64) -> bool {
     process_identity(pid).is_some_and(|(_, actual_start)| actual_start == start)
 }
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 fn still_owned(_: u32, _: u64) -> bool {
     false
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 fn descendants(parent: u32) -> BTreeMap<u32, u64> {
     // Cleanup always discovers afresh and retains its best-effort handling of
     // unrelated unreadable stat files. Accounting uses the strict reader.
     processes::ProcessTable::read_for_cleanup().descendants(parent)
 }
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 fn descendants(_: u32) -> BTreeMap<u32, u64> {
     BTreeMap::new()
 }
@@ -576,7 +584,7 @@ fn descendants(_: u32) -> BTreeMap<u32, u64> {
 /// links instead of reading every host process. Any failure, or a kernel
 /// without those links, falls back to broad discovery. Termination and
 /// shutdown verification always use broad discovery.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 fn owned_snapshot() -> BTreeMap<u32, u64> {
     let root = std::process::id();
     match processes::ProcessTable::read_tree(root) {
@@ -584,7 +592,7 @@ fn owned_snapshot() -> BTreeMap<u32, u64> {
         _ => descendants(root),
     }
 }
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 fn owned_snapshot() -> BTreeMap<u32, u64> {
     BTreeMap::new()
 }
@@ -605,6 +613,28 @@ fn terminate(child: &mut std::process::Child, owned: &BTreeMap<u32, u64>) {
     }
     let _ = child.kill();
     let _ = child.wait();
+    // Without a subreaper (macOS) owned descendants are not our children: launchd
+    // reaps them, so wait until they are gone instead of for `waitpid`.
+    #[cfg(target_os = "macos")]
+    {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let mut pending = vec![];
+            for (&pid, &start) in owned {
+                if still_owned(pid, start) {
+                    // Reaps a zombie that is our child; a plain descendant is not.
+                    unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
+                    if still_owned(pid, start) {
+                        pending.push(pid);
+                    }
+                }
+            }
+            if pending.is_empty() || Instant::now() >= deadline {
+                break;
+            }
+            wait::any_exit(pending, deadline, Duration::from_millis(5), true);
+        }
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let deadline = Instant::now() + Duration::from_millis(500);
@@ -657,6 +687,7 @@ fn invoke(options: &Options, request: &Request) -> Response {
         let mut child = command
             .spawn()
             .map_err(|e| format!("could not start Node adapter: {e}"))?;
+        processes::register_group(child.id());
         let started = Instant::now();
         let limit = Duration::from_millis(request.deadline_ms + 5_000);
         let mut owned = BTreeMap::new();
@@ -780,6 +811,7 @@ impl Session {
         let child = command
             .spawn()
             .map_err(|e| format!("could not start Node adapter: {e}"))?;
+        processes::register_group(child.id());
         Ok(Self {
             directory,
             child,
