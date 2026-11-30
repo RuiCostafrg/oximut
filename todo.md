@@ -14,3 +14,15 @@ The shared Vitest controller holds a fixed 375–430 MiB, and on small projects 
 
 - Once it lands, drop `Regex` from the excluded mutations in the benchmarks.
 - Add `perf-gate:outcomes-changed` when outcomes change.
+
+## Vitest 5.1.1 (#121)
+
+Moving the pin from Vitest 5.1.0 to 5.1.1 (dependabot #78 and #79, combined in #121) leaves outcomes identical but makes runs much heavier. perf-gate measured, head/base:
+
+| workload | wall | CPU | Pss |
+|---|---|---|---|
+| colord-scale | 1.60x | 1.25x | 2.4x |
+| ufo | 2.27x | 1.41x | 5.6x |
+| tslog | 4.06x | 3.90x | 2.7x |
+
+Some fast path of the adapter probably no longer applies under 5.1.1. Two things are already checked: `createPool` is still found by its source, and 5.1.1 adds a `vitest-watchdog` process. Find the cause before you move the pin.
