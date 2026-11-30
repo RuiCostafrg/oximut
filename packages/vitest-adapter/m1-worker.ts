@@ -38,7 +38,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   if (name === 'initialize') {
     job = args;
     if (vitest) throw new Error('Already initialized');
-    if (version !== '5.1.0') throw new Error(`Unsupported Vitest ${version}; expected 5.1.0`);
+    if (version !== '5.1.1') throw new Error(`Unsupported Vitest ${version}; expected 5.1.1`);
     const mutation = args.mutation;
     vitest = await createVitest(
       'test',
@@ -122,7 +122,7 @@ async function command(name: string, args: Request): Promise<unknown> {
           .filter((spec) => job.selection?.files.includes(resolve(spec.moduleId)))
           .map((spec) => selectedSpecification(spec, job.selection))
       : specifications;
-  // Match the file pragma precedence and syntax in pinned Vitest 5.1.0.
+  // Match the file pragma precedence and syntax in pinned Vitest 5.1.1.
   for (const spec of selected) {
     const content = await readFile(spec.moduleId, 'utf8');
     const environment =
