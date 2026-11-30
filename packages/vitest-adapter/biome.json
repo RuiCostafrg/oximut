@@ -4,6 +4,7 @@
     "includes": [
       "*.ts",
       "compile-cache.cjs",
+      "vitest-watchdog.cjs",
       "zygote/*.cjs",
       "test/zygote.test.mjs",
       "lane-runner.mjs",
@@ -20,7 +21,8 @@
       "test/m3-selection.test.mjs",
       "test/probe-recorder.test.mjs",
       "test/contract.test.mjs",
-      "test/compile-cache.test.mjs"
+      "test/compile-cache.test.mjs",
+      "test/vitest-watchdog.test.mjs"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

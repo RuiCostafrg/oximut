@@ -90,6 +90,23 @@ test('other', () => expect(fn()).toBe(1));`,
   return { root, job, testFile, otherFile };
 }
 
+/**
+ * The processes that are direct children of `parent` right now. The coordinator retires
+ * a controller that holds any child besides the helpers its reply declares.
+ */
+async function childrenOf(parent) {
+  const children = [];
+  for (const entry of await readdir('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const stat = await readFile(`/proc/${entry}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (Number(fields[1]) === parent) children.push(Number(entry));
+    } catch {}
+  }
+  return children;
+}
+
 /** One controller, one initialize, then each batch of lane requests in order. */
 async function scenario(
   t,
@@ -164,6 +181,7 @@ async function scenario(
   );
   const replies = [];
   const alive = [];
+  const strays = [];
   for (const batch of batches) {
     const jobs = batch.map(([id, precollect, selection]) =>
       job(id, {
@@ -178,6 +196,10 @@ async function scenario(
       request: { ...jobs[0], ...(width ? { workers: width } : {}), lanes: jobs },
     });
     replies.push(reply);
+    // Nothing but the declared helpers may outlive the batch, or the coordinator's leak
+    // check retires the controller (Vitest's own watchdog process did exactly that).
+    const helpers = reply.residentHelpers ?? [];
+    strays.push((await childrenOf(child.pid)).filter((pid) => !helpers.includes(pid)));
     // Every mutant worker is gone once its batch is answered: the CLI verifies it.
     const logged = (await readFile(join(root, 'events'), 'utf8')).split('\n').filter(Boolean);
     alive.push(
@@ -210,6 +232,7 @@ async function scenario(
     helpers: replies.map((reply) => reply.residentHelpers),
     ineligible: replies.flatMap((reply) => reply.precollectIneligible ?? []),
     alive,
+    strays,
     counters,
     events,
     diagnostics,
@@ -256,6 +279,7 @@ zygoteTest(
     assert.equal(result.counters.zygoteFailures, 0);
     assert.equal(result.counters.fallbacks, 0);
     assert.deepEqual(result.alive, [[], []]);
+    assert.deepEqual(result.strays, [[], []]);
     // The template collected the file with no mutant active; every mutant worker
     // is its own process with its own mutant.
     const [template, ...workers] = result.events;

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { getCompileCacheDir } from 'node:module';
+import { createRequire, getCompileCacheDir } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createVitest, version, type Reporter } from 'vitest/node';
@@ -8,6 +8,8 @@ import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
 import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
 
+// Vitest's watchdog adds a process to every job and nothing here needs it; see vitest-watchdog.cjs.
+createRequire(import.meta.url)('./vitest-watchdog.cjs').install();
 const compileCacheFlush = fileURLToPath(new URL('./compile-cache.cjs', import.meta.url));
 
 const selectionSupport = new SelectionSupport();

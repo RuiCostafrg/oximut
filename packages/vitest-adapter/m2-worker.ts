@@ -18,6 +18,9 @@ import {
 } from './protocol.ts';
 
 const selectionSupport = new SelectionSupport();
+// Vitest's watchdog process would be an undeclared long-lived child of this controller,
+// which the coordinator's leak check retires; see vitest-watchdog.cjs.
+createRequire(import.meta.url)('./vitest-watchdog.cjs').install();
 // Opt-in zygote workers for mutants (Linux). Unset, nothing is loaded or patched.
 const zygote =
   process.env.OXIMUT_ZYGOTE === '1'
