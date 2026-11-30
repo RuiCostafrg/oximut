@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { createRequire, getCompileCacheDir } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -77,8 +77,23 @@ const memoryLine = (event: string, collect = false) => {
   }
   appendFileSync(
     join(process.env.RUNNER_TEMP ?? '/tmp', 'cell', `controller-memory-${process.pid}.log`),
-    `${(performance.now() / 1000).toFixed(1)}s ${event} ${before}${after}\n`,
+    `${(performance.now() / 1000).toFixed(1)}s ${event} ${before}${after}${collect || memoryLanes % 60 === 0 ? `\n   smaps ${smapsLine()}` : ''}\n`,
   );
+};
+const smapsLine = () => {
+  const lines = readFileSync('/proc/self/smaps', 'utf8').split('\n');
+  const regions: { head: string; pss: number; dirty: number; size: number }[] = [];
+  for (const line of lines) {
+    if (/^[0-9a-f]+-[0-9a-f]+ /.test(line)) regions.push({ head: line, pss: 0, dirty: 0, size: 0 });
+    else if (line.startsWith('Pss:')) regions.at(-1)!.pss = Number(line.split(/\s+/)[1]);
+    else if (line.startsWith('Private_Dirty:')) regions.at(-1)!.dirty = Number(line.split(/\s+/)[1]);
+    else if (line.startsWith('Size:')) regions.at(-1)!.size = Number(line.split(/\s+/)[1]);
+  }
+  const anon = regions.filter((r) => r.head.trim().split(/\s+/).length < 6);
+  const top = [...regions].sort((a, b) => b.pss - a.pss).slice(0, 12)
+    .map((r) => `${r.head.trim().split(/\s+/).slice(0, 2).join(' ')} ${r.head.trim().split(/\s+/)[5]?.split('/').pop() ?? 'anon'} size=${mib(r.size * 1024)} pss=${mib(r.pss * 1024)} dirty=${mib(r.dirty * 1024)}`);
+  const threads = /Threads:\s+(\d+)/.exec(readFileSync('/proc/self/status', 'utf8'))?.[1];
+  return `anonPss=${mib(anon.reduce((a, r) => a + r.pss * 1024, 0))} anonN=${anon.length} threads=${threads} top: ${top.join(' ; ')}`;
 };
 const WARM_PROJECT = 'oximut-warm';
 // Resident templates kept after their last lane of a batch, for a following batch that needs them.
