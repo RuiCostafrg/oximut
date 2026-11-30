@@ -442,6 +442,35 @@ fn semi_space_flag(override_mib: Option<&str>, node_options: Option<&str>) -> Op
     Some(format!("--max-semi-space-size={mib}"))
 }
 
+/// Default initial old-generation size of the controller's V8 heap, in MiB (see `old_space_flag`).
+const DEFAULT_INITIAL_OLD_SPACE_MIB: u64 = 32;
+
+/// The Node flag that sets the controller's initial old-generation size, or none.
+///
+/// V8 does not collect the old generation until it has grown past a floor that defaults to
+/// far more than the controller needs: measured on tslog, the old space reached 134 MiB with
+/// 27 MiB of it live before the first full collection, and the process held that peak
+/// for seconds after the collection had freed it. Naming a smaller initial size makes it the
+/// floor, so the first collection comes early and the heap stays near what is live.
+/// `OXIMUT_INITIAL_OLD_SPACE_MIB` overrides it (0 leaves Node's default); the user's own
+/// `--initial-old-space-size` or `--max-old-space-size` in `NODE_OPTIONS` wins.
+fn old_space_flag(override_mib: Option<&str>, node_options: Option<&str>) -> Option<String> {
+    let mib = match override_mib {
+        None | Some("") => DEFAULT_INITIAL_OLD_SPACE_MIB,
+        Some(value) => value.parse::<u64>().ok()?,
+    };
+    if mib == 0
+        || node_options.is_some_and(|options| {
+            options.split_whitespace().any(|a| {
+                a.starts_with("--initial-old-space-size") || a.starts_with("--max-old-space-size")
+            })
+        })
+    {
+        return None;
+    }
+    Some(format!("--initial-old-space-size={mib}"))
+}
+
 impl Controller {
     fn spawn(options: &Options, worker: &Path) -> Result<Self, String> {
         probe_pidfd()?;
@@ -450,6 +479,12 @@ impl Controller {
         let mut command = Command::new("node");
         if let Some(flag) = semi_space_flag(
             env::var("OXIMUT_MAX_SEMI_SPACE_MIB").ok().as_deref(),
+            env::var("NODE_OPTIONS").ok().as_deref(),
+        ) {
+            command.arg(flag);
+        }
+        if let Some(flag) = old_space_flag(
+            env::var("OXIMUT_INITIAL_OLD_SPACE_MIB").ok().as_deref(),
             env::var("NODE_OPTIONS").ok().as_deref(),
         ) {
             command.arg(flag);
@@ -1346,6 +1381,28 @@ mod tests {
         assert_eq!(semi_space_flag(Some("many"), None), None);
         assert_eq!(
             semi_space_flag(None, Some("--max-semi-space-size=32 --no-warnings")),
+            None
+        );
+    }
+
+    #[test]
+    fn the_controller_old_generation_starts_small_unless_the_user_chose() {
+        assert_eq!(
+            old_space_flag(None, None).as_deref(),
+            Some("--initial-old-space-size=32")
+        );
+        assert_eq!(
+            old_space_flag(Some("48"), Some("--no-warnings")).as_deref(),
+            Some("--initial-old-space-size=48")
+        );
+        assert_eq!(old_space_flag(Some("0"), None), None);
+        assert_eq!(old_space_flag(Some("many"), None), None);
+        assert_eq!(
+            old_space_flag(None, Some("--max-old-space-size=4096")),
+            None
+        );
+        assert_eq!(
+            old_space_flag(None, Some("--initial-old-space-size=256")),
             None
         );
     }

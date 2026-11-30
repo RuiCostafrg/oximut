@@ -681,7 +681,7 @@ export class SharedLanes {
       this.laneResult(job, index, result.testModules, unattributed, messageLimit),
     );
     sample('batch_done');
-    memoryLine('batch_done', true);
+    memoryLine('batch_done');
     return {
       outcome: 'skipped',
       tests: { passed: 0, failed: 0, skipped: 0 },
@@ -871,7 +871,7 @@ export class SharedLanes {
         result.errors = ['Unattributed batch error', ...result.errors].slice(0, 8);
       }
     sample('rolling_end');
-    memoryLine('rolling_end', true);
+    memoryLine('rolling_end');
     return {
       outcome: 'skipped',
       tests: { passed: 0, failed: 0, skipped: 0 },
