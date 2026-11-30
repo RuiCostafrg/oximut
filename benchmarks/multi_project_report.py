@@ -19,7 +19,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import targets  # noqa: E402
 
-METRICS = {'wall': 'wall_seconds', 'cpu': 'cpu_seconds', 'rss': 'peak_aggregate_rss_bytes'}
+# rss is the summed RSS (a page shared by forks counts once per process); pss divides every shared page
+# among the processes that map it, so it is the memory the machine actually holds. Both come from the
+# same sampler for both tools.
+METRICS = {'wall': 'wall_seconds', 'cpu': 'cpu_seconds', 'rss': 'peak_aggregate_rss_bytes',
+           'pss': 'peak_aggregate_pss_bytes'}
 KIND_ORDER = ('startup', 'large')
 KIND_TITLES = {
     'startup': 'Start-up dominated: small scopes (parity corpus)',
@@ -96,6 +100,8 @@ def summarize_cell(cell):
             'wall_seconds': median(run['wall_seconds'] for run in runs),
             'cpu_seconds': median(run['cpu_seconds'] for run in runs),
             'rss_bytes': median(run['peak_aggregate_rss_bytes'] for run in runs),
+            'pss_bytes': (median(run['peak_aggregate_pss_bytes'] for run in runs)
+                          if all(run.get('peak_aggregate_pss_bytes') for run in runs) else None),
             'outcome_sha256': runs[0]['outcome_sha256'],
             'stable_outcomes': len({run['outcome_sha256'] for run in runs}) == 1,
             'rounds': len(runs),
@@ -172,9 +178,9 @@ def seconds(value):
 def table_row(summary):
     head = [summary['project'], str(summary['workers']), summary['cpu_model']]
     if summary['status'] == 'skipped':
-        return head + ['skipped: oversubscribed'] + [''] * 8 + [summary['error']]
+        return head + ['skipped: oversubscribed'] + [''] * 9 + [summary['error']]
     if summary['status'] != 'ok':
-        return head + ['**failed**'] + [''] * 8 + [str(summary['error'])]
+        return head + ['**failed**'] + [''] * 9 + [str(summary['error'])]
     oximut, stryker, ratios = summary['oximut'], summary['stryker'], summary['ratios']
     return head + [
         f"{oximut['mutants']} / {stryker['mutants']}",
@@ -182,6 +188,7 @@ def table_row(summary):
         f"{fmt_ratio(ratios['wall'])} (n={ratios['wall']['rounds']})" if 'wall' in ratios else 'n/a',
         fmt_plain(ratios['cpu']) if 'cpu' in ratios else 'n/a',
         fmt_plain(ratios['rss']) if 'rss' in ratios else 'n/a',
+        fmt_plain(ratios['pss']) if 'pss' in ratios else 'n/a',
         f"`{oximut['outcome_sha256'][:12]}`",
         count_text(oximut['counts']), count_text(stryker['counts']),
         '; '.join(summary['flags']) or '-',
@@ -189,7 +196,7 @@ def table_row(summary):
 
 
 HEADER = ['Project', 'Workers', 'CPU', 'Mutants Oximut / Stryker', 'Oximut wall s', 'Stryker wall s',
-          'Wall ratio [95% CI]', 'CPU ratio', 'RSS ratio', 'Oximut outcome sha',
+          'Wall ratio [95% CI]', 'CPU ratio', 'RSS ratio', 'Pss ratio', 'Oximut outcome sha',
           'Oximut K/S/NC', 'Stryker K/S/NC', 'Flags']
 
 

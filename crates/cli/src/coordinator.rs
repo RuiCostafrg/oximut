@@ -414,12 +414,46 @@ fn poll(fd: i32, events: libc::c_short, timeout: Duration) -> Result<libc::c_sho
     Ok(if ready == 0 { 0 } else { item.revents })
 }
 
+/// Default cap on the controller's V8 semi-spaces, in MiB (see `semi_space_flag`).
+const DEFAULT_MAX_SEMI_SPACE_MIB: u64 = 8;
+
+/// The Node flag that bounds the controller's young generation, or none.
+///
+/// Node grows each of the two semi-spaces to 31 MiB on a busy process and keeps every page it
+/// touched, used or not: measured on the controller after a forced collection, 62 MiB resident
+/// with nothing in it out of 350 to 440 MiB. An 8 MiB cap cut tslog's peak aggregate Pss by 15%
+/// with no change in wall or CPU time. `OXIMUT_MAX_SEMI_SPACE_MIB` overrides the cap (0 leaves
+/// Node's default), and the user's own `--max-semi-space-size` in `NODE_OPTIONS` wins. The
+/// adapter applies the same rule to the workers (`packages/vitest-adapter/heap-flags.ts`).
+fn semi_space_flag(override_mib: Option<&str>, node_options: Option<&str>) -> Option<String> {
+    let mib = match override_mib {
+        None | Some("") => DEFAULT_MAX_SEMI_SPACE_MIB,
+        Some(value) => value.parse::<u64>().ok()?,
+    };
+    if mib == 0
+        || node_options.is_some_and(|options| {
+            options
+                .split_whitespace()
+                .any(|a| a.starts_with("--max-semi-space-size"))
+        })
+    {
+        return None;
+    }
+    Some(format!("--max-semi-space-size={mib}"))
+}
+
 impl Controller {
     fn spawn(options: &Options, worker: &Path) -> Result<Self, String> {
         probe_pidfd()?;
         let (ours, theirs) = UnixStream::pair().map_err(|e| format!("controller channel: {e}"))?;
         let fd = theirs.as_raw_fd();
         let mut command = Command::new("node");
+        if let Some(flag) = semi_space_flag(
+            env::var("OXIMUT_MAX_SEMI_SPACE_MIB").ok().as_deref(),
+            env::var("NODE_OPTIONS").ok().as_deref(),
+        ) {
+            command.arg(flag);
+        }
         command
             .arg(worker)
             .current_dir(&options.root)
@@ -1291,6 +1325,30 @@ fn lanes_taint_controller(response: &Response) -> bool {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn the_controller_young_generation_is_capped_unless_the_user_chose() {
+        assert_eq!(
+            semi_space_flag(None, None).as_deref(),
+            Some("--max-semi-space-size=8")
+        );
+        assert_eq!(
+            semi_space_flag(Some(""), Some("--no-warnings --max-old-space-size=4096")).as_deref(),
+            Some("--max-semi-space-size=8")
+        );
+        assert_eq!(
+            semi_space_flag(Some("4"), None).as_deref(),
+            Some("--max-semi-space-size=4")
+        );
+        // 0, anything unusable and the user's own size leave Node's default alone.
+        assert_eq!(semi_space_flag(Some("0"), None), None);
+        assert_eq!(semi_space_flag(Some("-1"), None), None);
+        assert_eq!(semi_space_flag(Some("many"), None), None);
+        assert_eq!(
+            semi_space_flag(None, Some("--max-semi-space-size=32 --no-warnings")),
+            None
+        );
+    }
 
     #[test]
     fn only_a_lane_that_could_have_been_a_stalled_worker_taints_the_controller() {

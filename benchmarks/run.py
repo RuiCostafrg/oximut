@@ -78,7 +78,27 @@ def parse_rollup_rss(value: str) -> int:
     return int(rows[0][1]) * 1024
 
 
-def aggregate_rollup_rss(tree: dict[int, dict], details: list | None = None) -> tuple[int, list[str]]:
+ROLLUP_FIELDS = ('Pss', 'Private_Dirty', 'Private_Clean', 'Shared_Dirty', 'Shared_Clean', 'Anonymous')
+
+
+def parse_rollup_fields(value: str) -> dict[str, int]:
+    """Pss and the private/shared split of one smaps_rollup, in bytes (absent fields are left out).
+
+    Rss is parsed strictly by parse_rollup_rss; these are for the Pss comparison and attribution,
+    and a kernel without Pss simply yields no Pss (the caller then has no Pss claim).
+    """
+    result = {}
+    for line in value.splitlines():
+        name, _, rest = line.partition(':')
+        if name in ROLLUP_FIELDS:
+            fields = rest.split()
+            if len(fields) == 2 and fields[1] == 'kB' and fields[0].isascii() and fields[0].isdigit():
+                result[name] = int(fields[0]) * 1024
+    return result
+
+
+def aggregate_rollup_rss(tree: dict[int, dict], details: list | None = None,
+                         extras: dict | None = None) -> tuple[int, list[str]]:
     """Sample owned live processes; reject unavailable live-process accounting.
 
     PID identity is checked after reading so a reused PID cannot contribute.
@@ -86,11 +106,16 @@ def aggregate_rollup_rss(tree: dict[int, dict], details: list | None = None) -> 
     used: a restricted kernel cannot establish a memory performance claim.
     """
     total, errors = 0, []
+    pss_total = 0
+    pss_complete = True
     for pid, expected in tree.items():
         path = Path(f'/proc/{pid}')
         failure = None
+        fields = {}
         try:
-            rss = parse_rollup_rss((path / 'smaps_rollup').read_text())
+            rollup = (path / 'smaps_rollup').read_text()
+            rss = parse_rollup_rss(rollup)
+            fields = parse_rollup_fields(rollup)
         except ProcessLookupError:
             # The kernel drops mm before marking a task zombie. smaps_rollup
             # returns ESRCH in that exit window even if stat still says live.
@@ -110,11 +135,36 @@ def aggregate_rollup_rss(tree: dict[int, dict], details: list | None = None) -> 
             errors.append(f'{pid}: RSS unavailable: {failure}')
         else:
             total += rss
+            if 'Pss' in fields:
+                pss_total += min(fields['Pss'], rss)
+            else:
+                pss_complete = False
             if details is not None:
                 details.append({'pid': pid, 'ppid': current['ppid'],
                                 'starttime': current['starttime'], 'rss_bytes': rss,
-                                'comm': current['comm']})
+                                'comm': current['comm'], 'cmdline': read_cmdline(pid),
+                                **{key.lower() + '_bytes': value for key, value in fields.items()}})
+                if details[-1]['comm'].startswith('node'):
+                    # A precollect template's environment names its test files (pool.cjs templateFork).
+                    details[-1]['zygote_template'] = has_environment(pid, b'OXIMUT_ZYGOTE_TEMPLATE=')
+    if extras is not None:
+        extras['pss_bytes'] = pss_total if pss_complete else None
     return total, errors
+
+
+def has_environment(pid: int, prefix: bytes) -> bool:
+    try:
+        return any(entry.startswith(prefix) for entry in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'))
+    except OSError:
+        return False
+
+
+def read_cmdline(pid: int) -> str:
+    try:
+        raw = Path(f'/proc/{pid}/cmdline').read_bytes()
+    except OSError:
+        return ''
+    return raw.replace(b'\0', b' ').decode(errors='replace').strip()[:2000]
 
 
 def enable_subreaper() -> None:
@@ -151,7 +201,7 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
         'sample_interval_seconds': sample_interval, 'exit_code': None,
         'timed_out': False, 'descendant_cleanup_required': False,
         'cpu_user_seconds': 0., 'cpu_system_seconds': 0.,
-        'peak_aggregate_rss_bytes': 0, 'peak_process_count': 0,
+        'peak_aggregate_rss_bytes': 0, 'peak_aggregate_pss_bytes': 0, 'peak_process_count': 0,
         'observed_process_count': 0, 'samples': 0,
         'memory_method': 'sum-live-smaps_rollup-rss',
         'memory_errors': [],
@@ -162,6 +212,9 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
     profile_memory = (os.environ if env is None else env).get('OXIMUT_PROFILE_MEMORY') == '1'
     if profile_memory:
         result['peak_rss_snapshot'] = None
+        result['peak_pss_snapshot'] = None
+        result['memory_timeline'] = []
+    last_timeline = -1.
     try:
         proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, start_new_session=True)
@@ -191,7 +244,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
             result['samples'] += 1
             memory_started = time.monotonic()
             details = [] if profile_memory else None
-            rss, memory_errors = aggregate_rollup_rss(live, details)
+            extras: dict = {}
+            rss, memory_errors = aggregate_rollup_rss(live, details, extras)
             result['max_memory_sample_seconds'] = max(
                 result['max_memory_sample_seconds'], time.monotonic() - memory_started)
             # Bound diagnostics without accepting an incomplete memory sample.
@@ -203,6 +257,19 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
                         'root_pid': proc.pid, 'sampled_wall_seconds': time.monotonic()-started,
                         'processes': details,
                     }
+            pss = extras.get('pss_bytes')
+            if pss is not None and pss > result['peak_aggregate_pss_bytes']:
+                result['peak_aggregate_pss_bytes'] = pss
+                if profile_memory:
+                    result['peak_pss_snapshot'] = {
+                        'root_pid': proc.pid, 'sampled_wall_seconds': time.monotonic()-started,
+                        'processes': details,
+                    }
+            if profile_memory and now - last_timeline >= .25:
+                last_timeline = now
+                result['memory_timeline'].append({
+                    'wall_seconds': now - started, 'rss_bytes': rss, 'pss_bytes': pss,
+                    'processes': details})
             result['peak_process_count'] = max(result['peak_process_count'], len(live))
             # wait4 returns each child once. Its rusage includes descendants it reaped;
             # adopted children contribute their own subtree once, with no RSS/CPU sampling sum.

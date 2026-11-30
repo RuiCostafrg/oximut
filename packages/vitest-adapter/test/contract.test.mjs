@@ -31,6 +31,10 @@ test('both workers reject an unpinned Vitest before creating a controller', {
       )
       .replace("from './bail.ts'", `from '${new URL('../bail.ts', import.meta.url).href}'`)
       .replace(
+        "from './heap-flags.ts'",
+        `from '${new URL('../heap-flags.ts', import.meta.url).href}'`,
+      )
+      .replace(
         "from './m3-selection.ts'",
         `from '${new URL('../m3-selection.ts', import.meta.url).href}'`,
       )

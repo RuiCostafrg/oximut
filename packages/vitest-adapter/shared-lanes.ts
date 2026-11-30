@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { setImmediate as waitForPoolBookkeeping } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createVitest, ForksPoolWorker, ThreadsPoolWorker, version } from 'vitest/node';
+import { semiSpaceArgs } from './heap-flags.ts';
 import {
   envelope,
   type Request,
@@ -52,6 +53,10 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
   trace.emit('controller', event, { ...fields, eluActive: active, eluIdle: idle });
 };
 const WARM_PROJECT = 'oximut-warm';
+// Resident templates kept after their last lane of a batch, for a following batch that needs them.
+const IDLE_TEMPLATES = 2;
+// How far ahead of the lane being taken a template is built, in lanes per slot.
+const LOOKAHEAD_LANES_PER_SLOT = 3;
 // A template is a process of its own: it boots Node and Vitest, collects the test
 // file and stays resident for as long as its lanes need it, and a lane forked from it
 // only skips fetching and evaluating the file's imports. For es-toolkit's small files
@@ -143,7 +148,7 @@ type LaneFork = {
 /** The slice of the zygote pool (zygote/pool.cjs) that precollection uses. */
 export interface TemplatePool {
   templateReady(name: string): boolean;
-  dropTemplate(name: string): void;
+  dropTemplate(name: string): Promise<void> | void;
   dropTemplates(): void;
 }
 
@@ -175,6 +180,13 @@ export class SharedLanes {
   private laneMutants = new Map<string, string>();
   // Template keys (JSON lists of test files) whose zygote exists or could not be built.
   private templates = new Map<string, boolean>();
+  // Templates no lane of the current batch needs any more that are still resident, oldest first.
+  private idleTemplates: string[] = [];
+  // How many batches have needed each template key: a retirement that a later batch
+  // overtook (the key was needed again while the lanes' exits drained) is cancelled.
+  private templateUses = new Map<string, number>();
+  // Retirements in flight: a batch is not answered while a template it retired is still dying.
+  private retirements = new Set<Promise<void>>();
   // The files the template being built collects.
   private warmFiles: string[] = [];
   // Test files (with their setup files) free of template-unsafe Vitest APIs.
@@ -524,13 +536,16 @@ export class SharedLanes {
       this.context = context;
       this.width = width;
       this.pool = pool;
-      if (getCompileCacheDir())
-        for (const project of context.projects)
-          project.config.execArgv = [
-            ...project.config.execArgv,
-            '--require',
-            fileURLToPath(new URL('./compile-cache.cjs', import.meta.url)),
-          ];
+      // Lane, template and zygote workers (and every lane forked from them) run with a bounded
+      // young generation (heap-flags.ts). A worker thread takes no V8 flag in its execArgv.
+      for (const project of context.projects)
+        project.config.execArgv = [
+          ...project.config.execArgv,
+          ...(pool === 'forks' ? semiSpaceArgs(project.config.execArgv) : []),
+          ...(getCompileCacheDir()
+            ? ['--require', fileURLToPath(new URL('./compile-cache.cjs', import.meta.url))]
+            : []),
+        ];
       // A new context owns new servers, module graphs and transform services.
       this.transforms.clear();
       this.shareTransforms(context, batch.root);
@@ -655,15 +670,15 @@ export class SharedLanes {
     // Templates: all that the batch needs are started now, in the order the lanes
     // need them, and build one after another while the first lanes already run.
     const templates = new Map<string, Promise<boolean>>();
+    // Per template, the lanes of this batch that have not finished yet, and each lane's template.
+    const remaining = new Map<string, number>();
+    const keys: (string | undefined)[] = [];
     let building: Promise<unknown> = Promise.resolve(true);
     if (precollect) {
-      const keys: (string | undefined)[] = [];
+      for (const [position, job] of jobs.entries())
+        keys[position] = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
       const lanes = new Map<string, number>();
-      for (const [position, job] of jobs.entries()) {
-        const key = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
-        keys.push(key);
-        if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
-      }
+      for (const key of keys) if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
       // A template that already exists costs nothing more; a new one is built only for
       // a file set that enough of this batch's lanes share. The other lanes take the
       // ordinary zygote path, which gives the same outcomes.
@@ -673,23 +688,60 @@ export class SharedLanes {
           .filter(([key, count]) => count >= minimum || this.templates.has(key))
           .map(([key]) => key),
       );
+      // A lane whose file set gets no template is a lane without one from here on.
+      for (const [position, key] of keys.entries())
+        if (key && !wanted.has(key)) keys[position] = undefined;
+      for (const key of wanted) {
+        remaining.set(key, lanes.get(key) ?? 0);
+        this.templateUses.set(key, (this.templateUses.get(key) ?? 0) + 1);
+      }
       // The controller outlives batches (a timeout no longer retires it), and a
       // template is a live process: keep only what this batch uses, so that the
       // run's process count and memory do not grow with the number of batches.
       this.dropTemplatesExcept(wanted);
-      for (const [position, key] of keys.entries()) {
-        if (!key || !wanted.has(key) || templates.has(key)) continue;
+    }
+    // Slots take lanes grouped by template: a lane that shares a template with an earlier one is
+    // taken right after it, so each template is needed for a short stretch and is retired when it
+    // ends, instead of waiting for lanes scattered over the whole batch. Results stay per position.
+    const first = new Map<string, number>();
+    for (const [position, key] of keys.entries())
+      if (key && !first.has(key)) first.set(key, position);
+    const rank = (position: number) => {
+      const key = keys[position];
+      return (key === undefined ? undefined : first.get(key)) ?? position;
+    };
+    const order = jobs.map((_, position) => position).sort((a, b) => rank(a) - rank(b) || a - b);
+    // A template is built when the slots come within `LOOKAHEAD_LANES_PER_SLOT * slots` lanes of
+    // the first lane that needs it, not at once: builds are faster than the lanes of a large group,
+    // so building everything first leaves every template resident at the same time.
+    let next = 0;
+    const waiting: { index: number; release: () => void }[] = [];
+    const releaseBuilds = (all = false) => {
+      for (let i = waiting.length - 1; i >= 0; i--)
+        if (all || waiting[i].index <= next + LOOKAHEAD_LANES_PER_SLOT * slots)
+          waiting.splice(i, 1)[0].release();
+    };
+    const reached = (index: number) =>
+      index <= next + LOOKAHEAD_LANES_PER_SLOT * slots
+        ? Promise.resolve()
+        : new Promise<void>((release) => waiting.push({ index, release }));
+    if (precollect)
+      for (const [index, position] of order.entries()) {
+        const key = keys[position];
+        if (!key || templates.has(key)) continue;
         const known = this.templates.get(key);
         if (known !== undefined) {
           templates.set(key, Promise.resolve(known));
           continue;
         }
         const files = plans[position].files;
-        const build = building.then(() => this.warm(key, files)).catch(() => false);
+        const build = building
+          .then(() => reached(index))
+          .then(() => this.warm(key, files))
+          .catch(() => false);
         building = build;
         templates.set(key, build);
       }
-    }
     // Unhandled errors carry no project. One that arrives while lanes run taints
     // them all, as in a barrier batch; one that no lane can have caused (none
     // running) is not taken from any lane's result, but never goes unseen.
@@ -706,14 +758,14 @@ export class SharedLanes {
       for (const name of active) tainted.add(name);
     };
     const results: Response[] = new Array(jobs.length);
-    let next = 0;
     let fatal: unknown;
     const slot = async (index: number) => {
       const name = `oximut-lane-${index}`;
       const pool = createPool(ctx);
       try {
         while (fatal === undefined && next < jobs.length) {
-          const position = next++;
+          const position = order[next++];
+          releaseBuilds();
           const job = jobs[position];
           try {
             results[position] = await this.runLane(
@@ -727,6 +779,7 @@ export class SharedLanes {
               active,
               tainted,
             );
+            this.finishTemplateLane(keys[position], remaining);
           } catch (error) {
             // Whatever went wrong, this lane's result is unknown and the slot
             // cannot be trusted; the others finish what they have started.
@@ -746,9 +799,13 @@ export class SharedLanes {
     };
     try {
       await Promise.all(Array.from({ length: slots }, (_, index) => slot(index)));
+      // Slots have stopped (all lanes taken, or a fatal error): no build waits for them any more.
+      releaseBuilds(true);
       await building;
-      // No killed worker may outlive the batch: its exit is what the CLI checks.
+      // No killed worker may outlive the batch: its exit is what the CLI checks. Nor may a
+      // template this batch retired.
       await this.drainExits();
+      await Promise.all([...this.retirements]);
     } finally {
       state.catchError = catchError;
       this.laneDeadlines.clear();
@@ -1086,12 +1143,51 @@ export class SharedLanes {
   }
 
   private dropTemplates() {
+    this.idleTemplates = [];
     this.templates.clear();
     this.templatePool?.dropTemplates();
   }
 
+  /**
+   * A lane that forked from template `key` has finished. A template is a live process
+   * (tens of MiB), and the lanes of a batch are known up front: once the last one that
+   * needs it is done, nothing will ever fork from it again in this batch, so it is
+   * retired instead of staying resident until the batch ends. The most recent few stay
+   * (`IDLE_TEMPLATES`) for a following batch that selects the same test files.
+   */
+  private finishTemplateLane(key: string | undefined, remaining: Map<string, number>) {
+    if (!key) return;
+    const left = (remaining.get(key) ?? 1) - 1;
+    remaining.set(key, left);
+    if (left > 0 || this.templates.get(key) !== true) return;
+    this.idleTemplates.push(key);
+    while (this.idleTemplates.length > IDLE_TEMPLATES)
+      this.retireTemplate(this.idleTemplates.shift()!);
+  }
+
+  /**
+   * Kill a template's zygote once every lane forked from it has exited and been reaped
+   * (a lane killed at its result is still in the zygote's child table until then, and
+   * killing the zygote earlier would abandon it).
+   */
+  private retireTemplate(key: string) {
+    const uses = this.templateUses.get(key);
+    const retired = this.drainExits()
+      .then(async () => {
+        if (this.templateUses.get(key) !== uses) return;
+        this.templates.delete(key);
+        await this.templatePool?.dropTemplate(key);
+        trace?.emit('controller', 'template_retired', { key });
+      })
+      .catch(() => {});
+    this.retirements.add(retired);
+    void retired.then(() => this.retirements.delete(retired));
+  }
+
   /** Drop every template whose key is not in `keep`, killing its zygote. */
   private dropTemplatesExcept(keep: Set<string>) {
+    // A template this batch needs again is not idle any more.
+    this.idleTemplates = this.idleTemplates.filter((key) => !keep.has(key));
     for (const key of [...this.templates.keys()]) {
       if (keep.has(key)) continue;
       this.templates.delete(key);

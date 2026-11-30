@@ -53,6 +53,10 @@ on:
           - matched
           - full
         description: 'matched: Stryker limited to the operators matching Oximut families; full: each tool runs all its default operators'
+      memory_profile:
+        type: boolean
+        default: false
+        description: 'Sample every process of each run (Pss, private pages) into memory-profile.json, for benchmarks/memory_attribution.py; slightly slower, so not for timing'
 
 permissions:
   contents: read
@@ -73,6 +77,7 @@ jobs:
       large_rounds: ${{ steps.plan.outputs.large_rounds }}
       warmups: ${{ steps.plan.outputs.warmups }}
       scope: ${{ steps.plan.outputs.scope }}
+      memory_profile: ${{ steps.plan.outputs.memory_profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +97,7 @@ jobs:
           INPUT_LARGE_ROUNDS: ${{ inputs.large_rounds }}
           INPUT_WARMUPS: ${{ inputs.warmups }}
           INPUT_SCOPE: ${{ inputs.scope }}
+          INPUT_MEMORY_PROFILE: ${{ inputs.memory_profile }}
         run: |
           set -euo pipefail
           # Dispatch: the inputs' defaults. Pull request: a smoke, or the full matrix with the label.
@@ -110,7 +116,7 @@ jobs:
           read -r -a names <<< "$PROJECTS"
           matrix=$(python3 benchmarks/multi_project.py --plan "$WORKERS" --projects "${names[@]}")
           {
-            echo "matrix=$matrix"; echo "rounds=$ROUNDS"; echo "large_rounds=$LARGE_ROUNDS"; echo "warmups=$WARMUPS"; echo "scope=$SCOPE"
+            echo "matrix=$matrix"; echo "rounds=$ROUNDS"; echo "large_rounds=$LARGE_ROUNDS"; echo "warmups=$WARMUPS"; echo "scope=$SCOPE"; echo "memory_profile=$([[ "${INPUT_MEMORY_PROFILE:-false}" == true ]] && echo 1 || echo 0)"
           } >> "$GITHUB_OUTPUT"
           echo "$matrix rounds=$ROUNDS large_rounds=$LARGE_ROUNDS warmups=$WARMUPS scope=$SCOPE"
 
@@ -173,6 +179,7 @@ jobs:
           WARMUPS: ${{ needs.plan.outputs.warmups }}
           SCOPE: ${{ needs.plan.outputs.scope }}
           TOOL_TIMEOUT: ${{ inputs.tool_timeout || '1800' }}
+          OXIMUT_PROFILE_MEMORY: ${{ needs.plan.outputs.memory_profile }}
         run: |
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
           echo "cpus: $(nproc)"

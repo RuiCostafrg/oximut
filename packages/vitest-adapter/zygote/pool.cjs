@@ -324,9 +324,17 @@ class TemplateHandle extends EventEmitter {
   unref() {}
 }
 
+/**
+ * Kill a template's zygote and settle what it owed. Resolves once the zygote process has
+ * exited (at once if it already had), so a caller can tell the CLI no helper is dying.
+ */
 function dropTemplate(name) {
   const zygote = templates.get(name);
-  if (!zygote) return;
+  if (!zygote) return Promise.resolve();
+  const gone = new Promise((resolve) => {
+    if (zygote.process.exitCode !== null || zygote.process.signalCode !== null) resolve();
+    else zygote.process.once('exit', () => resolve());
+  });
   templates.delete(name);
   zygote.failed = true;
   clearTimeout(zygote.readyTimer);
@@ -342,6 +350,7 @@ function dropTemplate(name) {
     }
   }
   zygote.children.clear();
+  return gone;
 }
 
 // One failure ends the zygote for this controller: disable it, kill it, and

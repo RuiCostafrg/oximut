@@ -85,6 +85,9 @@ def run_record(row, outcomes, outcome_sha256, report):
     return {'wall_seconds': row['wall_seconds'], 'cpu_seconds': row['cpu_seconds'],
             'memory_rss_bytes': row['peak_aggregate_rss_bytes'],
             'memory_pss_bytes': pss_bytes(report) if report is not None else None,
+            # The harness's own Pss sample of the whole process tree (both tools, same sampler): the
+            # like-for-like figure against Stryker, which has no Pss of its own.
+            'memory_harness_pss_bytes': row.get('peak_aggregate_pss_bytes') or None,
             'peak_process_count': row.get('peak_process_count'),
             'outcome_sha256': outcome_sha256, 'mutants': len(outcomes) if outcomes is not None else None}
 
@@ -120,6 +123,7 @@ def measure_colord(args, name, settings, output):
             print(f'{name} round {index}{" (warmup)" if warmup else ""}: {label}', flush=True)
             row = measurement.run_command(cmd, project, directory / 'output.log', settings['timeout'],
                                           .02, 16_777_216, env_for(report))
+            multi_project.save_memory_profile(row, directory, label)
             try:
                 row.update(real_project.validate(tool, report, project, row, manifest))
                 if tool == 'oximut':
@@ -137,7 +141,8 @@ def measure_colord(args, name, settings, output):
                 return {'status': 'failed', 'error': f'round {index} {label}: {error}', 'rounds': rounds}
             entry['runs'][label] = record
             print(f"  wall={record['wall_seconds']:.2f}s cpu={record['cpu_seconds']:.2f}s "
-                  f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB pss={(record['memory_pss_bytes'] or 0) / 2**20:.0f}MiB",
+                  f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB pss={(record['memory_pss_bytes'] or 0) / 2**20:.0f}MiB "
+                  f"harness-pss={(record['memory_harness_pss_bytes'] or 0) / 2**20:.0f}MiB",
                   flush=True)
             shutil.rmtree(project, ignore_errors=True)  # bulky and reproducible; reports and logs stay
     return {'status': 'ok', 'error': None, 'rounds': rounds,
@@ -166,6 +171,7 @@ def measure_multi_project(args, name, settings, output):
             print(f'{name} round {index}{" (warmup)" if warmup else ""}: {label}', flush=True)
             row = measurement.run_command(cmd, project_dir, directory / 'output.log', settings['timeout'],
                                           .02, 16_777_216, env_for(report))
+            multi_project.save_memory_profile(row, directory, label)
             try:
                 extra = multi_project.analyze('oximut', row, report, project_dir, args.workers)
                 outcomes = extra['outcomes']
