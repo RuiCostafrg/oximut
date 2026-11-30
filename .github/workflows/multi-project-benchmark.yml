@@ -180,6 +180,7 @@ jobs:
           SCOPE: ${{ needs.plan.outputs.scope }}
           TOOL_TIMEOUT: ${{ inputs.tool_timeout || '1800' }}
           OXIMUT_PROFILE_MEMORY: ${{ needs.plan.outputs.memory_profile }}
+          OXIMUT_INITIAL_OLD_SPACE_MIB: '64'
         run: |
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
           echo "cpus: $(nproc)"
