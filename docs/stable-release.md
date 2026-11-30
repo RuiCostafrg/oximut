@@ -1,7 +1,7 @@
-# Stable 1.0.0 release
+# Stable release
 
-The initial stable distribution targets Ubuntu 24.04 x86-64. The
-[compatibility contract](compatibility.md) defines the pinned prerequisites.
+The stable distribution (1.0.0 and its 1.0.x patch releases) targets
+Ubuntu 24.04 x86-64. The [compatibility contract](compatibility.md) defines the pinned prerequisites.
 Review the [release checklist](maintenance.md) against the final revision.
 
 1. Merge the release changes through reviewed PRs. Prepare the annotated tag
@@ -10,7 +10,7 @@ Review the [release checklist](maintenance.md) against the final revision.
 2. Run correctness CI and Outcome parity on the exact `main` commit. Run the
    Stable release workflow manually on that commit to validate the candidate
    archive and installed prefix. Record the run URLs and results before tagging.
-3. Push the annotated `v1.0.0` tag for the reviewed commit. The tag workflow
+3. Push the annotated `vX.Y.Z` tag (for 1.0.1, `v1.0.1`) for the reviewed commit. The tag workflow
    confirms the matching green runs on `main`, builds the source archive, and
    installs and relocates it once on native Ubuntu. It checks the binary digest
    against the relocation evidence and uploads those validated bytes.
