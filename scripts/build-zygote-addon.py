@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the optional zygote-fork Node addon with the system C compiler (Linux/glibc only)."""
+"""Compile the optional zygote-fork Node addon with the system C compiler (Linux/glibc or macOS)."""
 import argparse
 import os
 from pathlib import Path
@@ -22,9 +22,10 @@ def is_glibc():
 def build_addon(source, output, *, node=None, cc=None, timeout_seconds=120):
     """Compile source to output. Returns (built, reason); never raises for an unavailable toolchain."""
     source, output = Path(source), Path(output)
-    if not sys.platform.startswith("linux"):
+    darwin = sys.platform == "darwin"
+    if not darwin and not sys.platform.startswith("linux"):
         return False, f"unsupported platform {sys.platform}"
-    if not is_glibc():
+    if not darwin and not is_glibc():
         return False, "libc is not glibc"
     compiler = shutil.which(cc or os.environ.get("CC") or "cc")
     if compiler is None:
@@ -39,6 +40,9 @@ def build_addon(source, output, *, node=None, cc=None, timeout_seconds=120):
             return False, f"missing {include / header}"
     if not source.is_file():
         return False, f"missing source {source}"
+    # macOS: a loadable bundle whose Node/libuv symbols bind to the node binary at dlopen.
+    link_flags = (["-bundle", "-undefined", "dynamic_lookup"] if darwin
+                  else ["-shared", "-fPIC"])
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".zygote-fork-", suffix=".node", dir=output.parent)
@@ -47,7 +51,7 @@ def build_addon(source, output, *, node=None, cc=None, timeout_seconds=120):
         return False, f"cannot write {output.parent}: {error}"
     try:
         result = subprocess.run(
-            [compiler, "-shared", "-fPIC", "-O2", "-Wall", f"-I{include}", "-o", temporary, str(source)],
+            [compiler, *link_flags, "-O2", "-Wall", f"-I{include}", "-o", temporary, str(source)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout_seconds)
         if result.returncode != 0:
             tail = "\n".join(result.stderr.strip().splitlines()[-5:])

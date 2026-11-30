@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 /**
@@ -34,9 +35,40 @@ export function sampleWindowMs(deadlineMs: number): number {
   return Math.min(deadlineMs, MAX_WINDOW_MS, Math.max(100, deadlineMs / 5));
 }
 
+/**
+ * Linux reads `/proc`; macOS has none, so it asks `ps` (a short synchronous child
+ * process per reading, which is why Linux keeps its direct reads). Exported for tests.
+ */
+export const HAS_PROCFS = process.platform === 'linux';
+
+/** `ps` output of one command, or undefined when it cannot run or the process is gone. */
+function ps(args: string[]): string | undefined {
+  try {
+    return execFileSync('ps', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return undefined;
+  }
+}
+
+/** `ps -o time=` (`[[dd-]hh:]mm:ss[.cc]`, user plus system) as 1/100 s ticks. */
+export function parsePsTime(text: string): number | undefined {
+  const match = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)(?:[.,](\d+))?\s*$/.exec(text);
+  if (!match) return undefined;
+  const [, days = '0', hours = '0', minutes, seconds, fraction = '0'] = match;
+  const centis = Number(`${fraction}00`.slice(0, 2));
+  const total =
+    (((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 100 +
+    centis;
+  return Number.isFinite(total) ? total : undefined;
+}
+
 /** User plus system CPU ticks of a process, or undefined when it cannot be read. */
 export function cpuTicks(pid: number | undefined): number | undefined {
   if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  if (!HAS_PROCFS) {
+    const text = ps(['-o', 'time=', '-p', String(pid)]);
+    return text === undefined ? undefined : parsePsTime(text);
+  }
   try {
     // "pid (comm) state ppid ...": comm may hold spaces and parentheses, so split
     // after its last parenthesis. utime and stime are fields 14 and 15.
@@ -74,6 +106,16 @@ export function classifyCpu(
 /** Parent pid of every process, from /proc/<pid>/stat. */
 function parentMap(): Map<number, number[]> {
   const children = new Map<number, number[]>();
+  if (!HAS_PROCFS) {
+    for (const line of (ps(['-ax', '-o', 'pid=,ppid=']) ?? '').split('\n')) {
+      const [pid, parent] = line.trim().split(/\s+/).map(Number);
+      if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(parent)) continue;
+      const list = children.get(parent);
+      if (list) list.push(pid);
+      else children.set(parent, [pid]);
+    }
+    return children;
+  }
   let entries: string[] = [];
   try {
     entries = readdirSync('/proc');
@@ -96,6 +138,7 @@ function parentMap(): Map<number, number[]> {
  * undefined when the kernel does not keep them (CONFIG_PROC_CHILDREN is optional).
  */
 function listedChildren(pid: number): number[] | undefined {
+  if (!HAS_PROCFS) return undefined;
   const children: number[] = [];
   try {
     for (const task of readdirSync(`/proc/${pid}/task`))
