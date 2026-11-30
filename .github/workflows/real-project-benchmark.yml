@@ -109,7 +109,14 @@ jobs:
           set -euo pipefail
           git cat-file -e "$BEFORE_COMMIT^{commit}"
           git worktree add --detach "$BEFORE_WORKTREE" "$BEFORE_COMMIT"
-          ln -s "$GITHUB_WORKSPACE/node_modules" "$BEFORE_WORKTREE/node_modules"
+          # Each side runs on its own locked dependencies; a lockfile change (a Vitest bump the adapter
+          # pins exactly) is then part of the measured change instead of breaking the before side.
+          if cmp -s "$GITHUB_WORKSPACE/package-lock.json" "$BEFORE_WORKTREE/package-lock.json"; then
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$BEFORE_WORKTREE/node_modules"
+          else
+            echo "::notice::the lockfile differs from the before commit's; installing its own dependencies"
+            (cd "$BEFORE_WORKTREE" && npm ci --ignore-scripts)
+          fi
           mkdir -p "$BINARY_DIR"
           cargo build --target-dir "$BEFORE_CARGO_TARGET_DIR" --manifest-path "$BEFORE_WORKTREE/Cargo.toml" --locked --release -p oximut-cli
           cp "$BEFORE_CARGO_TARGET_DIR/release/oximut" "$BINARY_DIR/before-oximut"
