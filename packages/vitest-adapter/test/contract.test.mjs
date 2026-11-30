@@ -59,7 +59,7 @@ test('both workers reject an unpinned Vitest before creating a controller', {
         }),
       ]);
       assert.equal(message.id, 1);
-      assert.match(message.error, /Unsupported Vitest 4\.1\.11; expected 5\.1\.0/);
+      assert.match(message.error, /Unsupported Vitest 4\.1\.11; expected 5\.1\.1/);
     } finally {
       child.kill();
       await exited;
