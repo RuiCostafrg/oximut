@@ -2,6 +2,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { createRequire, getCompileCacheDir } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { getHeapSpaceStatistics, setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { setImmediate as waitForPoolBookkeeping } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createVitest, ForksPoolWorker, ThreadsPoolWorker, version } from 'vitest/node';
@@ -51,6 +53,28 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
   if (!trace) return;
   const { active, idle } = performance.eventLoopUtilization();
   trace.emit('controller', event, { ...fields, eluActive: active, eluIdle: idle });
+};
+// OXIMUT_PROFILE_MEMORY: the controller's own memory at batch and lane boundaries, to stderr.
+const profileMemory = !!process.env.OXIMUT_PROFILE_MEMORY;
+let memoryLanes = 0;
+const mib = (bytes: number) => Math.round(bytes / 1048576);
+const memoryLine = (event: string, collect = false) => {
+  if (!profileMemory) return;
+  const read = () => {
+    const usage = process.memoryUsage();
+    const spaces = getHeapSpaceStatistics()
+      .filter((space) => space.space_size > 1048576)
+      .map((space) => `${space.space_name}=${mib(space.space_used_size)}/${mib(space.space_size)}`);
+    return `rss=${mib(usage.rss)} heapTotal=${mib(usage.heapTotal)} heapUsed=${mib(usage.heapUsed)} external=${mib(usage.external)} arrayBuffers=${mib(usage.arrayBuffers)} [${spaces.join(' ')}]`;
+  };
+  const before = read();
+  let after = '';
+  if (collect) {
+    setFlagsFromString('--expose-gc');
+    (runInNewContext('gc') as () => void)();
+    after = ` | after-gc ${read()}`;
+  }
+  process.stderr.write(`oximut: controller-memory ${event} ${before}${after}\n`);
 };
 const WARM_PROJECT = 'oximut-warm';
 // Resident templates kept after their last lane of a batch, for a following batch that needs them.
@@ -638,6 +662,7 @@ export class SharedLanes {
       this.laneResult(job, index, result.testModules, unattributed, messageLimit),
     );
     sample('batch_done');
+    memoryLine('batch_done', true);
     return {
       outcome: 'skipped',
       tests: { passed: 0, failed: 0, skipped: 0 },
@@ -663,6 +688,7 @@ export class SharedLanes {
     const jobs = batch.lanes!;
     const createPool = (await rollingPoolFactory())!;
     sample('rolling_begin', { lanes: jobs.length, slots });
+    memoryLine(`rolling_begin lanes=${jobs.length}`);
     // Every lane's files are known now: an unsupported test file fails the batch
     // before anything starts, as in a barrier batch.
     const plans: LanePlan[] = [];
@@ -826,6 +852,7 @@ export class SharedLanes {
         result.errors = ['Unattributed batch error', ...result.errors].slice(0, 8);
       }
     sample('rolling_end');
+    memoryLine('rolling_end', true);
     return {
       outcome: 'skipped',
       tests: { passed: 0, failed: 0, skipped: 0 },
@@ -903,6 +930,7 @@ export class SharedLanes {
       active.delete(name);
     }
     sample('lane_job_end', { lane: name, mutant: job.mutation!.id, position });
+    if (++memoryLanes % 20 === 0) memoryLine(`lane_job_end n=${memoryLanes}`);
     return this.laneResult(job, index, ctx.state.getTestModules(), tainted.has(name), 2048);
   }
 
