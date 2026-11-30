@@ -310,6 +310,13 @@ class ScenarioModeTests(unittest.TestCase):
             self.assertIn('--no-zygote-precollect', command)
             self.assertIn('--no-rolling-lanes', command)
 
+    def test_matched_fixtures_mutate_only_what_the_stryker_config_keeps(self):
+        args = SimpleNamespace(binary=Path('/binary'), workers=1, memory_budget_mib=None)
+        for fixture in ('matched-small', 'matched-scale'):
+            command = m6.command(args, 'oximut', fixture, Path('/project'), Path('/report'), 'fresh')
+            self.assertEqual(command[command.index('--mutators') + 1], 'arithmetic')
+        self.assertNotIn('--mutators', self.command('fresh'))
+
 
 class CacheEvidenceTests(unittest.TestCase):
     def test_policy_arguments_distinguish_legacy_and_explicit_reuse(self):
