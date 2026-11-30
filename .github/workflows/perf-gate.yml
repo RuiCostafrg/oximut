@@ -175,7 +175,14 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = x86_64
           git worktree add --detach "$BASE_WORKTREE" "$BASE_SHA"
-          ln -s "$GITHUB_WORKSPACE/node_modules" "$BASE_WORKTREE/node_modules"
+          # Each side runs on its own locked dependencies: a change to the lockfile (a Vitest bump the
+          # adapter pins exactly) is then measured as part of the change instead of breaking the base.
+          if cmp -s "$GITHUB_WORKSPACE/package-lock.json" "$BASE_WORKTREE/package-lock.json"; then
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$BASE_WORKTREE/node_modules"
+          else
+            echo "::notice::the lockfile differs from the base's; installing the base's own dependencies"
+            (cd "$BASE_WORKTREE" && npm ci --ignore-scripts)
+          fi
           mkdir -p "$BINARY_DIR"
           cargo build --target-dir "$RUNNER_TEMP/perf-gate-head-target" --locked --release -p oximut-cli
           cp "$RUNNER_TEMP/perf-gate-head-target/release/oximut" "$BINARY_DIR/head-oximut"
