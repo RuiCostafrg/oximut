@@ -153,13 +153,17 @@ jobs:
         run: python3 scripts/build-zygote-addon.py
       - name: cargo test
         if: ${{ !cancelled() }}
-        run: cargo test --workspace --locked
+        timeout-minutes: 15
+        run: cargo test --workspace --locked -- --test-threads=1
       - name: Adapter tests
         if: ${{ !cancelled() }}
+        timeout-minutes: 20
         run: npm run test:adapter
       - name: Fixture tests
         if: ${{ !cancelled() }}
+        timeout-minutes: 10
         run: npm run test:fixtures
       - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
         if: ${{ !cancelled() }}
+        timeout-minutes: 30
         run: python3 -m unittest discover -s tests -v
