@@ -5,9 +5,10 @@
 Mutation testing for JavaScript and TypeScript, designed around a Rust + Oxc
 instrumentation engine and a thin Vitest adapter.
 
-The [1.0.0 release notes](docs/release-notes-1.0.0.md) describe the initial
-Ubuntu 24.04 x86-64 distribution. The repository generates JS/TS mutants with
-Oxc and executes them with bounded worker concurrency, with text and JSON reports. Persistent
+The [1.0.1 release notes](docs/release-notes-1.0.1.md) describe the current
+Ubuntu 24.04 x86-64 distribution; the
+[1.0.0 notes](docs/release-notes-1.0.0.md) describe the initial one.
+The repository generates JS/TS mutants with Oxc and executes them with bounded worker concurrency, with text and JSON reports. Persistent
 execution is the default: it shares transformed code and one Vitest controller across mutants while
 every mutant still runs in a fresh test process (StrykerJS likewise reuses its test-runner process).
 `--execution fresh` opts out and remains the correctness reference used in CI.

@@ -9,7 +9,7 @@ status record, not proof that a gate has passed.
 
 ## Candidate status
 
-The [stable 1.0.0 procedure](stable-release.md) describes the release candidate,
+The [stable release procedure](stable-release.md) describes the release candidate,
 the Ubuntu 24.04 x86-64 artifact, and its distribution checks. Record acceptance
 against the exact release revision and artifact.
 

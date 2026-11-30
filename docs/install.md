@@ -18,7 +18,7 @@ described in [npm packaging](npm-packaging.md).
 ## From source
 
 Oximut supports source checkout installation. See the
-[1.0.0 release notes](release-notes-1.0.0.md) for the release channels and
+[1.0.1 release notes](release-notes-1.0.1.md) for the release channels and
 [source distribution](distribution.md) for the archive format and prerequisites.
 
 The stable source validation host is Ubuntu 24.04 x86-64 with Rust **1.96.0**, Node **26.3.1**, npm
