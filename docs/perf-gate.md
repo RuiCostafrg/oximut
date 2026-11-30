@@ -115,8 +115,10 @@ the outcome and measurement checks. It also records the runner's CPU model. The 
 ## Limits
 
 The ratios are host- and corpus-specific, measured on a shared 4 vCPU runner. Both candidates use
-the head's `node_modules` (a dependency change in the pull request applies to both) and the
-head's harness; only the binary and adapter directory differ. A regression that appears only at
+the head's harness. When the lockfiles match they share the head's `node_modules`, and only the binary
+and adapter directory differ. When the pull request changes `package-lock.json`, the base gets its own
+`npm ci`, so a dependency bump (such as the Vitest version the adapter pins exactly) is measured as
+part of the change. A regression that appears only at
 other worker counts, other projects or larger scales is outside the gate.
 
 ## Noise and tolerances
