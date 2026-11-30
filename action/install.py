@@ -15,7 +15,8 @@ import tempfile
 REPOSITORY = "RuiCostafrg/oximut"
 REPOSITORY_ID = "1431290496"
 SIGNER = f"https://github.com/{REPOSITORY}/.github/workflows/release.yml"
-ARCHIVE = "validated-prefix.tar.gz"
+LEGACY_ARCHIVE = "validated-prefix.tar.gz"  # the only prefix of releases up to LEGACY_LAST
+LEGACY_LAST = (1, 0, 1)
 ROOT = "relocated prefix with spaces"
 
 
@@ -24,16 +25,24 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def archive_name(version):
+    """Later releases name the prefix per platform; this action installs linux-x64."""
+    if tuple(map(int, version.split("."))) <= LEGACY_LAST:
+        return LEGACY_ARCHIVE
+    return f"oximut-{version}-linux-x64-prefix.tar.gz"
+
+
 def verify(assets, version, commit):
-    archive = assets / ARCHIVE
-    sidecar = assets / f"{ARCHIVE}.sha256"
+    name = archive_name(version)
+    archive = assets / name
+    sidecar = assets / f"{name}.sha256"
     env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1")
     subprocess.run(["gh", "release", "download", f"v{version}", "--repo", REPOSITORY,
-                    "--pattern", ARCHIVE, "--pattern", sidecar.name, "--dir", str(assets)],
+                    "--pattern", name, "--pattern", sidecar.name, "--dir", str(assets)],
                    cwd=assets, env=env, check=True)
     with archive.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    expected = f"{digest}  {ARCHIVE}\n".encode()
+    expected = f"{digest}  {name}\n".encode()
     with sidecar.open("rb") as f:
         require(f.read(len(expected) + 1) == expected, "release prefix checksum mismatch")
 
@@ -54,10 +63,10 @@ def verify(assets, version, commit):
         if str(certificate.get("sourceRepositoryIdentifier")) != REPOSITORY_ID:
             continue
         named = [subject["digest"].get("sha256") for subject in result["statement"]["subject"]
-                 if subject["name"] == ARCHIVE]
+                 if subject["name"] == name]
         if named and all(value == digest for value in named):
             return archive
-    raise ValueError(f"no verified attestation names {ARCHIVE} with its SHA-256 from {REPOSITORY}")
+    raise ValueError(f"no verified attestation names {name} with its SHA-256 from {REPOSITORY}")
 
 
 def extract(archive, prefix):

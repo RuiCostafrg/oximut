@@ -2,15 +2,26 @@
 
 Oximut mutation-tests JavaScript and TypeScript with Vitest.
 
-This package contains the prebuilt Oximut CLI, Vitest adapter, native zygote
-addon, and locked dependencies from the validated Ubuntu 24.04 x86-64 prefix.
-Ubuntu 24.04 x86-64 with glibc is the supported platform. Use the Node version
-declared in this package's `engines` field and Python 3.11 or newer on PATH.
-
 ```sh
 npm install --save-dev @lotinha/oximut
 npx oximut --help
 ```
+
+The package contains only a small launcher. The prebuilt Oximut CLI, Vitest
+adapter, native zygote addon, and locked dependencies are in a per-platform
+package that npm installs as an optional dependency of the one that matches
+your machine:
+
+| Platform | Package |
+| --- | --- |
+| Linux x86-64 (glibc) | `@lotinha/oximut-linux-x64` |
+| Linux arm64 (glibc) | `@lotinha/oximut-linux-arm64` |
+| macOS arm64 (Apple silicon) | `@lotinha/oximut-darwin-arm64` |
+
+Other platforms (macOS on Intel, Windows, musl-based Linux) are not supported.
+Do not install with `--omit=optional` or `--no-optional`: the runtime would be
+missing and `oximut` would say so. Use the Node version declared in this
+package's `engines` field and Python 3.11 or newer on PATH.
 
 The npm package is scoped as `@lotinha/oximut` because npm does not accept the
 unscoped name `oximut`. The command it installs is still `oximut`.

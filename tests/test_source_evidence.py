@@ -27,6 +27,15 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(CHECK.check(archive, evidence, 'a' * 40), digest)
             evidence.write_text(json.dumps(dict(data, version='1.0.0')))
             self.assertEqual(CHECK.check(archive, evidence, 'a' * 40, '1.0.0'), digest)
+            # Each platform accepts only its own isolation record.
+            self.assertEqual(CHECK.check(archive, evidence, 'a' * 40, '1.0.0', 'linux-arm64'), digest)
+            with self.assertRaises(ValueError):
+                CHECK.check(archive, evidence, 'a' * 40, '1.0.0', 'darwin-arm64')
+            evidence.write_text(json.dumps(dict(data, version='1.0.0', isolation='unsandboxed-darwin-v1')))
+            self.assertEqual(CHECK.check(archive, evidence, 'a' * 40, '1.0.0', 'darwin-arm64'), digest)
+            with self.assertRaises(ValueError):
+                CHECK.check(archive, evidence, 'a' * 40, '1.0.0', 'linux-x64')
+            evidence.write_text(json.dumps(dict(data, version='1.0.0')))
             for key, value in [('status', 'failed'), ('archiveSha256', '0' * 64),
                                ('source', {'commit': 'c' * 40}), ('version', '1.0.0'),
                                ('isolation', None), ('isolation', 'same-uid'), ('buildCount', 2), ('extractedSourceRemoved', False),

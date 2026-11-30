@@ -3,11 +3,16 @@
 import argparse
 import hashlib
 import json
+import importlib.util
 from pathlib import Path
 import re
 
+_spec = importlib.util.spec_from_file_location('release_platforms', Path(__file__).with_name('release_platforms.py'))
+RELEASE = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(RELEASE)
 
-def check(archive, evidence, revision, version='1.0.0-rc.3'):
+
+def check(archive, evidence, revision, version='1.0.0-rc.3', platform='linux-x64'):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('full candidate revision required')
     data = json.loads(evidence.read_text())
@@ -17,7 +22,7 @@ def check(archive, evidence, revision, version='1.0.0-rc.3'):
             or data.get('archiveSha256') != digest
             or data.get('source', {}).get('commit') != revision
             or data.get('version') != version
-            or data.get('isolation') != 'bubblewrap-pid-mount-v1'
+            or data.get('isolation') != RELEASE.spec(platform)['isolation']
             or data.get('buildCount') != 1
             or data.get('extractedSourceRemoved') is not True
             or not re.fullmatch(r'[0-9a-f]{64}', data.get('binarySha256', ''))):
@@ -35,8 +40,10 @@ if __name__ == '__main__':
     parser.add_argument('--evidence', required=True, type=Path)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--version', default='1.0.0-rc.3')
+    parser.add_argument('--platform', default='linux-x64', choices=sorted(RELEASE.PLATFORMS),
+                        help='release platform the evidence claims (selects its isolation record)')
     args = parser.parse_args()
     try:
-        print(check(args.archive, args.evidence, args.revision, args.version))
+        print(check(args.archive, args.evidence, args.revision, args.version, args.platform))
     except (ValueError, TypeError, AttributeError, OSError) as error:
         parser.exit(1, f'evidence check failed: {error}\n')
