@@ -85,3 +85,81 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+
+  linux-arm64:
+    name: Linux arm64 (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
+    # Not a required check: proves the runtime on another platform. No bubblewrap
+    # sandbox, performance gate or release steps here.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - run: npm ci
+      - run: cargo build -p oximut-cli --locked
+      - name: Build the zygote addon
+        run: python3 scripts/build-zygote-addon.py
+      - name: cargo test
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked
+      - name: Adapter tests
+        if: ${{ !cancelled() }}
+        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 npm run test:adapter
+      - name: Fixture tests
+        if: ${{ !cancelled() }}
+        run: npm run test:fixtures
+      - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
+        if: ${{ !cancelled() }}
+        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest discover -s tests -v
+
+  macos-arm64:
+    name: macOS arm64 (macos-15)
+    runs-on: macos-15
+    # Not a required check: proves the runtime on another platform. No bubblewrap
+    # sandbox, performance gate or release steps here.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - run: npm ci
+      - run: cargo build -p oximut-cli --locked
+      - name: Build the zygote addon
+        run: python3 scripts/build-zygote-addon.py
+      - name: cargo test
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked
+      - name: Adapter tests
+        if: ${{ !cancelled() }}
+        run: npm run test:adapter
+      - name: Fixture tests
+        if: ${{ !cancelled() }}
+        run: npm run test:fixtures
+      - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s tests -v
