@@ -8,7 +8,7 @@ export function bailLimit(kind: 'baseline' | 'mutant'): 0 | 1 {
   return kind === 'mutant' ? 1 : 0;
 }
 
-// runFiles clears onCancel listeners before starting workers (5.1.0), so observe the
+// runFiles clears onCancel listeners before starting workers (5.1.1), so observe the
 // public cancellation entry point. The returned function restores it.
 export function observeCancellations(vitest: Vitest, cancellations: string[]): () => void {
   const cancelCurrentRun = vitest.cancelCurrentRun;

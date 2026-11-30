@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { getCompileCacheDir } from 'node:module';
+import { createRequire, getCompileCacheDir } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createVitest, version, type Reporter } from 'vitest/node';
@@ -8,6 +8,8 @@ import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
 import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
 
+// Vitest's watchdog adds a process to every job and nothing here needs it; see vitest-watchdog.cjs.
+createRequire(import.meta.url)('./vitest-watchdog.cjs').install();
 const compileCacheFlush = fileURLToPath(new URL('./compile-cache.cjs', import.meta.url));
 
 const selectionSupport = new SelectionSupport();
@@ -38,7 +40,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   if (name === 'initialize') {
     job = args;
     if (vitest) throw new Error('Already initialized');
-    if (version !== '5.1.0') throw new Error(`Unsupported Vitest ${version}; expected 5.1.0`);
+    if (version !== '5.1.1') throw new Error(`Unsupported Vitest ${version}; expected 5.1.1`);
     const mutation = args.mutation;
     vitest = await createVitest(
       'test',
@@ -122,7 +124,7 @@ async function command(name: string, args: Request): Promise<unknown> {
           .filter((spec) => job.selection?.files.includes(resolve(spec.moduleId)))
           .map((spec) => selectedSpecification(spec, job.selection))
       : specifications;
-  // Match the file pragma precedence and syntax in pinned Vitest 5.1.0.
+  // Match the file pragma precedence and syntax in pinned Vitest 5.1.1.
   for (const spec of selected) {
     const content = await readFile(spec.moduleId, 'utf8');
     const environment =

@@ -38,7 +38,11 @@ test('both workers reject an unpinned Vitest before creating a controller', {
         "from './m3-selection.ts'",
         `from '${new URL('../m3-selection.ts', import.meta.url).href}'`,
       )
-      .replace("from './protocol.ts'", `from '${new URL('../protocol.ts', import.meta.url).href}'`);
+      .replace("from './protocol.ts'", `from '${new URL('../protocol.ts', import.meta.url).href}'`)
+      .replace(
+        "('./vitest-watchdog.cjs')",
+        `(${JSON.stringify(fileURLToPath(new URL('../vitest-watchdog.cjs', import.meta.url)))})`,
+      );
     const path = join(directory, name);
     await writeFile(path, source);
     const child = fork(path, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
@@ -59,7 +63,7 @@ test('both workers reject an unpinned Vitest before creating a controller', {
         }),
       ]);
       assert.equal(message.id, 1);
-      assert.match(message.error, /Unsupported Vitest 4\.1\.11; expected 5\.1\.0/);
+      assert.match(message.error, /Unsupported Vitest 4\.1\.11; expected 5\.1\.1/);
     } finally {
       child.kill();
       await exited;

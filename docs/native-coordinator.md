@@ -77,7 +77,7 @@ The startup-qualified profile capture and the code identify the costs:
 Stryker, by contrast: one instrumented dry run (no uninstrumented oracle),
 `pool: 'threads'` overriding the project's `forks`, mutants switched at runtime
 through a global, and `bail: 1`. Because the project sets `isolate: true`, Vitest
-5.1.0's pool stops each runner after its test file and never returns it to the
+5.1.1's pool stops each runner after its test file and never returns it to the
 shared-runner list, so every test file still gets a fresh worker *thread*.
 
 ## Honest reading of the proposed architecture
@@ -334,7 +334,7 @@ whenever `SharedLanes` invalidates the module graphs (changed resident modules),
 on close and on every new context, and `fsModuleCache` stays off.
 
 This depends on
-private details of Vitest 5.1.0; `shared-lanes.ts` refuses any other version.
+private details of Vitest 5.1.1; `shared-lanes.ts` refuses any other version.
 
 ## Release or follow-up
 
