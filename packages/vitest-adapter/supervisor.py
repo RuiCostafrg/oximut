@@ -1,9 +1,16 @@
-"""Linux subreaper: own and reap descendants even when tests detach them.
+"""Subreaper: own and reap descendants even when tests detach them.
+
+Linux uses PR_SET_CHILD_SUBREAPER, /proc and pidfds. macOS has none of them: the
+controller runs in its own process group, `ps` supplies identities, an orphan left
+in that group is attributed to the supervisor, and a signal is preceded by an
+identity re-read instead of a pidfd. A test that leaves the group (setsid) after
+being orphaned escapes on macOS; Linux's subreaper still reaches it.
 
 The inherited Node IPC descriptor connects the parent directly to worker.mjs;
 test output uses stdout/stderr, and cleanup evidence uses a private JSON file.
 """
 import ctypes
+import errno
 import json
 import os
 import signal
@@ -11,8 +18,31 @@ import subprocess
 import sys
 import time
 
+DARWIN = sys.platform == 'darwin'
+# macOS: process group owned by this supervisor, set once the controller starts.
+owned_group = None
+
+
+def _ps(*args):
+    result = subprocess.run(['ps', *args], capture_output=True, text=True)
+    return result.stdout
+
+
+def _darwin_row(fields):
+    """pid, ppid, pgid, state, start time (lstart words) from one `ps` row."""
+    pid, ppid, pgid, state = fields[:4]
+    ppid = int(ppid)
+    if ppid <= 1 and owned_group is not None and int(pgid) == owned_group:
+        ppid = os.getpid()  # An orphan in our group: adopt it, as a subreaper would.
+    return int(pid), (ppid, ' '.join(fields[4:]), state[0])
+
 
 def process_identity(pid):
+    if DARWIN:
+        rows = _ps('-o', 'pid=,ppid=,pgid=,state=,lstart=', '-p', str(pid)).splitlines()
+        if not rows:
+            raise ProcessLookupError(pid)
+        return _darwin_row(rows[0].split())[1]
     with open(f'/proc/{pid}/stat', encoding='utf8') as stream:
         text = stream.read()
     fields = text[text.rfind(')') + 2:].split()
@@ -40,6 +70,8 @@ def _syscall(number, *args):
 
 
 def pidfd_open(pid):
+    if DARWIN:
+        raise OSError(errno.ENOSYS, 'pidfd is not available on macOS')
     """Pin one process generation; some Python builds lack os.pidfd_open."""
     if hasattr(os, 'pidfd_open'):
         return os.pidfd_open(pid)
@@ -60,6 +92,8 @@ def pidfd_kill(fd):
 
 def probe_pidfd():
     """Both syscalls can be denied independently (e.g. by seccomp); test each."""
+    if DARWIN:
+        return  # Identity-bound signalling degrades to a re-read before kill(2).
     fd = pidfd_open(os.getpid())
     try:
         pidfd_signal(fd, 0)  # Null signal: checks permission, delivers nothing.
@@ -76,6 +110,14 @@ def signal_verified(pid, stamp, deadline):
     replacement. Missing pidfd support raises OSError: never fall back to kill.
     """
     check_deadline(deadline)
+    if DARWIN:
+        if process_identity(pid)[1] != stamp:
+            return False
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return False
+        return True
     fd = pidfd_open(pid)
     try:
         current = process_identity(pid)[1]
@@ -94,6 +136,15 @@ def signal_verified(pid, stamp, deadline):
 def snapshot(deadline=None):
     check_deadline(deadline)
     result = {}
+    if DARWIN:
+        for row in _ps('-ax', '-o', 'pid=,ppid=,pgid=,state=,lstart=').splitlines():
+            check_deadline(deadline)
+            fields = row.split()
+            if len(fields) >= 5:
+                pid, identity = _darwin_row(fields)
+                result[pid] = identity
+        check_deadline(deadline)
+        return result
     for item in os.listdir('/proc'):
         check_deadline(deadline)
         if not item.isdigit():
@@ -156,9 +207,11 @@ def cleanup_known(owned, deadline):
 
 
 def main():
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
-        raise OSError(ctypes.get_errno(), 'PR_SET_CHILD_SUBREAPER failed')
+    global owned_group
+    if not DARWIN:
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+            raise OSError(ctypes.get_errno(), 'PR_SET_CHILD_SUBREAPER failed')
 
     node, worker, report_path = sys.argv[1:]
     # Fail before spawning anything if identity-bound signalling is unavailable.
@@ -178,7 +231,11 @@ def main():
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
-    controller = subprocess.Popen([node, worker], pass_fds=(ipc_fd,))
+    if DARWIN:
+        controller = subprocess.Popen([node, worker], pass_fds=(ipc_fd,), process_group=0)
+        owned_group = controller.pid
+    else:
+        controller = subprocess.Popen([node, worker], pass_fds=(ipc_fd,))
     owned = {}
     unexpected_identity_failure = False
     try:
@@ -302,7 +359,9 @@ def main():
               'allExited': all(item['state'] in ('absent', 'Z') for item in states),
               'allReaped': all(item['state'] == 'absent' for item in states),
               'controllerStatus': controller_status,
-              'method': 'Linux PR_SET_CHILD_SUBREAPER + waitpid ECHILD; observed PID/start-time identities'}
+              'method': ('macOS process group + ps identities + kill after identity re-read'
+                         if DARWIN else
+                         'Linux PR_SET_CHILD_SUBREAPER + waitpid ECHILD; observed PID/start-time identities')}
     with open(report_path, 'w', encoding='utf8') as stream:
         json.dump(report, stream)
     return 0

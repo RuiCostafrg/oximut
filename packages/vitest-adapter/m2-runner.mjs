@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { appendFile, lstat, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,8 +27,41 @@ async function exists(path) {
     throw error;
   }
 }
+const DARWIN = process.platform === 'darwin';
+/** macOS has no /proc: `ps` rows of pid, parent, process group and start time. */
+function psRows(...selection) {
+  return new Promise((resolvePs, reject) => {
+    execFile(
+      'ps',
+      ['-o', 'pid=,ppid=,pgid=,lstart=', ...selection],
+      { encoding: 'utf8' },
+      (error, stdout) => {
+        // ps exits 1 when -p names no live process.
+        if (error && stdout === '') return resolvePs([]);
+        if (error && error.code !== 1) return reject(error);
+        resolvePs(
+          stdout
+            .split('\n')
+            .map((line) => line.trim().split(/\s+/))
+            .filter((fields) => fields.length >= 4 && /^\d+$/.test(fields[0]))
+            .map(([pid, parent, group, ...start]) => ({
+              pid: Number(pid),
+              parent: Number(parent),
+              group: Number(group),
+              start: start.join(' '),
+            })),
+        );
+      },
+    );
+  });
+}
 /** Parent PID and start time; a PID alone can name a later process generation. */
 async function identity(pid) {
+  if (DARWIN) {
+    const [row] = await psRows('-p', String(pid));
+    if (!row) throw Object.assign(new Error(`No process ${pid}`), { code: 'ESRCH' });
+    return { parent: row.parent, start: row.start };
+  }
   const value = await readFile(`/proc/${pid}/stat`, 'utf8');
   const fields = value.slice(value.lastIndexOf(')') + 2).split(' ');
   if (fields.length < 20 || !/^\d+$/.test(fields[1]) || !/^\d+$/.test(fields[19]))
@@ -35,6 +69,30 @@ async function identity(pid) {
   return { parent: Number(fields[1]), start: fields[19] };
 }
 async function tree(pid, checkpoint = () => {}) {
+  if (DARWIN) {
+    // No subreaper: an orphan (re-parented to launchd) that still shares a
+    // process group with a process of the tree is attributed to the tree.
+    const rows = await psRows('-ax');
+    checkpoint();
+    const result = new Map();
+    const groups = new Set();
+    const root = rows.find((row) => row.pid === pid);
+    if (root) groups.add(root.group);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const row of rows) {
+        if (row.pid === pid || result.has(row.pid)) continue;
+        const orphan = row.parent <= 1 && groups.has(row.group);
+        if (row.parent === pid || result.has(row.parent) || orphan) {
+          result.set(row.pid, row.start);
+          groups.add(row.group);
+          added = true;
+        }
+      }
+    }
+    return result;
+  }
   const parents = new Map();
   for (const entry of await readdir('/proc')) {
     if (!/^\d+$/.test(entry)) continue;
