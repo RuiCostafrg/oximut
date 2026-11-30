@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { createRequire, getCompileCacheDir } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -74,7 +75,10 @@ const memoryLine = (event: string, collect = false) => {
     (runInNewContext('gc') as () => void)();
     after = ` | after-gc ${read()}`;
   }
-  process.stderr.write(`oximut: controller-memory ${event} ${before}${after}\n`);
+  appendFileSync(
+    join(process.env.RUNNER_TEMP ?? '/tmp', 'cell', `controller-memory-${process.pid}.log`),
+    `${(performance.now() / 1000).toFixed(1)}s ${event} ${before}${after}\n`,
+  );
 };
 const WARM_PROJECT = 'oximut-warm';
 // Resident templates kept after their last lane of a batch, for a following batch that needs them.
