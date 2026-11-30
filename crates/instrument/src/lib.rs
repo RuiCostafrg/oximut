@@ -1,5 +1,5 @@
 //! AST-based single-edit mutation generation. Inactive instrumentation is identity.
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{borrow::Cow, collections::BTreeSet, path::Path, sync::Arc};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
@@ -59,6 +59,7 @@ pub const LOGICAL: &str = "logical-operator";
 pub const METHOD: &str = "method-expression";
 pub const OBJECT: &str = "object-literal";
 pub const OPTIONAL: &str = "optional-chaining";
+pub const REGEX: &str = "regex";
 pub const STRING: &str = "string-literal";
 pub const UNARY: &str = "unary-operator";
 pub const UPDATE: &str = "update-operator";
@@ -68,6 +69,452 @@ pub const UPDATE: &str = "update-operator";
 const EMPTY_STRING: &str = "\"Oximut was here!\"";
 const EMPTY_TEMPLATE: &str = "`Oximut was here!`";
 const EMPTY_ARRAY: &str = "[\"Oximut was here\"]";
+
+/// One weapon-regex level-1 rewrite: the byte range of the pattern it replaces
+/// and the text that goes there.
+struct RegexMutation {
+    start: usize,
+    end: usize,
+    replacement: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Brace {
+    NotQuantifier,
+    Invalid,
+    Valid(usize),
+}
+
+/// The weapon-regex mutations StrykerJS selects (`mutationLevels: [1]`): `^` and
+/// `$` removal, character-class and predefined-class negation, Unicode property
+/// negation, quantifier removal and lookaround negation.
+///
+/// This is a small JS-regex parser rather than a regex engine: it validates the
+/// pattern and records those token rewrites. A pattern it cannot parse produces
+/// no mutants, which is what StrykerJS does when weapon-regex throws.
+struct RegexParser<'a> {
+    pattern: &'a str,
+    pos: usize,
+    unicode: bool,
+    mutations: Vec<RegexMutation>,
+}
+
+impl<'a> RegexParser<'a> {
+    fn new(pattern: &'a str, flags: &str) -> Self {
+        RegexParser {
+            pattern,
+            pos: 0,
+            unicode: flags.contains('u') || flags.contains('v'),
+            mutations: vec![],
+        }
+    }
+
+    fn parse(mut self) -> Option<Vec<RegexMutation>> {
+        self.disjunction()?;
+        if self.pos != self.pattern.len() {
+            return None;
+        }
+        if self.pattern == "^" || self.pattern == "$" {
+            // The anchor is the tree root, and weapon-regex only removes
+            // anchors below a node.
+            self.mutations.clear();
+        }
+        Some(self.mutations)
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.pattern[self.pos..].chars().next()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += c.len_utf8();
+        Some(c)
+    }
+
+    fn eat(&mut self, expected: char) -> bool {
+        if self.peek() == Some(expected) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn push(&mut self, start: usize, end: usize, replacement: impl Into<String>) {
+        self.mutations.push(RegexMutation {
+            start,
+            end,
+            replacement: replacement.into(),
+        });
+    }
+
+    fn disjunction(&mut self) -> Option<()> {
+        loop {
+            self.alternative()?;
+            if !self.eat('|') {
+                return Some(());
+            }
+        }
+    }
+
+    fn alternative(&mut self) -> Option<()> {
+        while !matches!(self.peek(), None | Some('|' | ')')) {
+            self.term()?;
+        }
+        Some(())
+    }
+
+    fn term(&mut self) -> Option<()> {
+        match self.peek()? {
+            '^' | '$' => {
+                let start = self.pos;
+                self.bump();
+                self.push(start, self.pos, "");
+                self.quantifier()
+            }
+            '(' => {
+                self.group()?;
+                self.quantifier()
+            }
+            '[' => {
+                self.class()?;
+                self.quantifier()
+            }
+            '\\' => {
+                self.escape(false)?;
+                self.quantifier()
+            }
+            '.' => {
+                self.bump();
+                self.quantifier()
+            }
+            '*' | '+' | '?' => None,
+            '{' => match self.brace() {
+                // `{2}` with nothing to repeat is an error; a `{` that does not
+                // look like a quantifier is a literal atom (as in JS Annex B).
+                Brace::NotQuantifier => {
+                    self.bump();
+                    self.quantifier()
+                }
+                Brace::Invalid | Brace::Valid(_) => None,
+            },
+            _ => {
+                self.bump();
+                self.quantifier()
+            }
+        }
+    }
+
+    fn group(&mut self) -> Option<()> {
+        let start = self.pos;
+        self.bump(); // `(`
+        if self.eat('?') {
+            if self.eat('=') {
+                self.push(start, start + 3, "(?!");
+                self.disjunction()?;
+            } else if self.eat('!') {
+                self.push(start, start + 3, "(?=");
+                self.disjunction()?;
+            } else if self.eat('<') {
+                if self.eat('=') {
+                    self.push(start, start + 4, "(?<!");
+                    self.disjunction()?;
+                } else if self.eat('!') {
+                    self.push(start, start + 4, "(?<=");
+                    self.disjunction()?;
+                } else {
+                    let name_start = self.pos;
+                    while !matches!(self.peek(), None | Some('>' | ')')) {
+                        self.bump();
+                    }
+                    if self.pos == name_start || !self.eat('>') {
+                        return None;
+                    }
+                    self.disjunction()?;
+                }
+            } else if self.eat(':') {
+                self.disjunction()?;
+            } else {
+                return None;
+            }
+        } else {
+            self.disjunction()?;
+        }
+        self.eat(')').then_some(())
+    }
+
+    fn class(&mut self) -> Option<()> {
+        let start = self.pos;
+        self.bump(); // `[`
+        let negated = self.eat('^');
+        if negated {
+            self.push(start, start + 2, "[");
+        } else {
+            self.push(start, start + 1, "[^");
+        }
+        loop {
+            match self.peek() {
+                None => return None,
+                Some(']') => {
+                    self.bump();
+                    return Some(());
+                }
+                Some('\\') => self.escape(true)?,
+                Some(_) => {
+                    self.bump();
+                }
+            }
+        }
+    }
+
+    /// Consume one escape and record a predefined or Unicode class negation.
+    /// `in_class` follows weapon-regex, which accepts any identity escape in a
+    /// class but only syntax escapes under `u`/`v` outside one.
+    fn escape(&mut self, in_class: bool) -> Option<()> {
+        let start = self.pos;
+        self.bump(); // `\`
+        let escaped = self.bump()?;
+        match escaped {
+            'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'v' => {
+                let negated = match escaped {
+                    'd' => 'D',
+                    'D' => 'd',
+                    'w' => 'W',
+                    'W' => 'w',
+                    's' => 'S',
+                    'S' => 's',
+                    _ => 'V',
+                };
+                self.push(start, self.pos, format!("\\{negated}"));
+            }
+            'p' | 'P' => {
+                if self.unicode {
+                    if !self.eat('{') {
+                        return None;
+                    }
+                    let body = self.pos;
+                    while !matches!(self.peek(), None | Some('}')) {
+                        self.bump();
+                    }
+                    if self.pos == body || !self.eat('}') {
+                        return None;
+                    }
+                    let kind = if escaped == 'p' { 'P' } else { 'p' };
+                    self.push(
+                        start,
+                        self.pos,
+                        format!("\\{kind}{}", &self.pattern[body - 1..self.pos]),
+                    );
+                }
+            }
+            'b' | 'B' => {}
+            'k' => {
+                if self.eat('<') {
+                    let name = self.pos;
+                    while !matches!(self.peek(), None | Some('>' | ')')) {
+                        self.bump();
+                    }
+                    if self.pos == name || !self.eat('>') {
+                        return None;
+                    }
+                } else if self.unicode && !in_class {
+                    return None;
+                }
+            }
+            'x' => {
+                if self.unicode && !in_class {
+                    for _ in 0..2 {
+                        if !self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                            return None;
+                        }
+                        self.bump();
+                    }
+                }
+            }
+            'u' => {
+                if self.unicode && !in_class {
+                    if self.eat('{') {
+                        let digits = self.pos;
+                        while self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                            self.bump();
+                        }
+                        let count = self.pos - digits;
+                        if count == 0 || count > 6 || !self.eat('}') {
+                            return None;
+                        }
+                        let value =
+                            u32::from_str_radix(&self.pattern[digits..self.pos - 1], 16).ok()?;
+                        if value > 0x10FFFF {
+                            return None;
+                        }
+                    } else {
+                        for _ in 0..4 {
+                            if !self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                                return None;
+                            }
+                            self.bump();
+                        }
+                    }
+                }
+            }
+            'c' => {
+                if self.unicode && !in_class {
+                    if !self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                        return None;
+                    }
+                    self.bump();
+                } else if self.peek().is_some_and(|c| c != ']') {
+                    self.bump();
+                }
+            }
+            '0'..='9' => {}
+            _ => {
+                if self.unicode
+                    && !in_class
+                    && !matches!(
+                        escaped,
+                        '^' | '$'
+                            | '\\'
+                            | '.'
+                            | '*'
+                            | '+'
+                            | '?'
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | '|'
+                            | '/'
+                    )
+                {
+                    return None;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn quantifier(&mut self) -> Option<()> {
+        let start = self.pos;
+        match self.peek() {
+            Some('*' | '+' | '?') => {
+                self.bump();
+            }
+            Some('{') => match self.brace() {
+                Brace::Valid(end) => self.pos = end,
+                Brace::Invalid => return None,
+                Brace::NotQuantifier => return Some(()),
+            },
+            _ => return Some(()),
+        }
+        if matches!(self.peek(), Some('?' | '+')) {
+            self.bump();
+        }
+        self.push(start, self.pos, "");
+        if self.at_quantifier() { None } else { Some(()) }
+    }
+
+    fn at_quantifier(&self) -> bool {
+        matches!(self.peek(), Some('*' | '+' | '?'))
+            || (self.peek() == Some('{') && self.brace() != Brace::NotQuantifier)
+    }
+
+    fn brace(&self) -> Brace {
+        let bytes = self.pattern.as_bytes();
+        let mut i = self.pos;
+        if bytes.get(i) != Some(&b'{') {
+            return Brace::NotQuantifier;
+        }
+        i += 1;
+        let min_start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == min_start {
+            return Brace::NotQuantifier;
+        }
+        let Ok(min) = self.pattern[min_start..i].parse::<u32>() else {
+            return Brace::Invalid;
+        };
+        if min > i32::MAX as u32 {
+            return Brace::Invalid;
+        }
+        if bytes.get(i) == Some(&b'}') {
+            return Brace::Valid(i + 1);
+        }
+        if bytes.get(i) != Some(&b',') {
+            return Brace::NotQuantifier;
+        }
+        i += 1;
+        if bytes.get(i) == Some(&b'}') {
+            return Brace::Valid(i + 1);
+        }
+        let max_start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == max_start || bytes.get(i) != Some(&b'}') {
+            return Brace::NotQuantifier;
+        }
+        let Ok(max) = self.pattern[max_start..i].parse::<u32>() else {
+            return Brace::Invalid;
+        };
+        if max > i32::MAX as u32 {
+            return Brace::Invalid;
+        }
+        if min > max {
+            Brace::Invalid
+        } else {
+            Brace::Valid(i + 1)
+        }
+    }
+}
+
+fn regex_mutations(pattern: &str, flags: &str) -> Option<Vec<RegexMutation>> {
+    RegexParser::new(pattern, flags).parse()
+}
+
+fn mutated_pattern(pattern: &str, mutation: &RegexMutation) -> String {
+    let mut mutated = String::with_capacity(pattern.len() + mutation.replacement.len());
+    mutated.push_str(&pattern[..mutation.start]);
+    mutated.push_str(&mutation.replacement);
+    mutated.push_str(&pattern[mutation.end..]);
+    mutated
+}
+
+/// Babel's `types.stringLiteral` printing, which is what StrykerJS yields for a
+/// `new RegExp("...")` pattern: double quotes and the same escapes.
+fn js_string_literal(value: &str) -> String {
+    let mut literal = String::with_capacity(value.len() + 2);
+    literal.push('"');
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => literal.push_str("\\\\"),
+            '"' => literal.push_str("\\\""),
+            '\n' => literal.push_str("\\n"),
+            '\r' => literal.push_str("\\r"),
+            '\t' => literal.push_str("\\t"),
+            '\u{0008}' => literal.push_str("\\b"),
+            '\u{000c}' => literal.push_str("\\f"),
+            '\u{2028}' => literal.push_str("\\u2028"),
+            '\u{2029}' => literal.push_str("\\u2029"),
+            '\0' => {
+                if chars.peek().is_some_and(char::is_ascii_digit) {
+                    literal.push('\0');
+                } else {
+                    literal.push_str("\\0");
+                }
+            }
+            _ => literal.push(c),
+        }
+    }
+    literal.push('"');
+    literal
+}
 
 /// StrykerJS's MethodExpression table: a method call is replaced by its opposite
 /// (`Some`) or removed, leaving the receiver (`None`).
@@ -199,7 +646,7 @@ struct Edit {
     expression: Span,
     kind: Kind,
     operator: &'static str,
-    replacement: &'static str,
+    replacement: Cow<'static, str>,
     load_time: bool,
     /// Spans the static (single-mutant) code parenthesizes so the replaced
     /// token swaps one operator and nothing else: `a && b && c` with its first
@@ -267,7 +714,7 @@ impl Edit {
         self.span.start == mutant.location.start.offset
             && self.span.end == mutant.location.end.offset
             && self.operator == mutant.operator
-            && self.replacement == mutant.replacement
+            && self.replacement.as_ref() == mutant.replacement.as_str()
     }
 }
 
@@ -373,7 +820,7 @@ impl Collector<'_> {
         family: &'static str,
         span: Span,
         expression: Span,
-        replacement: &'static str,
+        replacement: impl Into<Cow<'static, str>>,
     ) {
         if !self.selects(family) {
             return;
@@ -383,7 +830,7 @@ impl Collector<'_> {
             expression,
             kind: Kind::Expression,
             operator: family,
-            replacement,
+            replacement: replacement.into(),
             load_time: self.deferred == 0,
             wrap: vec![],
         });
@@ -403,7 +850,7 @@ impl Collector<'_> {
             expression: span,
             kind: Kind::Statements,
             operator: family,
-            replacement: "",
+            replacement: "".into(),
             load_time: self.deferred == 0,
             wrap: vec![],
         });
@@ -440,7 +887,7 @@ impl Collector<'_> {
         element: Span,
         object_end: u32,
         next: u32,
-        replacement: &'static str,
+        replacement: impl Into<Cow<'static, str>>,
     ) {
         if !self.selects(OPTIONAL) {
             return;
@@ -530,6 +977,39 @@ impl Collector<'_> {
         }
     }
 
+    /// StrykerJS's Regex mutator on `new RegExp("...")`: weapon-regex mutates
+    /// the string's value, and the whole string literal is the mutant's edit.
+    fn regexp_constructor(&mut self, it: &NewExpression<'_>) {
+        if !self.selects(REGEX) {
+            return;
+        }
+        let Expression::Identifier(callee) = &it.callee else {
+            return;
+        };
+        if callee.name != "RegExp" {
+            return;
+        }
+        let Some(Argument::StringLiteral(pattern)) = it.arguments.first() else {
+            return;
+        };
+        let flags = match it.arguments.get(1) {
+            Some(Argument::StringLiteral(flags)) => flags.value.as_str(),
+            _ => "",
+        };
+        let Some(mutations) = regex_mutations(&pattern.value, flags) else {
+            return;
+        };
+        for mutation in mutations {
+            let mutated = mutated_pattern(&pattern.value, &mutation);
+            self.replace(
+                REGEX,
+                pattern.span,
+                pattern.span,
+                js_string_literal(&mutated),
+            );
+        }
+    }
+
     /// StrykerJS's MethodExpression: `s.toLowerCase()` calls the opposite
     /// method, `s.trim()` is just `s`.
     fn method_expression(&mut self, call: &CallExpression<'_>) {
@@ -560,7 +1040,7 @@ impl Collector<'_> {
                     self.exclude(call.span, "method name is not written plainly");
                     return;
                 }
-                self.replace(METHOD, member.property.span, expression, opposite);
+                self.replace(METHOD, member.property.span, expression, *opposite);
             }
             None => {
                 let span = Span::new(member.object.span().end, call.span.end);
@@ -618,7 +1098,7 @@ impl Collector<'_> {
                 expression,
                 kind: Kind::Expression,
                 operator: family,
-                replacement,
+                replacement: replacement.into(),
                 load_time: self.deferred == 0,
                 wrap: grouping.map_or(vec![], |grouping| grouping.wraps(expression, replacement)),
             });
@@ -725,6 +1205,29 @@ impl<'a> Visit<'a> for Collector<'_> {
         walk::walk_update_expression(self, it);
     }
 
+    fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
+        if !self.selects(REGEX) {
+            return;
+        }
+        let Some(raw) = it.raw.as_ref().map(|raw| raw.as_str()) else {
+            return;
+        };
+        let Some(body) = raw.strip_prefix('/') else {
+            return;
+        };
+        let Some(end) = body.rfind('/') else {
+            return;
+        };
+        let (pattern, flags) = (&body[..end], &body[end + 1..]);
+        let Some(mutations) = regex_mutations(pattern, flags) else {
+            return;
+        };
+        for mutation in mutations {
+            let mutated = mutated_pattern(pattern, &mutation);
+            self.replace(REGEX, it.span, it.span, format!("/{mutated}/{flags}"));
+        }
+    }
+
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
         if !self.skip_strings.contains(&it.span.start) {
             let replacement = if it.value.is_empty() {
@@ -820,6 +1323,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         self.keep_reference(&it.callee);
         self.array_constructor(it.span, &it.callee, &it.arguments);
+        self.regexp_constructor(it);
         walk::walk_new_expression(self, it);
     }
 
@@ -1237,7 +1741,7 @@ fn generate_with(
             &start.to_string(),
             &end.to_string(),
             edit.operator,
-            edit.replacement,
+            edit.replacement.as_ref(),
         ] {
             hash.update((item.len() as u64).to_le_bytes());
             hash.update(item.as_bytes());
@@ -1282,7 +1786,7 @@ fn generate_with(
             file: file.clone(),
             operator: edit.operator.into(),
             original: source[start..end].into(),
-            replacement: edit.replacement.into(),
+            replacement: edit.replacement.into_owned(),
             location: Location {
                 start: position(source, start),
                 end: position(source, end),
@@ -1504,7 +2008,7 @@ fn switch_shared(
                 edit.span.start as usize >= cursor && (edit.span.end as usize) <= stop
             }) {
                 output.original(source, cursor, edit.span.start as usize);
-                output.insert(edit.replacement, edit.span.start as usize);
+                output.insert(&edit.replacement, edit.span.start as usize);
                 output.original(source, edit.span.end as usize, stop);
             } else {
                 output.original(source, cursor, stop);
@@ -1928,7 +2432,7 @@ fn edited_code(source: &str, edit: &Edit) -> (String, Vec<usize>) {
         cursor = offset;
     }
     push(&source[cursor..start], cursor, None);
-    push(edit.replacement, start, Some(start));
+    push(&edit.replacement, start, Some(start));
     cursor = end;
     for (offset, text) in after {
         push(&source[cursor..offset], cursor, None);
@@ -2725,7 +3229,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
     }
     // ---- operator families -------------------------------------------------
 
-    const ALL_FAMILIES: [&str; 16] = [
+    const ALL_FAMILIES: [&str; 17] = [
         ARITHMETIC,
         ARRAY,
         ARROW,
@@ -2739,6 +3243,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
         METHOD,
         OBJECT,
         OPTIONAL,
+        REGEX,
         STRING,
         UNARY,
         UPDATE,
@@ -2780,12 +3285,136 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
     }
 
     #[test]
+    fn regex_matches_stryker_level_one() {
+        // Expectations generated from weapon-regex 2.0.6 through
+        // @stryker-mutator/instrumenter 10.1.1 with `mutationLevels: [1]`.
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                r#"const r = /^abc$/;"#,
+                r#"/^abc$/"#,
+                &[r#"/^abc/"#, r#"/abc$/"#],
+            ),
+            (r#"const r = /\d+/;"#, r#"/\d+/"#, &[r#"/\D+/"#, r#"/\d/"#]),
+            (
+                r#"const r = /[a-z]+/;"#,
+                r#"/[a-z]+/"#,
+                &[r#"/[^a-z]+/"#, r#"/[a-z]/"#],
+            ),
+            (r#"const r = /[^abc]/;"#, r#"/[^abc]/"#, &[r#"/[abc]/"#]),
+            (r#"const r = /a*?/;"#, r#"/a*?/"#, &[r#"/a/"#]),
+            (
+                r#"const r = /(?=a)(?!b)/;"#,
+                r#"/(?=a)(?!b)/"#,
+                &[r#"/(?!a)(?!b)/"#, r#"/(?=a)(?=b)/"#],
+            ),
+            (
+                r#"const r = /(?<=a)b(?<!c)/;"#,
+                r#"/(?<=a)b(?<!c)/"#,
+                &[r#"/(?<!a)b(?<!c)/"#, r#"/(?<=a)b(?<=c)/"#],
+            ),
+            (
+                r#"const r = /\w+\s*/;"#,
+                r#"/\w+\s*/"#,
+                &[r#"/\W+\s*/"#, r#"/\w+\S*/"#, r#"/\w+\s/"#, r#"/\w\s*/"#],
+            ),
+            (
+                r#"const r = /[a\d]+/;"#,
+                r#"/[a\d]+/"#,
+                &[r#"/[^a\d]+/"#, r#"/[a\D]+/"#, r#"/[a\d]/"#],
+            ),
+            (
+                r#"const r = /\p{L}+/u;"#,
+                r#"/\p{L}+/u"#,
+                &[r#"/\P{L}+/u"#, r#"/\p{L}/u"#],
+            ),
+            (
+                r#"const r = /[^\p{L}]+/u;"#,
+                r#"/[^\p{L}]+/u"#,
+                &[r#"/[\p{L}]+/u"#, r#"/[^\P{L}]+/u"#, r#"/[^\p{L}]/u"#],
+            ),
+            (
+                r#"const r = /\D\W\S/;"#,
+                r#"/\D\W\S/"#,
+                &[r#"/\D\W\s/"#, r#"/\D\w\S/"#, r#"/\d\W\S/"#],
+            ),
+            (r#"const r = /a{2,4}?/;"#, r#"/a{2,4}?/"#, &[r#"/a/"#]),
+            (
+                r#"const r = /^(?:a|b)+$/i;"#,
+                r#"/^(?:a|b)+$/i"#,
+                &[r#"/(?:a|b)+$/i"#, r#"/^(?:a|b)$/i"#, r#"/^(?:a|b)+/i"#],
+            ),
+            (
+                r#"const r = new RegExp("\\d+");"#,
+                r#""\\d+""#,
+                &[r#""\\D+""#, r#""\\d""#],
+            ),
+            (
+                r#"const r = new RegExp("^a$", "g");"#,
+                r#""^a$""#,
+                &[r#""^a""#, r#""a$""#],
+            ),
+            (
+                r#"const r = new RegExp("\\p{L}+", "u");"#,
+                r#""\\p{L}+""#,
+                &[r#""\\P{L}+""#, r#""\\p{L}""#],
+            ),
+            (
+                r#"const r = new RegExp("(?<=a)b");"#,
+                r#""(?<=a)b""#,
+                &[r#""(?<!a)b""#],
+            ),
+            (r#"const r = /\v/;"#, r#"/\v/"#, &[r#"/\V/"#]),
+            (r#"const r = /\v+/;"#, r#"/\v+/"#, &[r#"/\v/"#, r#"/\V+/"#]),
+            (r#"const r = /^/;"#, r#"/^/"#, &[]),
+            (r#"const r = /$/;"#, r#"/$/"#, &[]),
+            (r#"const r = /[\c]/;"#, r#"/[\c]/"#, &[r#"/[^\c]/"#]),
+            (r#"const r = new RegExp("^", "");"#, r#""^""#, &[]),
+            (
+                r#"const r = new RegExp("a{2147483648}");"#,
+                r#""a{2147483648}""#,
+                &[],
+            ),
+            (
+                r#"const r = /a{2147483647}/;"#,
+                r#"/a{2147483647}/"#,
+                &[r#"/a/"#],
+            ),
+            (
+                r#"const r = /(?<name>a)\k<name>/;"#,
+                r#"/(?<name>a)\k<name>/"#,
+                &[],
+            ),
+            (r#"const r = new RegExp("a{2,1}");"#, r#""a{2,1}""#, &[]),
+            (r#"const r = new RegExp("(?i:a)");"#, r#""(?i:a)""#, &[]),
+            (r#"const r = /[^]]/;"#, r#"/[^]]/"#, &[r#"/[]]/"#]),
+            (r#"const r = /[]]/;"#, r#"/[]]/"#, &[r#"/[^]]/"#]),
+            (r#"const r = /(?:)/;"#, r#"/(?:)/"#, &[]),
+            (
+                r#"const r = /[[a][b]]/v;"#,
+                r#"/[[a][b]]/v"#,
+                &[r#"/[[a][^b]]/v"#, r#"/[^[a][b]]/v"#],
+            ),
+            (r#"const r = /a{2,3/;"#, r#"/a{2,3/"#, &[]),
+        ];
+        for &(source, original, replacements) in cases {
+            let mut expected: Vec<(String, String)> = replacements
+                .iter()
+                .map(|replacement| (original.to_string(), replacement.to_string()))
+                .collect();
+            expected.sort();
+            let mut actual = rewrites(source, REGEX);
+            actual.sort();
+            assert_eq!(actual, expected, "{source}");
+        }
+    }
+
+    #[test]
     fn every_family_is_known_to_core_and_generates_something() {
         assert_eq!(
             oximut_core::MUTATOR_FAMILIES.to_vec(),
             ALL_FAMILIES.to_vec()
         );
-        let source = "let a = 1; a += 1; a++; const b = -a + 1; const c = true && a === b < a; const s = 'x', l = [1], o = { k: 1 }, u = o?.k, m = s.trim(), f = () => 1; if (a) { a = 2; }";
+        let source = "let a = 1; a += 1; a++; const b = -a + 1; const c = true && a === b < a; const s = 'x', l = [1], o = { k: 1 }, u = o?.k, m = s.trim(), f = () => 1, r = /^a/; if (a) { a = 2; }";
         let all = super::generate("a.ts", Path::new("a.ts"), source, &Families::new()).unwrap();
         for family in ALL_FAMILIES {
             assert!(
@@ -3842,9 +4471,10 @@ class A {
 }
 class B extends A { constructor(v) { super(v); this.k = "k"; } }
 const h = (x) => x?.y?.[0]?.(1);
+const re = /^\d+$/;
 const results = [
   f(1, "ab"), f(2, undefined), f(3, ""), new A({ w: 5 }).g, new B(1).k, new A(2).m()(),
-  h({ y: [(n) => n + 1] }), h(null), tagged`x${1}y`, `${"plain"}`, delete log[100],
+  h({ y: [(n) => n + 1] }), h(null), tagged`x${1}y`, `${"plain"}`, delete log[100], re.test("12"),
 ];
 const date = new Date(0); date.setUTCHours(5); results.push(date.toISOString());
 console.log(JSON.stringify([results, log]));

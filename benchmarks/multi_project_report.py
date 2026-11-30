@@ -270,7 +270,8 @@ def render_markdown(summaries):
     scopes = sorted({summary['scope'] for summary in summaries if summary.get('scope')})
     if scopes:
         out += [f"Scope: {', '.join(scopes)}. `matched` limits Stryker to the operators that correspond to Oximut's "
-                'families (every operator except `Regex`, which Oximut does not have); the tools still generate '
+                'families (every operator except `CallExpression`, which is not an operator Oximut mirrors); '
+                'the tools still generate '
                 'different mutants, so the mutant counts are shown.', '']
     for kind in KIND_ORDER:
         group = [summary for summary in summaries if summary['kind'] == kind]

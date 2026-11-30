@@ -55,15 +55,15 @@ the corpus):
 Both tools mutate exactly the same source files (the harness resolves the globs once and passes the
 same list to Oximut `--source` and Stryker `mutate`). They do not generate the same mutants:
 
-* Oximut has sixteen families (see [compatibility.md](compatibility.md#mutation-operators)). In the default
+* Oximut has seventeen families (see [compatibility.md](compatibility.md#mutation-operators)). In the default
   `matched` scope, Stryker runs only the operators that correspond (`ArithmeticOperator`, `ArrayDeclaration`,
   `ArrowFunction`, `AssignmentOperator`, `BlockStatement`, `BooleanLiteral`, `ConditionalExpression`,
-  `EqualityOperator`, `LogicalOperator`, `MethodExpression`, `ObjectLiteral`, `OptionalChaining`,
+  `EqualityOperator`, `LogicalOperator`, `MethodExpression`, `ObjectLiteral`, `OptionalChaining`, `Regex`,
   `StringLiteral`, `UnaryOperator`, `UpdateOperator`; `benchmarks/real_project.py` `STRYKER_FAMILIES` maps each
   family to its operator, and `comparison-boundary` and `equality-operator` are both Stryker's
-  `EqualityOperator`); the one Stryker operator left excluded is `Regex`, which Oximut does not have.
-  `--scope full` runs everything each tool has by default (Stryker then also generates its regular
-  expression mutants).
+  `EqualityOperator`); the one Stryker operator left excluded is `CallExpression`, which is not an
+  operator Oximut mirrors. `--scope full` runs everything each tool has by default (Stryker then also
+  generates its `CallExpression` mutants).
 * The operators still differ in detail (Stryker's arithmetic operator also rewrites `%`, it reprints some
   expressions, and it keeps a replacement Oximut drops when it would fuse with the preceding token), so
   every cell records both exact edited-file identity

@@ -68,7 +68,7 @@ The top-level object contains:
 | `mutants` | One result per generated mutant, with stable identities; array order can vary with scheduling and execution order. Each result includes source location, operator and replacement, outcome, test counts, errors, optional selection, optional `deadlineMs` (the deadline an executed mutant's job ran under, see [deadlines.md](deadlines.md)), and provenance. |
 | `diagnostics` | Run-level selection, adapter-reuse, cleanup, or resource messages. |
 | `sources` | Optional (always emitted by current versions). One `{file, sha256, mutants}` per `--source` file in option order: `file` uses the same path string as mutant `file`, `sha256` is the lowercase hex SHA-256 of the exact bytes read for generation in the final attempt, and `mutants` counts that file's entries in `mutants` (0 for `--baseline-only`). |
-| `mutators` | Optional (always emitted). `{selection, families}`: `selection` is `all` or `subset`; `families` is the sorted list of families in scope (all sixteen when `all`). |
+| `mutators` | Optional (always emitted). `{selection, families}`: `selection` is `all` or `subset`; `families` is the sorted list of families in scope (all seventeen when `all`). |
 | `summary` | Counts by outcome, `detected` (`killed + timeout`), score denominator and score, and completeness. |
 | `cache` | Cache opt-in/eligibility, fingerprint and reason, hit/miss counts, and persistence state. |
 | `resources` | Configured/effective worker and memory policy plus sampled process-tree observations. Resource policy strings explain measurement/enforcement. |
