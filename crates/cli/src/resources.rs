@@ -543,15 +543,30 @@ fn meminfo(key: &str) -> Option<u64> {
         "MemAvailable" => {
             let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
             let mut count = libc::HOST_VM_INFO64_COUNT;
+            unsafe extern "C" {
+                // Not in the libc crate; part of libSystem.
+                fn mach_port_deallocate(
+                    task: libc::mach_port_t,
+                    name: libc::mach_port_t,
+                ) -> libc::c_int;
+            }
+            // Every `mach_host_self()` adds a send-right reference that must be
+            // dropped, whether or not the statistics call succeeds.
+            #[allow(deprecated)]
+            let host = unsafe { libc::mach_host_self() };
             #[allow(deprecated)]
             let status = unsafe {
                 libc::host_statistics64(
-                    libc::mach_host_self(),
+                    host,
                     libc::HOST_VM_INFO64,
                     (&mut stats as *mut libc::vm_statistics64).cast(),
                     &mut count,
                 )
             };
+            #[allow(deprecated)]
+            unsafe {
+                mach_port_deallocate(libc::mach_task_self(), host);
+            }
             let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
             if status != libc::KERN_SUCCESS || page <= 0 {
                 return None;

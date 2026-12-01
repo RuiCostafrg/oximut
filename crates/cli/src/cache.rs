@@ -1061,10 +1061,13 @@ fn hash_environment(
     declared: &[String],
 ) {
     // The macOS per-run owner tag (see `processes::mac`) differs on every run and
-    // says nothing about the project's inputs.
+    // says nothing about the project's inputs. Elsewhere Oximut never sets it, so
+    // it is an ordinary variable and stays hashed.
     let environment: std::collections::BTreeMap<_, _> = environment
         .iter()
-        .filter(|(name, _)| name.as_encoded_bytes() != b"OXIMUT_OWNER_TAG")
+        .filter(|(name, _)| {
+            !cfg!(target_os = "macos") || name.as_encoded_bytes() != b"OXIMUT_OWNER_TAG"
+        })
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     part(hash, b"inherited-environment");
