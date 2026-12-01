@@ -30,12 +30,12 @@ the same install and smoke directly on a disposable CI runner.
 ## From source
 
 Oximut supports source checkout installation. See the
-[1.0.1 release notes](release-notes-1.0.1.md) for the release channels and
+[1.1.0 release notes](release-notes-1.1.0.md) for the release channels and
 [source distribution](distribution.md) for the archive format and prerequisites.
 
-Source builds also work on Linux arm64 and on macOS arm64, which have no prebuilt
-package yet (Xcode command-line tools
-provide the C compiler for the optional addon). The stable source validation host is
+Source builds also work on Linux arm64 and on macOS arm64, the same platforms
+as the prebuilt packages (Xcode command-line tools provide the C compiler for
+the optional addon). The stable source validation host is
 Ubuntu 24.04 x86-64 with Rust **1.96.0**, Node **26.3.1**, npm
 **11.16.0**, and Python 3. Use the checkout's `rust-toolchain.toml`, `.node-version`,
 and `package.json` pins. Node and Python must also be on PATH when running the

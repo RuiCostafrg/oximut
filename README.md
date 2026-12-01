@@ -5,9 +5,10 @@
 Mutation testing for JavaScript and TypeScript, designed around a Rust + Oxc
 instrumentation engine and a thin Vitest adapter.
 
-The [1.0.1 release notes](docs/release-notes-1.0.1.md) describe the current
-Ubuntu 24.04 x86-64 distribution; the
-[1.0.0 notes](docs/release-notes-1.0.0.md) describe the initial one.
+The [1.1.0 release notes](docs/release-notes-1.1.0.md) describe the current
+Linux x86-64, Linux arm64 and macOS arm64 distribution; the
+[1.0.1 notes](docs/release-notes-1.0.1.md) describe the previous one and the
+[1.0.0 notes](docs/release-notes-1.0.0.md) the initial one.
 The repository generates JS/TS mutants with Oxc and executes them with bounded worker concurrency, with text and JSON reports. Persistent
 execution is the default: it shares transformed code and one Vitest controller across mutants while
 every mutant still runs in a fresh test process (StrykerJS likewise reuses its test-runner process).
@@ -51,8 +52,8 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 
 ## Install
 
-On Ubuntu 24.04 x86-64, install the prebuilt package from npm and run it with
-the `oximut` command:
+On Linux x86-64, Linux arm64 or macOS on Apple silicon, install the prebuilt
+package from npm and run it with the `oximut` command:
 
 ```sh
 npm install --save-dev @lotinha/oximut
@@ -60,8 +61,8 @@ npx oximut --help
 ```
 
 The package is scoped because npm does not accept the unscoped name `oximut`;
-the command is unchanged. See the [installation guide](docs/install.md) for
-other channels and requirements.
+the command is unchanged. macOS on Intel and Windows are not supported. See the
+[installation guide](docs/install.md) for other channels and requirements.
 
 ## Start here
 
