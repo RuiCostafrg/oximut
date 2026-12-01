@@ -13,7 +13,7 @@ developer and release-candidate environments. Linux arm64 and macOS arm64
 | Host kernel/process model | Linux with readable `/proc`, `prctl(PR_SET_CHILD_SUBREAPER)`, process signaling, `waitpid`, and `pidfd_open` (Linux ≥ 5.3) plus `pidfd_send_signal` (Linux ≥ 5.1), neither blocked by seccomp | Required by the Rust resource/process-tree controller, the native coordinator's identity-verified signaling (persistent execution fails closed without pidfd), and the Python supervisor of the custom-adapter relay. Windows is unsupported; macOS arm64 uses the substitutions in [Platform support](#platform-support). |
 | Demonstrated host | Android 12, aarch64, Ubuntu userspace under Termux PRoot; Linux kernel reported as `6.17.0-PRoot-Distro` in the M0 lifecycle record | M0/M2 and M6 fixtures and benchmarks ran here. This is one environment, not a claim for all Linux distributions, kernels, or containers. |
 | Release-candidate host (1.0.0-rc.3) | Ubuntu 24.04 Linux x86_64 (glibc 2.39), GitHub-hosted runner | The R3 exact-artifact gate (install once, relocate, fresh and persistent smoke with `--require-zygote`) and the benchmark runs in the [rc.3 notes](release-notes-1.0.0-rc.3.md) used this host. Only this host is claimed for the prebuilt prefix; other Linux hosts need their own validation. |
-| Zygote addon | Linux with glibc ≥ 2.34 and a C compiler at build time | Auto-on for persistent runs; musl, a missing compiler or a load failure falls back to normal workers with identical outcomes. See [zygote.md](zygote.md). |
+| Zygote addon | Linux with glibc ≥ 2.34 or macOS arm64 (Xcode command-line tools: `clang` and the Node headers), and a C compiler at build time | Auto-on for persistent runs on Linux and macOS; musl, a missing compiler or a load failure falls back to normal workers with identical outcomes. See [zygote.md](zygote.md). |
 | Node.js | `26.3.1`, Linux executable | Pinned in `package.json` and used in the recorded M0/M2 runs. Adapter code records `process.version` but does not reject other Node versions; other versions have no compatibility evidence. Android/Termux Node cannot replace the Linux binary when Linux native dependencies are loaded. |
 | npm | `11.16.0` | Pinned in `package.json`; use `npm ci` with the committed lockfile. |
 | Python | `3.13` in the pinned feasibility environment | Linux process supervision requires Python 3 and the standard library. The recorded supervisor executable is the Termux host Python 3.13.13. Other Python versions are not separately validated. |
@@ -65,19 +65,23 @@ paths are unchanged; macOS substitutes:
   figure is free plus inactive pages. The report's `measurement` text says which
   source was used.
 - **Descendant ownership (no subreaper)**: every supervised child is started in
-  its own process group, and a process orphaned inside a group Oximut owns is
-  attributed to the process that owns the group, which reproduces what the
-  subreaper adopts on Linux. A test that also leaves its process group
-  (`setsid`/`setpgid`) after its parent exited **escapes** this accounting and is
-  neither reported as a leak nor killed; Linux's subreaper still reaches it.
+  its own process group, bound to the start time of its leader (a reused PID is
+  never claimed), and a process orphaned inside a group Oximut owns is attributed
+  to the group's leader while it lives, otherwise to the run, which reproduces what
+  the subreaper adopts on Linux. Each run also exports a fresh `OXIMUT_OWNER_TAG`
+  that descendants inherit, so a process that leaves the group (`setsid`/`setpgid`)
+  is still attributed. A process that leaves its group after its parent exited
+  **and** starts with an environment that drops `OXIMUT_OWNER_TAG` **escapes** this
+  accounting and is neither reported as a leak nor killed; Linux's subreaper
+  still reaches it.
 - **Identity-bound signalling**: no pidfd, so cleanup re-reads a process's
   identity (PID plus start time) immediately before `kill(2)`. Only the window
   between the two calls can hit a reused PID.
 - **Exit waits**: kqueue `EVFILT_PROC`/`NOTE_EXIT` in place of pidfd polling.
 - **Liveness probes** (CPU time and process tree of a timed-out worker) call
   `ps` instead of reading `/proc`.
-- **Python supervisor** (legacy M0/M2 relay): `ps` identities, a process group and
-  a re-read before `kill`, as above.
+- **Python supervisor** (legacy M0/M2 relay): libproc identities, a process group
+  and a re-read before `kill`, as above.
 - **Zygote**: see [zygote.md](zygote.md#macos).
 
 The candidate sandbox (bubblewrap) and the performance gate are Linux-only.

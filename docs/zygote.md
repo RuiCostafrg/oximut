@@ -2,7 +2,7 @@
 
 With `--execution fresh` every mutant runs in a fresh Vitest worker process that
 starts from scratch: it forks, imports Vitest and runs the tests. Persistent
-execution is the default, and on Linux persistent runs use the zygote by default:
+execution is the default, and on Linux and macOS persistent runs use the zygote by default:
 the controller instead keeps **one warm Node process** (the zygote) that
 has already imported what a worker needs, and `fork()`s each mutant worker from
 it. Every mutant still runs in its own process; only the start-up cost goes away.
@@ -79,7 +79,7 @@ flags), so results cached under other modes are never reused.
 
 ## Enabling it
 
-The zygote is **on by default** for persistent runs on Linux with
+The zygote is **on by default** for persistent runs on Linux and macOS with
 `--isolation fresh-process` and the reference persistent adapter. Otherwise
 (other OS, fresh execution, `--isolation fresh-thread`, a custom adapter) it is
 off silently. If the native addon is missing or fails to load, normal workers
@@ -112,7 +112,9 @@ A zygote worker that deadlocks looks like a timeout, which a normal worker would
 not produce. So the controller treats a zygote timeout with suspicion, unless the
 adapter saw that the worker was alive and working:
 
-- The adapter reads a lane worker's CPU time (`/proc/<pid>/stat`) a fifth of the
+- The adapter reads a lane worker's CPU time (`/proc/<pid>/stat` on Linux; macOS has
+  no `/proc`, so it runs `ps -o time=`, which costs a short child process per
+  reading) a fifth of the
   deadline (100 ms to 2 s) before the deadline and again when the deadline stops it,
   and reports the timeout as `timeoutKind`: `busy` (at least 20% of a core used in
   that window: a real infinite loop), `idle` (the worker was not running: a stalled
