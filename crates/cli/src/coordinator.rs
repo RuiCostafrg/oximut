@@ -122,13 +122,30 @@ fn owned() -> Result<BTreeMap<u32, u64>, String> {
         let pids = processes::mac::list_pids().map_err(|error| error.to_string())?;
         let mut table = BTreeMap::new();
         for pid in pids {
-            match processes::mac::bsd_info(pid) {
+            let mut attempts = 0;
+            let info = loop {
+                match processes::mac::bsd_info(pid) {
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::PermissionDenied && attempts < 3 =>
+                    {
+                        // A process caught mid-exec is briefly unreadable.
+                        attempts += 1;
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    other => break other,
+                }
+            };
+            match info {
                 Ok(Some(info)) => {
                     table.insert(pid, processes::mac::attributed(pid, &info));
                 }
                 Ok(None) => {}
-                // Foreign processes can be unreadable; owned ones are not.
-                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+                // A process this user cannot signal is foreign. One it can
+                // signal but libproc will not describe may be ours: verification
+                // fails instead of reading it as exited.
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::PermissionDenied
+                        && unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 => {}
                 Err(error) => {
                     return Err(format!(
                         "process identity unavailable for PID {pid}: {error}"
@@ -756,8 +773,8 @@ impl Controller {
                 ));
             }
             // Orphans become this subreaper's children: reaped at the top.
-            wait::any_exit(
-                remaining.keys().copied(),
+            wait::any_exit_owned(
+                remaining.iter().map(|(&pid, &start)| (pid, start)),
                 deadline,
                 Duration::from_millis(5),
                 true,
@@ -925,15 +942,14 @@ impl Coordinator {
         // (the controller) reaps them, so this slot never reaps here.
         let grace = (Instant::now() + Duration::from_millis(EXIT_GRACE_MS)).min(deadline);
         loop {
-            let exiting: Vec<u32> = owned_hint()
+            let exiting: Vec<(u32, u64)> = owned_hint()
                 .into_iter()
                 .filter(|(pid, start)| baseline.get(pid) != Some(start))
-                .map(|(pid, _)| pid)
                 .collect();
             if exiting.is_empty() || Instant::now() >= grace {
                 break;
             }
-            wait::any_exit(exiting, grace, Duration::from_millis(2), false);
+            wait::any_exit_owned(exiting, grace, Duration::from_millis(2), false);
         }
         let unexpected = || -> Result<Vec<(u32, u64)>, Wait> {
             Ok(owned()
@@ -1226,8 +1242,8 @@ impl Coordinator {
             if Instant::now() >= deadline {
                 return Err("persistent adapter shutdown left owned descendants".into());
             }
-            wait::any_exit(
-                remaining.keys().copied(),
+            wait::any_exit_owned(
+                remaining.iter().map(|(&pid, &start)| (pid, start)),
                 deadline,
                 Duration::from_millis(5),
                 true,

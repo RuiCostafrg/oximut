@@ -299,14 +299,16 @@ impl ProcessTable {
 /// semantics the ownership scans rely on:
 ///
 /// - it sits in a process group this process started (children are spawned with
-///   `process_group(0)` and registered through [`register_group`]), or
+///   `process_group(0)` and registered through [`register_group`], bound to the
+///   leader's start time so a reused PID is never claimed); it is adopted by the
+///   group's leader while that lives, like the nearest subreaper, or
 /// - its environment carries `OXIMUT_OWNER_TAG`, which `main` sets once and every
 ///   descendant inherits, so even a `setsid` daemon is attributed. A process that
 ///   both leaves its group and starts with an environment that drops the tag
 ///   escapes, which Linux's subreaper would still catch.
 #[cfg(target_os = "macos")]
 pub mod mac {
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeMap, HashMap};
     use std::ffi::c_void;
     use std::sync::{Mutex, OnceLock};
 
@@ -379,16 +381,40 @@ pub mod mac {
         found
     }
 
-    static GROUPS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+    /// Process groups this process started, by group ID, with the start time of
+    /// the leader that created each. A group ID is a PID: once the group is empty
+    /// the number can be reused, so the numeric ID alone would later claim an
+    /// unrelated process.
+    static GROUPS: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
 
+    /// Records `pid`, a child just spawned as the leader of its own group. The
+    /// child is not reaped yet, so its identity is still readable.
     pub fn register_group(pid: u32) {
-        if let Ok(mut groups) = GROUPS.lock() {
-            groups.insert(pid);
+        if let Ok(Some(leader)) = bsd_info(pid)
+            && let Ok(mut groups) = GROUPS.lock()
+        {
+            groups.insert(pid, leader.start);
         }
     }
 
-    fn owns_group(group: u32) -> bool {
-        GROUPS.lock().is_ok_and(|groups| groups.contains(&group))
+    /// Who adopts an orphan of `pgid`, which started at `start`: the group's
+    /// leader while it is alive (the nearest "subreaper" on Linux), otherwise
+    /// this process. `None` when the group is not one this process started: the
+    /// leader's PID now names a different process, or the orphan predates it.
+    fn group_adopter(pid: u32, pgid: u32, start: u64) -> Option<u32> {
+        let registered = *GROUPS.lock().ok()?.get(&pgid)?;
+        if start < registered {
+            return None;
+        }
+        if pid == pgid {
+            return Some(std::process::id());
+        }
+        match bsd_info(pgid) {
+            Ok(Some(leader)) if leader.start == registered => Some(pgid),
+            Ok(Some(_)) => None,
+            Ok(None) => Some(std::process::id()),
+            Err(_) => None,
+        }
     }
 
     /// The fields of `proc_bsdinfo` the ownership scans need.
@@ -404,8 +430,9 @@ pub mod mac {
     /// Linux `/proc/<pid>/stat`, it stays readable until its parent reaps it.
     ///
     /// libproc answers EPERM for processes it will not describe (other users'
-    /// hardened system processes, or one mid-exec); those are reported like an
-    /// exited process rather than failing every scan of the host.
+    /// hardened system processes, or one mid-exec). That is reported as
+    /// `PermissionDenied`, not as an exit: best-effort discovery skips such a
+    /// process, but verification must not read it as gone.
     pub fn bsd_info(pid: u32) -> std::io::Result<Option<Bsd>> {
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -421,7 +448,7 @@ pub mod mac {
         if got <= 0 {
             let error = std::io::Error::last_os_error();
             return match error.raw_os_error() {
-                Some(0) | Some(libc::ESRCH) | Some(libc::EPERM) | None => Ok(None),
+                Some(0) | Some(libc::ESRCH) | None => Ok(None),
                 _ => Err(error),
             };
         }
@@ -443,21 +470,21 @@ pub mod mac {
     }
 
     /// `(parent, start)`, where an orphan that is recognisably ours (in an owned
-    /// process group, or carrying the owner tag) is attributed to this process, as
-    /// a subreaper would adopt it.
+    /// process group, or carrying the owner tag) is attributed as a subreaper
+    /// would adopt it: to the leader of its owned group while that is alive, so
+    /// the leader's slot sees its own orphans, and otherwise to this process.
     pub fn attributed(pid: u32, info: &Bsd) -> (u32, u64) {
-        // Only this user's processes can carry the tag (and be read for it).
-        let adopted = info.ppid <= 1
-            && (owns_group(info.pgid)
-                || (info.uid == unsafe { libc::geteuid() } && carries_tag(pid, info.start)));
-        (
-            if adopted {
-                std::process::id()
-            } else {
-                info.ppid
-            },
-            info.start,
-        )
+        let parent = if info.ppid > 1 {
+            info.ppid
+        } else if let Some(adopter) = group_adopter(pid, info.pgid, info.start) {
+            adopter
+        } else if info.uid == unsafe { libc::geteuid() } && carries_tag(pid, info.start) {
+            // Only this user's processes can carry the tag (and be read for it).
+            std::process::id()
+        } else {
+            info.ppid
+        };
+        (parent, info.start)
     }
 
     pub fn identity(pid: u32) -> Result<Option<(u32, u64)>, String> {

@@ -1325,8 +1325,8 @@ impl<'a> Scheduler<'a> {
                     .push("global subreaper cleanup left descendants after deadline".into());
                 break;
             }
-            wait::any_exit(
-                remaining.keys().copied(),
+            wait::any_exit_owned(
+                remaining.iter().map(|(&pid, &start)| (pid, start)),
                 deadline,
                 Duration::from_millis(5),
                 true,

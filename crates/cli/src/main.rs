@@ -625,14 +625,14 @@ fn terminate(child: &mut std::process::Child, owned: &BTreeMap<u32, u64>) {
                     // Reaps a zombie that is our child; a plain descendant is not.
                     unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
                     if still_owned(pid, start) {
-                        pending.push(pid);
+                        pending.push((pid, start));
                     }
                 }
             }
             if pending.is_empty() || Instant::now() >= deadline {
                 break;
             }
-            wait::any_exit(pending, deadline, Duration::from_millis(5), true);
+            wait::any_exit_owned(pending, deadline, Duration::from_millis(5), true);
         }
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2123,9 +2123,14 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
 
 fn main() -> ExitCode {
     // macOS: mark everything this run starts, so orphans stay attributable
-    // without a subreaper (see `processes::mac`). A slot inherits its run's tag.
+    // without a subreaper (see `processes::mac`). Only a slot keeps the tag it
+    // inherited from its run; every other invocation starts a fresh one, so a run
+    // nested inside another (a test that runs Oximut) cannot claim, and then kill,
+    // the outer run's orphans.
     #[cfg(target_os = "macos")]
-    if env::var_os(processes::mac::OWNER_TAG).is_none() {
+    if env::args().nth(1).as_deref() != Some("--internal-worker")
+        || env::var_os(processes::mac::OWNER_TAG).is_none()
+    {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
