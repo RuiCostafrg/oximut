@@ -83,14 +83,14 @@ class ScopeTests(ProjectCase):
         excluded = set(bench.stryker_excluded('matched'))
         self.assertTrue({'ArithmeticOperator', 'BooleanLiteral', 'EqualityOperator'}.isdisjoint(excluded))
         self.assertTrue({'StringLiteral', 'ConditionalExpression', 'BlockStatement'}.isdisjoint(excluded))
-        self.assertIn('Regex', excluded)
+        self.assertNotIn('Regex', excluded)
         self.assertEqual(bench.stryker_excluded('full'), [])
 
     def test_every_oximut_family_has_a_stryker_operator_in_the_matched_scope(self):
         import re
         core = (Path(__file__).resolve().parents[2] / 'crates/core/src/lib.rs').read_text()
         families = re.findall(r'"([a-z-]+)"', re.search(r'MUTATOR_FAMILIES: \[&str; \d+\] = \[(.*?)\];', core, re.S).group(1))
-        self.assertEqual(len(families), 16)
+        self.assertEqual(len(families), 17)
         self.assertEqual(sorted(families), sorted(bench.STRYKER_FAMILIES))
         excluded = set(bench.stryker_excluded('matched'))
         self.assertTrue(set(bench.STRYKER_FAMILIES.values()).isdisjoint(excluded))
@@ -98,11 +98,11 @@ class ScopeTests(ProjectCase):
             'ArithmeticOperator', 'AssignmentOperator', 'BooleanLiteral', 'EqualityOperator',
             'LogicalOperator', 'UnaryOperator', 'UpdateOperator', 'StringLiteral', 'ArrayDeclaration',
             'ObjectLiteral', 'ConditionalExpression', 'BlockStatement', 'OptionalChaining',
-            'MethodExpression', 'ArrowFunction'})
+            'MethodExpression', 'ArrowFunction', 'Regex'})
         # Both of Oximut's comparison families are Stryker's one EqualityOperator.
         self.assertEqual(bench.STRYKER_FAMILIES['comparison-boundary'], bench.STRYKER_FAMILIES['equality-operator'])
         # What is left excluded has no Oximut family.
-        self.assertEqual(excluded, {'CallExpression', 'Regex'})
+        self.assertEqual(excluded, {'CallExpression'})
 
     def test_stryker_is_configured_for_the_matched_concurrency_and_per_test_coverage(self):
         matched = bench.stryker_config(['src/a.ts'], 4, 'matched')
@@ -110,7 +110,7 @@ class ScopeTests(ProjectCase):
                          (4, 'perTest', 'vitest'))
         self.assertEqual(matched['mutate'], ['src/a.ts'])
         self.assertFalse(matched['vitest']['related'])
-        self.assertIn('Regex', matched['mutator']['excludedMutations'])
+        self.assertNotIn('Regex', matched['mutator']['excludedMutations'])
         self.assertNotIn('StringLiteral', matched['mutator']['excludedMutations'])
         self.assertNotIn('mutator', bench.stryker_config(['src/a.ts'], 2, 'full'))
         self.assertTrue(bench.stryker_config(['src/a.ts'], 2, 'full', related=True)['vitest']['related'])

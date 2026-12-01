@@ -65,7 +65,7 @@ graphs have no support claim.
 
 ## Mutation operators
 
-Sixteen families are on by default; `--mutators` selects a subset (a report records
+Seventeen families are on by default; `--mutators` selects a subset (a report records
 exactly which). Each mutant is one edit that Oxc locates in the syntax tree: an
 operator token, a literal, a statement list or an expression, so text that merely looks
 like code in a comment or a string is never touched. The operators and replacements
@@ -89,6 +89,7 @@ Stryker's wherever the tables overlap; the differences are listed below.
 | `conditional-expression` | an `if` test → `true` and `false`; a loop test (`while`, `do`-`while`, `for`) → `false`; a comparison (`==`, `!=`, `===`, `!==`, `<`, `<=`, `>`, `>=`) or `&&`/`\|\|` anywhere → `true` and `false`, minus the constant its logical parent already applies (`false` under `\|\|`, `true` under `&&`); the statements of a `case` that does something → nothing (fall through) | ConditionalExpression |
 | `block-statement` | the statements of a non-empty block or function body → nothing | BlockStatement |
 | `optional-chaining` | `a?.b` → `a.b`, `a?.[x]` → `a[x]`, `a?.()` → `a()`, one `?.` at a time | OptionalChaining |
+| `regex` | `^` and `$` removed; `[abc]` ↔ `[^abc]`; `\d` ↔ `\D`, `\w` ↔ `\W`, `\s` ↔ `\S`, `\v` → `\V`; `\p{L}` ↔ `\P{L}` with `u`/`v`; quantifiers removed (`a*`, `a{2,4}`, including a lazy `?`); `(?=` ↔ `(?!`, `(?<=` ↔ `(?<!`; regex literals and `new RegExp("...")` pattern strings | Regex (weapon-regex level 1) |
 | `method-expression` | Stryker's table: `endsWith` ↔ `startsWith`, `every` ↔ `some`, `min` ↔ `max`, `toLowerCase` ↔ `toUpperCase`, `toLocaleLowerCase` ↔ `toLocaleUpperCase`, `trimEnd` ↔ `trimStart`, `setDate`/`setUTCDate` → `setTime` (and `setTime` → `setDate`), `setFullYear` ↔ `setMonth`, `setHours` ↔ `setMinutes`, `setSeconds` ↔ `setMilliseconds` and the same four `setUTC*` pairs; `charAt`, `filter`, `reverse`, `slice`, `sort`, `substr`, `substring` and `trim` calls are removed, leaving the receiver (`s.trim()` → `s`) | MethodExpression |
 | `arrow-function` | `() => x` → `() => undefined` (body only; an arrow already returning `undefined` is left alone) | ArrowFunction |
 
@@ -119,11 +120,6 @@ omission is diagnosed:
 
 Not supported:
 
-* **Regular expressions** (StrykerJS's `Regex` operator, which uses the weapon-regex
-  library): regex literals and `new RegExp("...")` strings are left as they are, and
-  `regex` is not a family. Reimplementing weapon-regex's rewrites was judged riskier than
-  leaving them out: a wrong rewrite would be a false survivor. Benchmarks that compare with
-  StrykerJS exclude its `Regex` operator.
 * Stryker's `ArithmeticOperator` `%` rewrite and the `for (;;)` test above.
 
 Notes:
@@ -139,6 +135,8 @@ Notes:
   token (`a-+b` would become `a--b`; `typeof!x` would lose its keyword), when the
   replacement leaves the file unchanged, or when the edited file no longer parses
   (`1?.b` would become `1.b`).
+* Regex replacements on the same span keep the parser's insertion order, not
+  Stryker's order; the set of replacements is the same.
 * Edits that yield exactly the same file produce one mutant, except for the first three
   families, whose mutants are never merged; when a newer family would repeat an older
   family's mutant (`if (true)` → `if (false)`), the older mutant is the one kept.
