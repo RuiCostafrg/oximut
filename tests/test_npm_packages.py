@@ -337,7 +337,7 @@ class MainLauncherTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()  # macOS: /var is a symlink to /private/var
         modules = self.root / "node_modules/@lotinha"
         self.launcher = modules / "oximut/bin/oximut.js"
         self.launcher.parent.mkdir(parents=True)
