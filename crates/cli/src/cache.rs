@@ -966,7 +966,20 @@ fn fingerprint_inputs(
                 &env::current_dir().unwrap_or_else(|_| options.root.clone()),
             )
         })
-        .map(|p| p.canonicalize().unwrap_or(p));
+        // A report that does not exist yet resolves through its directory, so the
+        // fingerprint is the same before and after the first run (on macOS the
+        // temporary directory is itself a symlink: /var -> /private/var).
+        .map(|p| {
+            p.canonicalize().unwrap_or_else(|_| {
+                match (
+                    p.parent().and_then(|dir| dir.canonicalize().ok()),
+                    p.file_name(),
+                ) {
+                    (Some(dir), Some(name)) => dir.join(name),
+                    _ => p,
+                }
+            })
+        });
     let mut tree = Tree {
         hash: Sha256::new(),
         allowed,
@@ -985,14 +998,11 @@ fn fingerprint_inputs(
         b"oximut-execution-cache-schema-1-project-wide",
     );
     part(&mut tree.hash, tool.as_bytes());
-    trace_stage(&tree.profile.phase.clone(), "tool", &tree.hash);
     part(&mut tree.hash, node);
-    trace_stage(&tree.profile.phase.clone(), "node", &tree.hash);
     part(
         &mut tree.hash,
         &serde_json::to_vec(resources).map_err(|e| e.to_string())?,
     );
-    trace_stage(&tree.profile.phase.clone(), "resources", &tree.hash);
     // Resolved modes, not the flags that led to them: a run that resolves to the
     // same modes shares outcomes however it got there. Absent modes add nothing,
     // so fingerprints of runs that never had them are unchanged.
@@ -1030,9 +1040,7 @@ fn fingerprint_inputs(
     // Hash all inherited environment, including absent explicitly declared names.
     // Raw values are never written into cache files or reports.
     let environment: std::collections::BTreeMap<_, _> = env::vars_os().collect();
-    trace_stage(&tree.profile.phase.clone(), "settings", &tree.hash);
     hash_environment(&mut tree.hash, &environment, &options.cache_env);
-    trace_stage(&tree.profile.phase.clone(), "environment", &tree.hash);
     for input in &options.cache_inputs {
         let input = absolute(input, &options.root)
             .canonicalize()
@@ -1043,28 +1051,8 @@ fn fingerprint_inputs(
     }
     for path in paths {
         tree.visit(&path)?;
-        trace_stage(
-            &tree.profile.phase.clone(),
-            &path.display().to_string(),
-            &tree.hash,
-        );
     }
     Ok(hex_digest(&tree.hash.finalize()))
-}
-
-/// TEMPORARY diagnostic (macOS bring-up): partial fingerprint digests per stage.
-fn trace_stage(phase: &str, stage: &str, hash: &Sha256) {
-    if let Some(trace) = env::var_os("OXIMUT_TRACE_FINGERPRINT") {
-        use std::io::Write;
-        if let Ok(mut out) = fs::OpenOptions::new().append(true).create(true).open(trace) {
-            let _ = writeln!(
-                out,
-                "{}\t{phase}\t{stage}\t{}",
-                std::process::id(),
-                hex_digest(&hash.clone().finalize())
-            );
-        }
-    }
 }
 
 fn hash_environment(

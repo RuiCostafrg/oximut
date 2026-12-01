@@ -180,31 +180,7 @@ jobs:
             *) patterns="test_supervisor.py test_zygote_addon_build.py test_smoke_zygote.py test_action.py test_install.py test_distribution.py test_artifact_validation.py test_source_evidence.py test_source_release_metadata.py test_npm_packages.py test_candidate_sandbox.py" ;;
           esac
           status=0
-          export OXIMUT_TRACE_FINGERPRINT="$RUNNER_TEMP/fingerprint-trace.tsv"
           for pattern in $patterns; do
             python3 -m unittest discover -s tests -p "$pattern" -v || status=1
           done
-          if [ -f "$OXIMUT_TRACE_FINGERPRINT" ]; then
-            python3 - "$OXIMUT_TRACE_FINGERPRINT" <<'PY'
-          import collections, sys
-          runs = collections.OrderedDict()
-          for line in open(sys.argv[1]):
-              pid, phase, stage, digest = line.rstrip("\n").split("\t")
-              if phase == "prepare":
-                  runs.setdefault(pid, []).append((stage, digest))
-          pids = list(runs)
-          shown = 0
-          for a, b in zip(pids, pids[1:]):
-              names_a = [s for s, _ in runs[a]]
-              names_b = [s for s, _ in runs[b]]
-              if names_a != names_b or runs[a] == runs[b] or shown >= 8:
-                  continue
-              shown += 1
-              for (stage, da), (_, db) in zip(runs[a], runs[b]):
-                  if da != db:
-                      print("first differing stage between runs", a, b, ":", stage)
-                      break
-          print("compared run pairs shown:", shown)
-          PY
-          fi
           exit $status
