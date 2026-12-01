@@ -41,14 +41,15 @@ FAMILIES = [
     "arithmetic", "array-declaration", "arrow-function", "assignment-operator", "block-statement",
     "boolean-literal", "comparison-boundary", "conditional-expression", "equality-operator",
     "logical-operator", "method-expression", "object-literal", "optional-chaining",
-    "string-literal", "unary-operator", "update-operator",
+    "regex", "string-literal", "unary-operator", "update-operator",
 ]
-OPERATORS = """export function f(a: number, b: number): number {
+OPERATORS = r"""export function f(a: number, b: number): number {
   let n = 0;
   n += a;
   n++;
   const ok = (!(a < b) && a === b || b) ?? true;
   const label = "total".trim(), parts = [a, b], options = { n }, next = options?.n;
+  const re = /^\d+$/;
   const twice = (x: number) => x * 2;
   if (ok) { n = twice(next ?? 0) + parts.length + label.length; }
   return ok ? -n + a * b : ~n;
@@ -101,7 +102,7 @@ class OperatorFamilies(unittest.TestCase):
 
     def test_the_error_names_every_family(self):
         result = subprocess.run(
-            [str(BINARY), "--root", self.project.name, "--source", "src/ops.ts", "--mutators", "regex", "--list"],
+            [str(BINARY), "--root", self.project.name, "--source", "src/ops.ts", "--mutators", "regexp", "--list"],
             cwd=REPO, text=True, capture_output=True, timeout=30,
         )
         self.assertNotEqual(result.returncode, 0)

@@ -30,7 +30,7 @@
       "required": ["selection", "families"],
       "properties": {
         "selection": { "enum": ["all", "subset"] },
-        "families": { "type": "array", "items": { "enum": ["arithmetic", "array-declaration", "arrow-function", "assignment-operator", "block-statement", "boolean-literal", "comparison-boundary", "conditional-expression", "equality-operator", "logical-operator", "method-expression", "object-literal", "optional-chaining", "string-literal", "unary-operator", "update-operator"] } }
+        "families": { "type": "array", "items": { "enum": ["arithmetic", "array-declaration", "arrow-function", "assignment-operator", "block-statement", "boolean-literal", "comparison-boundary", "conditional-expression", "equality-operator", "logical-operator", "method-expression", "object-literal", "optional-chaining", "regex", "string-literal", "unary-operator", "update-operator"] } }
       }
     },
     "resources": {
