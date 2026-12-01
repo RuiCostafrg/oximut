@@ -140,12 +140,12 @@ fn owned() -> Result<BTreeMap<u32, u64>, String> {
                     table.insert(pid, processes::mac::attributed(pid, &info));
                 }
                 Ok(None) => {}
-                // A process this user cannot signal is foreign. One it can
-                // signal but libproc will not describe may be ours: verification
-                // fails instead of reading it as exited.
+                // libproc refuses other users' and hardened system processes, which
+                // are foreign. One inside a group this run started may be ours:
+                // verification fails instead of reading it as exited.
                 Err(error)
                     if error.kind() == std::io::ErrorKind::PermissionDenied
-                        && unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 => {}
+                        && !processes::mac::in_owned_group(pid) => {}
                 Err(error) => {
                     return Err(format!(
                         "process identity unavailable for PID {pid}: {error}"

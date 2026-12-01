@@ -27,5 +27,7 @@ test('Vitest lifecycle agrees with fresh execution, selects exact IDs, reports c
   assert.equal(report.cancellation.termination.allReaped, true);
   assert.equal(report.deadline.outcome, 'timeout');
   assert.equal(report.deadline.termination.allReaped, true);
-  assert.equal(report.normalCleanup.cleanup.allReaped, true);
+  // macOS has no subreaper, so that probe is skipped there (see experiment.mjs).
+  if (process.platform !== 'darwin') assert.equal(report.normalCleanup.cleanup.allReaped, true);
+  else assert.ok(report.normalCleanup.skipped);
 });

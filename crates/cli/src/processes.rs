@@ -397,6 +397,17 @@ pub mod mac {
         }
     }
 
+    /// Whether `pid` sits in a process group this process started (by group ID
+    /// alone: for deciding whether an unreadable process could be ours, not for
+    /// attribution). `getpgid` answers for any process, readable or not.
+    pub fn in_owned_group(pid: u32) -> bool {
+        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+        group > 0
+            && GROUPS
+                .lock()
+                .is_ok_and(|groups| groups.contains_key(&(group as u32)))
+    }
+
     /// Who adopts an orphan of `pgid`, which started at `start`: the group's
     /// leader while it is alive (the nearest "subreaper" on Linux), otherwise
     /// this process. `None` when the group is not one this process started: the
