@@ -125,10 +125,14 @@ fn owned() -> Result<BTreeMap<u32, u64>, String> {
             let mut attempts = 0;
             let info = loop {
                 match processes::mac::bsd_info(pid) {
+                    // Most unreadable processes are foreign system daemons: skip
+                    // them at once. Only one in a group this run started is worth
+                    // a retry (it may be caught mid-exec), and else fails.
                     Err(error)
-                        if error.kind() == std::io::ErrorKind::PermissionDenied && attempts < 3 =>
+                        if error.kind() == std::io::ErrorKind::PermissionDenied
+                            && processes::mac::in_owned_group(pid)
+                            && attempts < 3 =>
                     {
-                        // A process caught mid-exec is briefly unreadable.
                         attempts += 1;
                         std::thread::sleep(Duration::from_millis(1));
                     }
@@ -140,9 +144,6 @@ fn owned() -> Result<BTreeMap<u32, u64>, String> {
                     table.insert(pid, processes::mac::attributed(pid, &info));
                 }
                 Ok(None) => {}
-                // libproc refuses other users' and hardened system processes, which
-                // are foreign. One inside a group this run started may be ours:
-                // verification fails instead of reading it as exited.
                 Err(error)
                     if error.kind() == std::io::ErrorKind::PermissionDenied
                         && !processes::mac::in_owned_group(pid) => {}

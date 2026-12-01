@@ -501,6 +501,9 @@ pub mod mac {
     pub fn identity(pid: u32) -> Result<Option<(u32, u64)>, String> {
         match bsd_info(pid) {
             Ok(info) => Ok(info.as_ref().map(|info| attributed(pid, info))),
+            // Best-effort callers (broad discovery, signalling checks) skip an
+            // unreadable process; strict verification calls `bsd_info` itself.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(None),
             Err(error) => Err(format!(
                 "process identity unavailable for PID {pid}: {error}"
             )),
