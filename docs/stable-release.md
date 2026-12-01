@@ -1,8 +1,8 @@
 # Stable release
 
-The stable distribution (1.0.0 and its 1.0.x patch releases) targets
-Ubuntu 24.04 x86-64. From the first release that ships per-platform assets, it
-also targets Ubuntu 24.04 arm64 and macOS 15 on Apple silicon (arm64); macOS on
+The stable distribution (1.0.0 and later) targets Ubuntu 24.04 x86-64.
+Starting with 1.1.0, the first release that ships per-platform assets, it also
+targets Ubuntu 24.04 arm64 and macOS 15 on Apple silicon (arm64); macOS on
 Intel and Windows are not released. The [compatibility contract](compatibility.md)
 defines the pinned prerequisites.
 Review the [release checklist](maintenance.md) against the final revision.
@@ -13,7 +13,7 @@ Review the [release checklist](maintenance.md) against the final revision.
 2. Run correctness CI and Outcome parity on the exact `main` commit. Run the
    Stable release workflow manually on that commit to validate the candidate
    archive and installed prefix. Record the run URLs and results before tagging.
-3. Push the annotated `vX.Y.Z` tag (for 1.0.1, `v1.0.1`) for the reviewed commit. The tag workflow
+3. Push the annotated `vX.Y.Z` tag (for 1.1.0, `v1.1.0`) for the reviewed commit. The tag workflow
    confirms the matching green runs on `main` and builds the source archive
    once. A matrix of native runners then validates that same archive:
    `ubuntu-24.04` (linux-x64), `ubuntu-24.04-arm` (linux-arm64) and `macos-15`
