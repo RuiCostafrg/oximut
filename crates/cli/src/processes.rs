@@ -403,32 +403,21 @@ pub mod mac {
     /// `Ok(None)` when the process is gone. A zombie is still reported: like a
     /// Linux `/proc/<pid>/stat`, it stays readable until its parent reaps it.
     ///
-    /// libproc answers EPERM for a process that is mid-exec or hardened against
-    /// inspection; it is retried briefly and then reported like an exited
-    /// process, as `kill(2)` could not signal it either.
+    /// libproc answers EPERM for processes it will not describe (other users'
+    /// hardened system processes, or one mid-exec); those are reported like an
+    /// exited process rather than failing every scan of the host.
     pub fn bsd_info(pid: u32) -> std::io::Result<Option<Bsd>> {
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let mut got = 0;
-        for attempt in 0..4 {
-            got = unsafe {
-                libc::proc_pidinfo(
-                    pid as libc::c_int,
-                    libc::PROC_PIDTBSDINFO,
-                    0,
-                    (&mut info as *mut libc::proc_bsdinfo).cast::<c_void>(),
-                    size,
-                )
-            };
-            let denied =
-                got <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-            if !denied {
-                break;
-            }
-            if attempt < 3 {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-        }
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast::<c_void>(),
+                size,
+            )
+        };
         if got <= 0 {
             let error = std::io::Error::last_os_error();
             return match error.raw_os_error() {

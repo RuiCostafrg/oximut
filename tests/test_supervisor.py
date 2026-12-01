@@ -548,21 +548,24 @@ class DarwinSubstitutions(unittest.TestCase):
 
     def test_an_orphan_in_the_owned_group_is_adopted_by_the_supervisor(self):
         me = supervisor.os.getpid()
-        rows = ('  500     %d   500 S    Mon Dec  1 00:00:00 2026\n'
-                '  501       1   500 S    Mon Dec  1 00:00:01 2026\n'
-                '  502       1   777 S    Mon Dec  1 00:00:02 2026\n'
-                '  503     501   500 Z    Mon Dec  1 00:00:03 2026\n') % me
-        with patch.object(supervisor, '_ps_rows', return_value=(rows, 999)):
+        rows = [(500, me, 500, 'S', '1.000000'),
+                (501, 1, 500, 'S', '2.000000'),
+                (502, 1, 777, 'S', '3.000000'),
+                (503, 501, 500, 'Z', '4.000000')]
+        with patch.object(supervisor, 'darwin_rows', return_value=rows):
             table = supervisor.snapshot()
         self.assertEqual(table[501][0], me)   # orphan inside the owned group
         self.assertEqual(table[502][0], 1)    # outside it: not ours
-        self.assertEqual(table[503], (501, 'Mon Dec 1 00:00:03 2026', 'Z'))
+        self.assertEqual(table[503], (501, '4.000000', 'Z'))
         self.assertEqual(sorted(supervisor.descendants(table, me)), [500, 501, 503])
 
-    def test_the_probe_itself_is_not_listed(self):
-        rows = '  999  %d   999 S    Mon Dec  1 00:00:00 2026\n' % supervisor.os.getpid()
-        with patch.object(supervisor, '_ps_rows', return_value=(rows, 999)):
-            self.assertEqual(supervisor.snapshot(), {})
+    def test_libproc_reads_this_process_without_a_helper_process(self):
+        if sys.platform != 'darwin':
+            self.skipTest('libproc is macOS only')
+        row = supervisor._darwin_row(supervisor.os.getpid())
+        self.assertEqual(row[0], supervisor.os.getpid())
+        self.assertEqual(row[1], supervisor.os.getppid())
+        self.assertIn(row[0], [item[0] for item in supervisor.darwin_rows()])
 
     def test_a_signal_follows_an_identity_re_read_and_never_a_stale_identity(self):
         with (patch.object(supervisor, 'process_identity',

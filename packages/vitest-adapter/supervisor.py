@@ -23,31 +23,79 @@ DARWIN = sys.platform == 'darwin'
 owned_group = None
 
 
-def _ps(*args):
-    return _ps_rows(*args)[0]
+class _ProcBsdInfo(ctypes.Structure):
+    """libproc `struct proc_bsdinfo` (136 bytes), PROC_PIDTBSDINFO."""
+    _fields_ = [
+        ('pbi_flags', ctypes.c_uint32), ('pbi_status', ctypes.c_uint32),
+        ('pbi_xstatus', ctypes.c_uint32), ('pbi_pid', ctypes.c_uint32),
+        ('pbi_ppid', ctypes.c_uint32), ('pbi_uid', ctypes.c_uint32),
+        ('pbi_gid', ctypes.c_uint32), ('pbi_ruid', ctypes.c_uint32),
+        ('pbi_rgid', ctypes.c_uint32), ('pbi_svuid', ctypes.c_uint32),
+        ('pbi_svgid', ctypes.c_uint32), ('rfu_1', ctypes.c_uint32),
+        ('pbi_comm', ctypes.c_char * 16), ('pbi_name', ctypes.c_char * 32),
+        ('pbi_nfiles', ctypes.c_uint32), ('pbi_pgid', ctypes.c_uint32),
+        ('pbi_pjobc', ctypes.c_uint32), ('e_tdev', ctypes.c_uint32),
+        ('e_tpgid', ctypes.c_uint32), ('pbi_nice', ctypes.c_int32),
+        ('pbi_start_tvsec', ctypes.c_uint64), ('pbi_start_tvusec', ctypes.c_uint64),
+    ]
 
 
-def _ps_rows(*args):
-    """`ps` output and the PID of the probe itself, which a snapshot must not list."""
-    probe = subprocess.Popen(['ps', *args], stdout=subprocess.PIPE, text=True)
-    return probe.communicate()[0], probe.pid
+_PROC_PIDTBSDINFO = 3
+_SZOMB = 5
+_libproc = None
 
 
-def _darwin_row(fields):
-    """pid, ppid, pgid, state, start time (lstart words) from one `ps` row."""
-    pid, ppid, pgid, state = fields[:4]
-    ppid = int(ppid)
-    if ppid <= 1 and owned_group is not None and int(pgid) == owned_group:
-        ppid = os.getpid()  # An orphan in our group: adopt it, as a subreaper would.
-    return int(pid), (ppid, ' '.join(fields[4:]), state[0])
+def _proc():
+    """libproc, loaded lazily: reading it spawns no helper process (a `ps` child
+    would itself show up as a descendant of this supervisor)."""
+    global _libproc
+    if _libproc is None:
+        _libproc = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    return _libproc
+
+
+def _darwin_row(pid):
+    """(pid, ppid, pgid, state letter, start stamp) of one process, or None when gone."""
+    info = _ProcBsdInfo()
+    got = _proc().proc_pidinfo(ctypes.c_int(pid), ctypes.c_int(_PROC_PIDTBSDINFO),
+                               ctypes.c_uint64(0), ctypes.byref(info),
+                               ctypes.c_int(ctypes.sizeof(info)))
+    if got != ctypes.sizeof(info):
+        return None
+    return (pid, info.pbi_ppid, info.pbi_pgid, 'Z' if info.pbi_status == _SZOMB else 'S',
+            f'{info.pbi_start_tvsec}.{info.pbi_start_tvusec:06d}')
+
+
+def darwin_rows():
+    """Every process as `_darwin_row` tuples."""
+    lib = _proc()
+    capacity = 2048
+    while True:
+        pids = (ctypes.c_int * capacity)()
+        count = lib.proc_listallpids(pids, ctypes.c_int(ctypes.sizeof(pids)))
+        if count < 0:
+            raise OSError(ctypes.get_errno(), 'proc_listallpids failed')
+        if count < capacity:
+            break
+        capacity *= 2
+    rows = (_darwin_row(pid) for pid in pids[:count] if pid > 0)
+    return [row for row in rows if row is not None]
+
+
+def _adopted(row):
+    """Identity of a row; an orphan in the owned group is adopted as a subreaper would."""
+    _, ppid, pgid, state, stamp = row
+    if ppid <= 1 and owned_group is not None and pgid == owned_group:
+        ppid = os.getpid()
+    return ppid, stamp, state
 
 
 def process_identity(pid):
     if DARWIN:
-        rows = _ps('-o', 'pid=,ppid=,pgid=,state=,lstart=', '-p', str(pid)).splitlines()
-        if not rows:
+        row = _darwin_row(pid)
+        if row is None:
             raise ProcessLookupError(pid)
-        return _darwin_row(rows[0].split())[1]
+        return _adopted(row)
     with open(f'/proc/{pid}/stat', encoding='utf8') as stream:
         text = stream.read()
     fields = text[text.rfind(')') + 2:].split()
@@ -142,14 +190,9 @@ def snapshot(deadline=None):
     check_deadline(deadline)
     result = {}
     if DARWIN:
-        text, probe_pid = _ps_rows('-ax', '-o', 'pid=,ppid=,pgid=,state=,lstart=')
-        for row in text.splitlines():
+        for row in darwin_rows():
             check_deadline(deadline)
-            fields = row.split()
-            if len(fields) >= 5:
-                pid, identity = _darwin_row(fields)
-                if pid != probe_pid:
-                    result[pid] = identity
+            result[row[0]] = _adopted(row)
         check_deadline(deadline)
         return result
     for item in os.listdir('/proc'):
