@@ -784,12 +784,14 @@ impl Controller {
     }
 
     /// Graceful close, falling back to verified cleanup. Either way, success
-    /// requires an empty owned tree afterwards; `Ok(false)` reports that the
-    /// controller had to be killed (it did not close gracefully).
-    fn close(mut self) -> Result<bool, String> {
-        let deadline = Instant::now() + Duration::from_millis(CLOSE_MS);
+    /// requires an empty owned tree afterwards; `Ok(Some(why))` reports that the
+    /// controller had to be killed (it did not close gracefully) and why.
+    fn close(mut self) -> Result<Option<String>, String> {
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(CLOSE_MS);
         let graceful = match self.request("close", &serde_json::json!({}), deadline) {
             Ok(Reply::Result(_)) => {
+                let replied = started.elapsed();
                 let _ = self.channel.shutdown(std::net::Shutdown::Both);
                 let exit_by = Instant::now() + Duration::from_millis(EXIT_MS);
                 let exited = wait::child_exit(&mut self.child, exit_by)
@@ -797,9 +799,16 @@ impl Controller {
                     .flatten()
                     .is_some();
                 self.reaped |= exited;
-                exited
+                (!exited).then(|| {
+                    format!(
+                        "no exit within {EXIT_MS} ms of the close reply, which took {} ms",
+                        replied.as_millis()
+                    )
+                })
             }
-            _ => false,
+            Ok(Reply::Error(error)) => Some(format!("close was refused: {error}")),
+            Err(Wait::Deadline) => Some(format!("no close reply within {CLOSE_MS} ms")),
+            Err(Wait::Failed(error)) => Some(format!("close failed: {error}")),
         };
         self.terminate().map(|()| graceful)
     }
@@ -876,9 +885,9 @@ impl Coordinator {
     }
 
     /// Retires the controller. Only a failed verified cleanup is an error
-    /// (and poisons the slot); `Ok(false)` means it had to be killed.
-    fn close(&mut self) -> Result<bool, String> {
-        let closed = self.controller.take().map_or(Ok(true), Controller::close);
+    /// (and poisons the slot); `Ok(Some(why))` means it had to be killed.
+    fn close(&mut self) -> Result<Option<String>, String> {
+        let closed = self.controller.take().map_or(Ok(None), Controller::close);
         if let Err(error) = &closed {
             self.poisoned.get_or_insert_with(|| error.clone());
         }
@@ -1220,10 +1229,12 @@ impl Coordinator {
     /// Final shutdown: close the controller and prove the slot owns nothing.
     pub fn finish(&mut self) -> Result<(), String> {
         // A controller that must be killed at shutdown invalidates evidence.
-        let closed = self.close().and_then(|graceful| {
-            graceful
-                .then_some(())
-                .ok_or_else(|| "Controller did not close; owned processes reaped".to_string())
+        let closed = self.close().and_then(|killed| {
+            killed.map_or(Ok(()), |why| {
+                Err(format!(
+                    "Controller did not close ({why}); owned processes reaped"
+                ))
+            })
         });
         let deadline = Instant::now() + Duration::from_millis(CLEANUP_MS);
         loop {
