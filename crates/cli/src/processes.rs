@@ -294,17 +294,86 @@ impl ProcessTable {
 /// Linux gives each owner (the CLI and every slot) `PR_SET_CHILD_SUBREAPER`, so
 /// any process orphaned below it is re-parented to it and stays reachable by
 /// walking parent links. macOS has no such facility: an orphan is re-parented to
-/// launchd (PID 1). The owner starts each child it supervises in a new process
-/// group (`process_group(0)`) and registers that group with [`register_group`];
-/// [`identity`] then reports an orphan that still sits in a registered group as a
-/// child of the registering process, which restores the adoption semantics the
-/// ownership scans rely on. A process that leaves its group (`setsid`/`setpgid`)
-/// after being orphaned escapes this emulation, which Linux's subreaper catches.
+/// launchd (PID 1). [`identity`] therefore reports an orphan (parent 1) as a child
+/// of this process when it is recognisably ours, which restores the adoption
+/// semantics the ownership scans rely on:
+///
+/// - it sits in a process group this process started (children are spawned with
+///   `process_group(0)` and registered through [`register_group`]), or
+/// - its environment carries `OXIMUT_OWNER_TAG`, which `main` sets once and every
+///   descendant inherits, so even a `setsid` daemon is attributed. A process that
+///   both leaves its group and starts with an environment that drops the tag
+///   escapes, which Linux's subreaper would still catch.
 #[cfg(target_os = "macos")]
 pub mod mac {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashMap};
     use std::ffi::c_void;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
+
+    /// Environment variable marking everything one Oximut run started.
+    pub const OWNER_TAG: &str = "OXIMUT_OWNER_TAG";
+
+    /// The `NAME=value` entry a descendant's environment must carry.
+    fn owner_entry() -> Option<&'static [u8]> {
+        static ENTRY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+        ENTRY
+            .get_or_init(|| {
+                let value = std::env::var(OWNER_TAG)
+                    .ok()
+                    .filter(|value| !value.is_empty())?;
+                let mut entry = vec![0u8];
+                entry.extend_from_slice(format!("{OWNER_TAG}={value}").as_bytes());
+                entry.push(0);
+                Some(entry)
+            })
+            .as_deref()
+    }
+
+    /// A process's environment is fixed at exec, so one read per generation.
+    static TAGGED: Mutex<Option<HashMap<(u32, u64), bool>>> = Mutex::new(None);
+
+    /// Whether the process carries this run's owner tag in its environment
+    /// (`KERN_PROCARGS2`: only readable for the same user, otherwise no).
+    fn carries_tag(pid: u32, start: u64) -> bool {
+        let Some(entry) = owner_entry() else {
+            return false;
+        };
+        if let Ok(mut cache) = TAGGED.lock()
+            && let Some(known) = cache.get_or_insert_default().get(&(pid, start))
+        {
+            return *known;
+        }
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+        let mut buffer = vec![0u8; 1 << 20];
+        let mut size = buffer.len();
+        let status = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                3,
+                buffer.as_mut_ptr().cast::<c_void>(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let found = status == 0
+            && buffer[..size]
+                .windows(entry.len())
+                .any(|window| window == entry);
+        // A failed read (the process exited, or is not ours) is not cached: the
+        // answer for a live process of this user does not change, but a PID that
+        // was mid-exec can.
+        if status == 0
+            && let Ok(mut cache) = TAGGED.lock()
+        {
+            let cache = cache.get_or_insert_default();
+            if cache.len() > 100_000 {
+                cache.clear();
+            }
+            cache.insert((pid, start), found);
+        }
+        found
+    }
 
     static GROUPS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
 
@@ -328,22 +397,37 @@ pub mod mac {
 
     /// `Ok(None)` when the process is gone. A zombie is still reported: like a
     /// Linux `/proc/<pid>/stat`, it stays readable until its parent reaps it.
+    ///
+    /// libproc answers EPERM for a process that is mid-exec or hardened against
+    /// inspection; it is retried briefly and then reported like an exited
+    /// process, as `kill(2)` could not signal it either.
     pub fn bsd_info(pid: u32) -> std::io::Result<Option<Bsd>> {
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let got = unsafe {
-            libc::proc_pidinfo(
-                pid as libc::c_int,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&mut info as *mut libc::proc_bsdinfo).cast::<c_void>(),
-                size,
-            )
-        };
+        let mut got = 0;
+        for attempt in 0..4 {
+            got = unsafe {
+                libc::proc_pidinfo(
+                    pid as libc::c_int,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    (&mut info as *mut libc::proc_bsdinfo).cast::<c_void>(),
+                    size,
+                )
+            };
+            let denied =
+                got <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+            if !denied {
+                break;
+            }
+            if attempt < 3 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
         if got <= 0 {
             let error = std::io::Error::last_os_error();
             return match error.raw_os_error() {
-                Some(0) | Some(libc::ESRCH) | None => Ok(None),
+                Some(0) | Some(libc::ESRCH) | Some(libc::EPERM) | None => Ok(None),
                 _ => Err(error),
             };
         }
@@ -363,10 +447,11 @@ pub mod mac {
         }))
     }
 
-    /// `(parent, start)`, where an orphan inside an owned process group is
-    /// attributed to this process, as a subreaper would adopt it.
-    pub fn attributed(info: &Bsd) -> (u32, u64) {
-        let adopted = info.ppid <= 1 && owns_group(info.pgid);
+    /// `(parent, start)`, where an orphan that is recognisably ours (in an owned
+    /// process group, or carrying the owner tag) is attributed to this process, as
+    /// a subreaper would adopt it.
+    pub fn attributed(pid: u32, info: &Bsd) -> (u32, u64) {
+        let adopted = info.ppid <= 1 && (owns_group(info.pgid) || carries_tag(pid, info.start));
         (
             if adopted {
                 std::process::id()
@@ -379,7 +464,7 @@ pub mod mac {
 
     pub fn identity(pid: u32) -> Result<Option<(u32, u64)>, String> {
         match bsd_info(pid) {
-            Ok(info) => Ok(info.as_ref().map(attributed)),
+            Ok(info) => Ok(info.as_ref().map(|info| attributed(pid, info))),
             Err(error) => Err(format!(
                 "process identity unavailable for PID {pid}: {error}"
             )),
@@ -430,8 +515,9 @@ pub mod mac {
         }
         let error = std::io::Error::last_os_error();
         match error.raw_os_error() {
-            // An exited process, or a zombie, which has no task left to measure.
-            Some(0) | Some(libc::ESRCH) | None => Ok(None),
+            // An exited process, a zombie (no task left to measure), or one libproc
+            // refuses to inspect (EPERM, as in `bsd_info`): nothing to charge.
+            Some(0) | Some(libc::ESRCH) | Some(libc::EPERM) | None => Ok(None),
             _ if got > 0 => Err(format!("short proc_taskinfo for PID {pid}")),
             _ => Err(format!("RSS accounting unavailable for PID {pid}: {error}")),
         }

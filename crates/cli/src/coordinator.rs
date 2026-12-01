@@ -124,7 +124,7 @@ fn owned() -> Result<BTreeMap<u32, u64>, String> {
         for pid in pids {
             match processes::mac::bsd_info(pid) {
                 Ok(Some(info)) => {
-                    table.insert(pid, processes::mac::attributed(&info));
+                    table.insert(pid, processes::mac::attributed(pid, &info));
                 }
                 Ok(None) => {}
                 // Foreign processes can be unreadable; owned ones are not.

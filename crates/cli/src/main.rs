@@ -2122,6 +2122,21 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
 }
 
 fn main() -> ExitCode {
+    // macOS: mark everything this run starts, so orphans stay attributable
+    // without a subreaper (see `processes::mac`). A slot inherits its run's tag.
+    #[cfg(target_os = "macos")]
+    if env::var_os(processes::mac::OWNER_TAG).is_none() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        // SAFETY: first statement of main; no other thread exists yet.
+        unsafe {
+            env::set_var(
+                processes::mac::OWNER_TAG,
+                format!("{}-{nanos}", std::process::id()),
+            );
+        }
+    }
     if env::args().nth(1).as_deref() == Some("--internal-worker") {
         return match scheduler::worker_main() {
             Ok(()) => ExitCode::SUCCESS,
