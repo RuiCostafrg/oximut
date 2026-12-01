@@ -1,4 +1,4 @@
-# Zygote workers (Linux)
+# Zygote workers (Linux and macOS)
 
 With `--execution fresh` every mutant runs in a fresh Vitest worker process that
 starts from scratch: it forks, imports Vitest and runs the tests. Persistent
@@ -6,6 +6,25 @@ execution is the default, and on Linux persistent runs use the zygote by default
 the controller instead keeps **one warm Node process** (the zygote) that
 has already imported what a worker needs, and `fork()`s each mutant worker from
 it. Every mutant still runs in its own process; only the start-up cost goes away.
+
+## macOS
+
+The addon builds on macOS (`scripts/build-zygote-addon.py` uses `clang -bundle
+-undefined dynamic_lookup`, with no glibc check) and the zygote, precollected
+templates and rolling lanes are on by default there too, with the same opt-outs.
+The two Linux-specific repairs in `zygote-fork.c` (re-enabling V8's
+`MADV_DONTFORK` heap mappings, and re-initialising the glibc condition variable
+that idle V8 worker threads sleep on) are compiled out on macOS, which has neither
+`/proc` nor that glibc layout: `fork()` is followed only by `uv_loop_fork`, and the
+tests below pass without them. For the same reason the Linux check that no V8 worker
+thread is mid-task (`fork` returning `-2`) does not exist there.
+
+Evidence: the zygote, precollect and rolling-lane adapter tests and the M1-M5
+acceptance suite run against the macOS addon on a `macos-15` arm64 runner in CI.
+This is fixture evidence, not a soak test: a fork from a multi-threaded process is
+only as safe as the state the other threads leave behind, and the timeout watchdog
+(which reruns a stalled lane on a normal worker) is the safety net. Opt out with
+`--no-zygote` if you see a hang.
 
 ## Measured effect
 
@@ -17,7 +36,7 @@ the benchmark on your own project before relying on it.
 
 ## Requirements
 
-- Linux with glibc (musl/Alpine, macOS and Windows use normal workers).
+- Linux with glibc, or macOS (musl/Alpine and Windows use normal workers). See [macOS](#macos).
 - A C compiler at install time. The installer builds the addon
   (`packages/vitest-adapter/native/zygote-fork.c`, via
   `scripts/build-zygote-addon.py`) and prints a skip notice when it cannot; the
@@ -37,7 +56,7 @@ naming both is an error.
 | --- | --- | --- | --- |
 | Persistent execution | on | `--execution fresh` | none (fresh is the CI reference) |
 | Test selection | on, per test | `--no-test-selection`; `--test-selection-granularity file` keeps whole files | none |
-| Zygote | auto | `--no-zygote` | Linux, persistent, `--isolation fresh-process`, reference adapter |
+| Zygote | auto | `--no-zygote` | Linux or macOS, persistent, `--isolation fresh-process`, reference adapter |
 | Zygote precollect | auto | `--no-zygote-precollect` | zygote on, test selection on, shared controller (two or more workers) |
 | Rolling lanes | auto | `--no-rolling-lanes` | shared controller (persistent, two or more workers, no `--no-shared-controller`) |
 

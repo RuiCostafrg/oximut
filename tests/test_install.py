@@ -286,7 +286,7 @@ class PhaseSupervision(unittest.TestCase):
                 try:
                     # A dead orphan may remain a zombie until the host reaps it.
                     state = child_stat.read_text().rsplit(") ", 1)[1].split()[0]
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):  # ESRCH while it exits
                     break
                 if state == "Z":
                     break
