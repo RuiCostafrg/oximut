@@ -79,7 +79,7 @@ graph. The source builder does not download or check these toolchains.
 ```sh
 tar -xzf oximut-1.0.0-rc.3-source.tar.gz
 cd oximut-1.0.0-rc.3
-sha256sum -c SOURCE-DISTRIBUTION/SHA256SUMS
+sha256sum -c SOURCE-DISTRIBUTION/SHA256SUMS            # macOS: shasum -a 256 -c SOURCE-DISTRIBUTION/SHA256SUMS
 python3 scripts/install-source.py --prefix "$HOME/oximut-rc3"
 python3 scripts/smoke-install.py --prefix "$HOME/oximut-rc3"          # add --require-zygote on glibc Linux
 ```
