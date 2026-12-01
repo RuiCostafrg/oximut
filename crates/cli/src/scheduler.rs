@@ -185,6 +185,7 @@ fn spawn_with_channel(command: &mut Command) -> Result<(std::process::Child, Uni
     let child = command
         .spawn()
         .map_err(|e| format!("could not start scheduler worker: {e}"))?;
+    crate::processes::register_group(child.id());
     drop(theirs);
     ours.set_nonblocking(true)
         .map_err(|e| format!("scheduler channel: {e}"))?;
@@ -1324,8 +1325,8 @@ impl<'a> Scheduler<'a> {
                     .push("global subreaper cleanup left descendants after deadline".into());
                 break;
             }
-            wait::any_exit(
-                remaining.keys().copied(),
+            wait::any_exit_owned(
+                remaining.iter().map(|(&pid, &start)| (pid, start)),
                 deadline,
                 Duration::from_millis(5),
                 true,

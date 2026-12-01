@@ -86,7 +86,7 @@ class ActionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="oximut action tests ")
         self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name)
+        self.base = Path(temporary.name).resolve()  # macOS: /var -> /private/var
         self.workspace = self.base / "project"
         self.temp = self.base / "runner temp"
         self.assets = self.base / "assets"

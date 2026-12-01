@@ -7,6 +7,8 @@
 //! controller, retirement after timeouts and infrastructure errors, post-job
 //! leak detection from fresh broad discovery, and identity-verified cleanup
 //! (pidfd) that must prove every owned process exited and was reaped.
+// Linux-only parsers (stat/smaps/Pss) are unused on macOS; they stay unit-tested.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 use super::*;
 use sha2::{Digest, Sha256};
 use std::os::fd::AsRawFd;
@@ -43,6 +45,7 @@ pub fn native_worker(adapter: &Path) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------
 // Identity-verified signalling.
 
+#[cfg(not(target_os = "macos"))]
 use wait::pidfd_open;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -62,7 +65,16 @@ fn pidfd_signal(fd: &std::os::fd::OwnedFd, signal: libc::c_int) -> std::io::Resu
     Ok(())
 }
 
+/// macOS has no pidfd: identity-bound signalling degrades to an identity re-read
+/// immediately before `kill(2)`, which leaves only the window between those two
+/// calls in which the PID could be reused.
+#[cfg(target_os = "macos")]
+fn probe_pidfd() -> Result<(), String> {
+    Ok(())
+}
+
 /// Both syscalls can be denied independently (e.g. by seccomp); test each.
+#[cfg(not(target_os = "macos"))]
 fn probe_pidfd() -> Result<(), String> {
     let fd = pidfd_open(std::process::id())
         .map_err(|error| format!("pidfd identity-bound signalling unavailable: {error}"))?;
@@ -73,6 +85,20 @@ fn probe_pidfd() -> Result<(), String> {
 /// Signal only the generation pinned before its identity was re-read. A
 /// numeric kill after an identity check can hit a reused PID; a pidfd opened
 /// first pins the generation, and a signal after its exit fails with ESRCH.
+#[cfg(target_os = "macos")]
+fn signal_verified(pid: u32, start: u64) {
+    if processes::identity(pid)
+        .ok()
+        .flatten()
+        .is_some_and(|(_, current)| current == start)
+    {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn signal_verified(pid: u32, start: u64) {
     let Ok(fd) = pidfd_open(pid) else {
         return; // Gone, or unverifiable: never fall back to kill(2).
@@ -90,6 +116,53 @@ fn signal_verified(pid: u32, start: u64) {
 /// as a subreaper it adopts every orphan, so this is the complete owned set.
 /// Strict: an unreadable process table is a verification failure, never an
 /// empty (clean-looking) tree.
+#[cfg(target_os = "macos")]
+fn owned() -> Result<BTreeMap<u32, u64>, String> {
+    let discover = || {
+        let pids = processes::mac::list_pids().map_err(|error| error.to_string())?;
+        let mut table = BTreeMap::new();
+        for pid in pids {
+            let mut attempts = 0;
+            let info = loop {
+                match processes::mac::bsd_info(pid) {
+                    // Most unreadable processes are foreign system daemons: skip
+                    // them at once. Only one in a group this run started is worth
+                    // a retry (it may be caught mid-exec), and else fails.
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::PermissionDenied
+                            && processes::mac::in_owned_group(pid)
+                            && attempts < 3 =>
+                    {
+                        attempts += 1;
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    other => break other,
+                }
+            };
+            match info {
+                Ok(Some(info)) => {
+                    table.insert(pid, processes::mac::attributed(pid, &info));
+                }
+                Ok(None) => {}
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::PermissionDenied
+                        && !processes::mac::in_owned_group(pid) => {}
+                Err(error) => {
+                    return Err(format!(
+                        "process identity unavailable for PID {pid}: {error}"
+                    ));
+                }
+            }
+        }
+        processes::ProcessTable::collect(table.keys().map(|&pid| Ok(Some(pid))), |pid| {
+            Ok(table.get(&pid).copied())
+        })
+        .map(|table| table.descendants(std::process::id()))
+    };
+    discover().map_err(|error| format!("owned-process verification unavailable: {error}"))
+}
+
+#[cfg(not(target_os = "macos"))]
 fn owned() -> Result<BTreeMap<u32, u64>, String> {
     let discover = || {
         let entries = fs::read_dir("/proc").map_err(|error| error.to_string())?;
@@ -532,6 +605,7 @@ impl Controller {
         let mut child = command
             .spawn()
             .map_err(|e| format!("could not start Vitest controller: {e}"))?;
+        processes::register_group(child.id());
         drop(theirs);
         ours.set_nonblocking(true)
             .map_err(|e| format!("controller channel: {e}"))?;
@@ -700,8 +774,8 @@ impl Controller {
                 ));
             }
             // Orphans become this subreaper's children: reaped at the top.
-            wait::any_exit(
-                remaining.keys().copied(),
+            wait::any_exit_owned(
+                remaining.iter().map(|(&pid, &start)| (pid, start)),
                 deadline,
                 Duration::from_millis(5),
                 true,
@@ -869,15 +943,14 @@ impl Coordinator {
         // (the controller) reaps them, so this slot never reaps here.
         let grace = (Instant::now() + Duration::from_millis(EXIT_GRACE_MS)).min(deadline);
         loop {
-            let exiting: Vec<u32> = owned_hint()
+            let exiting: Vec<(u32, u64)> = owned_hint()
                 .into_iter()
                 .filter(|(pid, start)| baseline.get(pid) != Some(start))
-                .map(|(pid, _)| pid)
                 .collect();
             if exiting.is_empty() || Instant::now() >= grace {
                 break;
             }
-            wait::any_exit(exiting, grace, Duration::from_millis(2), false);
+            wait::any_exit_owned(exiting, grace, Duration::from_millis(2), false);
         }
         let unexpected = || -> Result<Vec<(u32, u64)>, Wait> {
             Ok(owned()
@@ -1170,8 +1243,8 @@ impl Coordinator {
             if Instant::now() >= deadline {
                 return Err("persistent adapter shutdown left owned descendants".into());
             }
-            wait::any_exit(
-                remaining.keys().copied(),
+            wait::any_exit_owned(
+                remaining.iter().map(|(&pid, &start)| (pid, start)),
                 deadline,
                 Duration::from_millis(5),
                 true,

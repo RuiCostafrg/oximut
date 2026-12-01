@@ -47,7 +47,8 @@ async function within(promise, ms, message) {
 /** A separate controller process owns Vitest; stdout/stderr never carry IPC. */
 export async function openController(options) {
   const openingStarted = performance.now();
-  if (process.platform !== 'linux') throw new Error('M0 deadline/process-tree verification requires Linux');
+  if (process.platform !== 'linux' && process.platform !== 'darwin')
+    throw new Error('M0 deadline/process-tree verification requires Linux or macOS');
   const temporary = await mkdtemp(join(tmpdir(), 'oximut-controller-'));
   const cleanupPath = join(temporary, 'cleanup.json');
   const child = fork(options.workerFile ?? controllerFile, [cleanupPath], {

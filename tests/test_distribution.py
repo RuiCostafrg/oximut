@@ -21,7 +21,7 @@ class SourceDistribution(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.base = Path(self.temporary.name)
+        self.base = Path(self.temporary.name).resolve()  # macOS: /var -> /private/var
         self.repo = self.base / "repo"
         self.repo.mkdir()
         paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")

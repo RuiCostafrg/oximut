@@ -11,7 +11,8 @@ const required = process.env.OXIMUT_REQUIRE_ZYGOTE_ADDON === '1';
 
 // The real addon: the existing build output, else build it with the repository script.
 function addonProblem() {
-  if (process.platform !== 'linux') return `zygote workers need Linux, not ${process.platform}`;
+  if (process.platform !== 'linux' && process.platform !== 'darwin')
+    return `zygote workers need Linux or macOS, not ${process.platform}`;
   if (!existsSync(builtAddon))
     spawnSync('python3', [join(repository, 'scripts/build-zygote-addon.py')], { stdio: 'ignore' });
   return existsSync(builtAddon) ? undefined : 'the zygote addon could not be built';
@@ -25,9 +26,14 @@ function zygoteTest(name, options, body) {
     await body(t);
   });
 }
-// Fake addons exercise failures without the real one, but still need Linux.
-function linuxTest(name, options, body) {
-  test(name, { ...options, skip: process.platform !== 'linux' && 'Linux only' }, body);
+// Fake addons exercise failures without the real one, but still need a supported
+// platform (Linux or macOS).
+function supportedTest(name, options, body) {
+  test(
+    name,
+    { ...options, skip: !['linux', 'darwin'].includes(process.platform) && 'Linux or macOS only' },
+    body,
+  );
 }
 
 const code = "export const enabled = process.env.OXIMUT_ACTIVE_MUTANT !== 'kill';";
@@ -218,7 +224,7 @@ zygoteTest('baseline workers stay stock under OXIMUT_ZYGOTE', { timeout: 120000 
   assert.equal(event.ppid, child.pid);
 });
 
-linuxTest(
+supportedTest(
   'a missing addon means normal workers, one log line and no helpers',
   {
     timeout: 240000,
@@ -268,7 +274,7 @@ function assertFellBack(result) {
   assert.equal(result.diagnostics.match(/zygote workers disabled/g).length, 1);
 }
 
-linuxTest(
+supportedTest(
   'a zygote killed before the first mutant fork falls back to real workers',
   {
     timeout: 240000,
@@ -299,7 +305,7 @@ module.exports = { ...real, fork() { if (${inZygote}) process.kill(process.pid, 
   },
 );
 
-linuxTest(
+supportedTest(
   'a zygote that never reports ready is killed and replaced by real workers',
   {
     timeout: 240000,

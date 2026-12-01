@@ -74,6 +74,212 @@ pub fn poll(items: &mut [libc::pollfd], until: Instant) -> std::io::Result<()> {
     Ok(())
 }
 
+/// macOS: the same contract through kqueue `EVFILT_PROC`/`NOTE_EXIT`, because it
+/// has no pidfd. Registering a process that already exited fails with ESRCH (or
+/// fires at once for a zombie); both are classified like the Linux pidfd cases:
+/// gone returns, a zombie wakes the wait only when it is ours to reap.
+///
+/// A kqueue watches a PID, not a process, so a PID reused between the caller's
+/// snapshot and `EV_ADD` would be watched in place of the original. Callers that
+/// hold a start time pass it through [`any_exit_owned`]; the generation is then
+/// checked on both sides of the registration.
+#[cfg(target_os = "macos")]
+fn watch_exit(
+    pids: impl IntoIterator<Item = (u32, Option<u64>)>,
+    until: Instant,
+    idle: Duration,
+    reaping_ours: bool,
+) {
+    use crate::processes::mac::bsd_info;
+    use std::os::fd::FromRawFd;
+    /// A watched PID, judged against the generation the caller saw.
+    enum State {
+        /// Gone, or reused by a different process.
+        Gone,
+        /// Present (possibly a zombie), with its real parent.
+        Present(u32),
+        Unknown,
+    }
+    fn state(pid: u32, expected: Option<u64>) -> State {
+        match bsd_info(pid) {
+            Ok(Some(info)) if expected.is_none_or(|start| start == info.start) => {
+                State::Present(info.ppid)
+            }
+            Ok(_) => State::Gone,
+            Err(_) => State::Unknown,
+        }
+    }
+    let idle_until = (Instant::now() + idle).min(until);
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        thread::sleep(remaining(idle_until));
+        return;
+    }
+    let queue = unsafe { OwnedFd::from_raw_fd(queue) };
+    let me = std::process::id();
+    // Zombies that another process must reap cannot signal anything new. The
+    // real parent decides: `identity` attributes an orphan to this process, which
+    // does not make it ours to reap.
+    let ours_to_reap = |pid: u32, expected: Option<u64>| {
+        reaping_ours
+            && match state(pid, expected) {
+                State::Present(parent) => parent == me,
+                State::Gone | State::Unknown => true,
+            }
+    };
+    let mut watched = std::collections::HashMap::new();
+    for (pid, expected) in pids {
+        match state(pid, expected) {
+            State::Gone => return,
+            State::Unknown => {
+                thread::sleep(remaining(idle_until));
+                return;
+            }
+            State::Present(_) => {}
+        }
+        let mut change: libc::kevent = unsafe { std::mem::zeroed() };
+        change.ident = pid as libc::uintptr_t;
+        change.filter = libc::EVFILT_PROC;
+        change.flags = libc::EV_ADD | libc::EV_ONESHOT;
+        change.fflags = libc::NOTE_EXIT;
+        let rc = unsafe {
+            libc::kevent(
+                queue.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        if rc < 0 {
+            match std::io::Error::last_os_error().raw_os_error() {
+                // Exited (or never existed): a zombie only counts when ours.
+                Some(libc::ESRCH) => {
+                    if matches!(state(pid, expected), State::Gone) || ours_to_reap(pid, expected) {
+                        return;
+                    }
+                }
+                _ => {
+                    thread::sleep(remaining(idle_until));
+                    return;
+                }
+            }
+        } else {
+            // The PID may have been reused before `EV_ADD`: the registration
+            // then watches the wrong process, so let the caller look again.
+            if expected.is_some() && !matches!(state(pid, expected), State::Present(_)) {
+                return;
+            }
+            watched.insert(pid, expected);
+        }
+    }
+    // Events already queued belong to processes that had exited by registration
+    // (zombies): drain and classify every one before blocking.
+    let mut events: [libc::kevent; 32] = unsafe { std::mem::zeroed() };
+    let zero = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    loop {
+        if watched.is_empty() {
+            thread::sleep(remaining(idle_until));
+            return;
+        }
+        let fired = unsafe {
+            libc::kevent(
+                queue.as_raw_fd(),
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as libc::c_int,
+                &zero,
+            )
+        };
+        if fired <= 0 {
+            break;
+        }
+        for event in &events[..fired as usize] {
+            let pid = event.ident as u32;
+            let Some(expected) = watched.remove(&pid) else {
+                continue;
+            };
+            if ours_to_reap(pid, expected) {
+                return;
+            }
+        }
+    }
+    let wait = remaining(until);
+    let timeout = libc::timespec {
+        tv_sec: wait.as_secs() as libc::time_t,
+        tv_nsec: wait.subsec_nanos() as libc::c_long,
+    };
+    // Whatever fires now is an exit of a process that was alive after the drain.
+    let rc = unsafe {
+        libc::kevent(
+            queue.as_raw_fd(),
+            std::ptr::null(),
+            0,
+            events.as_mut_ptr(),
+            1,
+            &timeout,
+        )
+    };
+    if rc < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+        thread::sleep(remaining(idle_until));
+    }
+}
+
+/// [`any_exit`] for processes known by `(pid, start)`: on macOS the wait is bound
+/// to that generation, so a PID reused by an unrelated process is not watched in
+/// its place. Linux behaves exactly as [`any_exit`].
+#[cfg(target_os = "macos")]
+pub fn any_exit_owned(
+    pids: impl IntoIterator<Item = (u32, u64)>,
+    until: Instant,
+    idle: Duration,
+    reaping_ours: bool,
+) {
+    watch_exit(
+        pids.into_iter().map(|(pid, start)| (pid, Some(start))),
+        until,
+        idle,
+        reaping_ours,
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn any_exit_owned(
+    pids: impl IntoIterator<Item = (u32, u64)>,
+    until: Instant,
+    idle: Duration,
+    reaping_ours: bool,
+) {
+    any_exit(
+        pids.into_iter().map(|(pid, _)| pid),
+        until,
+        idle,
+        reaping_ours,
+    );
+}
+
+/// Waits until one of `pids` exits, at most until `until`; see [`any_exit_owned`]
+/// for callers that know each process's start time.
+#[cfg(target_os = "macos")]
+pub fn any_exit(
+    pids: impl IntoIterator<Item = u32>,
+    until: Instant,
+    idle: Duration,
+    reaping_ours: bool,
+) {
+    watch_exit(
+        pids.into_iter().map(|pid| (pid, None)),
+        until,
+        idle,
+        reaping_ours,
+    );
+}
+
 /// Waits until one of `pids` exits, at most until `until`.
 ///
 /// Returns at once when a process is already gone. A process that has exited
@@ -83,6 +289,7 @@ pub fn poll(items: &mut [libc::pollfd], until: Instant) -> std::io::Result<()> {
 /// anything new, so when only such processes remain the wait lasts at most
 /// `idle`. Without pidfd support the wait also lasts at most `idle`, which is
 /// the fixed sleep this replaces.
+#[cfg(not(target_os = "macos"))]
 pub fn any_exit(
     pids: impl IntoIterator<Item = u32>,
     until: Instant,
