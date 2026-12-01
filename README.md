@@ -34,8 +34,8 @@ Use repeatable `--mutators` options to select a comma-separated union of declare
 families (`arithmetic`, `array-declaration`, `arrow-function`, `assignment-operator`,
 `block-statement`, `boolean-literal`, `comparison-boundary`, `conditional-expression`,
 `equality-operator`, `logical-operator`, `method-expression`, `object-literal`,
-`optional-chaining`, `string-literal`, `unary-operator`, `update-operator`; the
-operators of each, and what is not supported (regular expressions), are in
+`optional-chaining`, `regex`, `string-literal`, `unary-operator`, `update-operator`; the
+operators of each, and what is not supported, are in
 [compatibility.md](docs/compatibility.md#mutation-operators)).
 With no filter, all families remain enabled. A filtered report describes only the requested subset;
 excluded families are not reported as full-project mutation results. Family filters
