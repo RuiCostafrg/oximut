@@ -180,27 +180,7 @@ jobs:
             *) patterns="test_supervisor.py test_zygote_addon_build.py test_smoke_zygote.py test_action.py test_install.py test_distribution.py test_artifact_validation.py test_source_evidence.py test_source_release_metadata.py test_npm_packages.py test_candidate_sandbox.py" ;;
           esac
           status=0
-          export OXIMUT_TRACE_FINGERPRINT="$RUNNER_TEMP/fingerprint-trace.tsv"
           for pattern in $patterns; do
             python3 -m unittest discover -s tests -p "$pattern" -v || status=1
           done
-          if [ -f "$OXIMUT_TRACE_FINGERPRINT" ]; then
-            python3 - "$OXIMUT_TRACE_FINGERPRINT" <<'PY'
-          import collections, sys
-          runs = collections.defaultdict(lambda: collections.defaultdict(set))
-          for line in open(sys.argv[1]):
-              pid, phase, path = line.rstrip("\n").split("\t")
-              runs[pid][phase].add(path)
-          shown = 0
-          for pid, phases in runs.items():
-              if len(phases) < 2:
-                  continue
-              first, last = phases.get("prepare", set()), phases.get("pre-publication", set())
-              if first != last and shown < 6:
-                  shown += 1
-                  print("run", pid, "added:", sorted(last - first)[:10], "removed:", sorted(first - last)[:10])
-          sizes = collections.Counter("/".join(p.split("/")[:7]) for r in runs.values() for ph in r.values() for p in ph)
-          print("largest hashed prefixes:", sizes.most_common(6))
-          PY
-          fi
           exit $status

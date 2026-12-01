@@ -666,19 +666,6 @@ impl Tree<'_> {
             return Ok(());
         }
         part(&mut self.hash, path.as_os_str().as_encoded_bytes());
-        // TEMPORARY diagnostic (macOS bring-up).
-        if let Some(trace) = env::var_os("OXIMUT_TRACE_FINGERPRINT") {
-            use std::io::Write;
-            if let Ok(mut out) = fs::OpenOptions::new().append(true).create(true).open(trace) {
-                let _ = writeln!(
-                    out,
-                    "{}\t{}\t{}",
-                    std::process::id(),
-                    self.profile.phase,
-                    path.display()
-                );
-            }
-        }
         let metadata = match fs::symlink_metadata(path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1060,9 +1047,16 @@ fn hash_environment(
     environment: &std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
     declared: &[String],
 ) {
+    // The macOS per-run owner tag (see `processes::mac`) differs on every run and
+    // says nothing about the project's inputs.
+    let environment: std::collections::BTreeMap<_, _> = environment
+        .iter()
+        .filter(|(name, _)| name.as_encoded_bytes() != b"OXIMUT_OWNER_TAG")
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
     part(hash, b"inherited-environment");
     part(hash, &(environment.len() as u64).to_le_bytes());
-    for (name, value) in environment {
+    for (name, value) in &environment {
         part(hash, name.as_encoded_bytes());
         part(hash, value.as_encoded_bytes());
     }
