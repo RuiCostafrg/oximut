@@ -11,6 +11,9 @@ on:
       - scripts/source-release-metadata.py
       - scripts/check-source-evidence.py
       - scripts/release-homebrew.py
+      - scripts/release-assets.py
+      - scripts/release_platforms.py
+      - scripts/validate-source.py
       - scripts/npm-packages.py
       - scripts/setup-candidate-sandbox.sh
       - scripts/smoke-install.py
@@ -32,16 +35,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  qualify:
+  # The source archive is built once, so every platform validates the same bytes.
+  source:
     if: github.repository == 'RuiCostafrg/oximut'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       version: ${{ steps.revision.outputs.version }}
+      tree: ${{ steps.revision.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +73,64 @@ jobs:
             done
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the source archive
+        env:
+          VERSION: ${{ steps.revision.outputs.version }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/release-source"
+          python3 scripts/build-source.py --revision "$GITHUB_SHA" --version "$VERSION" --output-dir "$assets"
+          python3 scripts/source-release-metadata.py --revision "$GITHUB_SHA" \
+            --workflow-commit "$GITHUB_SHA" --version "$VERSION" --archive "$assets/oximut-$VERSION-source.tar.gz"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/release-source/*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: false
+
+  # Each platform installs the source archive once on its own native runner,
+  # relocates it, smokes it, and packages the validated prefix.
+  qualify:
+    needs: source
+    name: qualify (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            host: Linux-x86_64
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            host: Linux-aarch64
+          - platform: darwin-arm64
+            runner: macos-15
+            host: Darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the checked-out revision
+        env:
+          EXPECTED_TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -77,57 +140,151 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           toolchain: '1.96.0'
-      - name: Set up the native validation host
+      - name: Confirm the native host
+        env:
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: test "$(uname -s)-$(uname -m)" = "$EXPECTED_HOST"
+      - name: Set up the Linux validation sandbox
+        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          test "$(uname -s)-$(uname -m)" = Linux-x86_64
           bash scripts/setup-candidate-sandbox.sh
           OXIMUT_REQUIRE_SANDBOX=1 python3 -m unittest discover -s tests -p test_candidate_sandbox.py -v
-          npm ci --include=dev --ignore-scripts --no-audit --no-fund
-      - name: Build and qualify release assets
+      - name: Note the macOS validation boundary
+        if: runner.os == 'macOS'
+        run: |
+          echo "macOS has no bubblewrap or equivalent unprivileged sandbox, so this leg installs and smokes the candidate directly on the disposable runner. Its evidence records isolation unsandboxed-darwin-v1." >> "$GITHUB_STEP_SUMMARY"
+      - name: Install trusted validator dependencies
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.source.outputs.artifact }}
+          path: ${{ runner.temp }}/release-source
+          digest-mismatch: error
+      - name: Build and qualify the platform assets
         env:
-          VERSION: ${{ steps.revision.outputs.version }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/release-source"
+          assets="$RUNNER_TEMP/release-assets"
+          validation="$RUNNER_TEMP/release-validation"
+          archive="$source_dir/oximut-$VERSION-source.tar.gz"
+          tool="$GITHUB_WORKSPACE/scripts/release-assets.py"
+          python3 "$tool" check "$archive.sha256"
+          python3 scripts/validate-source.py --archive "$archive" --version "$VERSION" \
+            --revision "$GITHUB_SHA" --tree "$TREE" --output-dir "$validation"
+          python3 scripts/check-source-evidence.py --archive "$archive" --version "$VERSION" \
+            --evidence "$validation/evidence.json" --revision "$GITHUB_SHA" --platform "$PLATFORM"
+          prefix='relocated prefix with spaces'
+          binary_sha=$(python3 "$tool" sums "$validation/$prefix/lib/oximut/oximut" | cut -d ' ' -f 1)
+          jq -e --arg sha "$binary_sha" '.binarySha256 == $sha' "$validation/evidence.json" >/dev/null
+          mkdir "$assets"
+          cp "$validation/evidence.json" "$assets/oximut-$VERSION-$PLATFORM-r3-validation.evidence.json"
+          prefix_asset="oximut-$VERSION-$PLATFORM-prefix.tar.gz"
+          python3 "$tool" pack-prefix --validation "$validation" --output "$assets/$prefix_asset"
+          cd "$assets"
+          python3 "$tool" sums "$prefix_asset" > "$prefix_asset.sha256"
+          python3 "$tool" check "$prefix_asset.sha256"
+          cd "$GITHUB_WORKSPACE"
+          npm_output="$RUNNER_TEMP/release-npm"
+          python3 scripts/npm-packages.py platform --assets "$assets" \
+            --evidence "$validation/evidence.json" --version "$VERSION" \
+            --revision "$GITHUB_SHA" --tree "$TREE" --platform "$PLATFORM" \
+            --output "$npm_output" --smoke
+          cp "$npm_output/oximut-$PLATFORM-$VERSION.tgz" "$assets/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualified-release-${{ matrix.platform }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: false
+
+  # Runs once after every platform qualified: the main npm package, the
+  # Homebrew formula and the combined checksum manifest.
+  assemble:
+    needs: [source, qualify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: qualified-release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.source.outputs.artifact }}
+          path: ${{ runner.temp }}/release-assets
+          digest-mismatch: error
+      - name: Assemble the release
         run: |
           set -euo pipefail
           assets="$RUNNER_TEMP/release-assets"
-          validation="$RUNNER_TEMP/release-validation"
-          tree=$(git rev-parse 'HEAD^{tree}')
-          python3 scripts/build-source.py --revision "$GITHUB_SHA" --version "$VERSION" --output-dir "$assets"
+          platforms=$(python3 scripts/release_platforms.py list)
+          # The qualify matrix has to stay literal for GitHub, so the artifacts it
+          # produced must be exactly the platforms the release tooling knows.
+          qualified=$(for archive in "$assets"/oximut-"$VERSION"-*-prefix.tar.gz; do
+            name=${archive##*/}
+            printf '%s\n' "${name#oximut-$VERSION-}" | sed 's/-prefix\.tar\.gz$//'
+          done | sort)
+          test "$(printf '%s\n' $platforms | sort)" = "$qualified" || {
+            echo "qualified artifacts do not match release_platforms.py list" >&2
+            echo "artifacts: $qualified" >&2
+            echo "release_platforms.py: $platforms" >&2
+            exit 1
+          }
+          tool="$GITHUB_WORKSPACE/scripts/release-assets.py"
           archive="$assets/oximut-$VERSION-source.tar.gz"
-          python3 scripts/source-release-metadata.py --revision "$GITHUB_SHA" \
-            --workflow-commit "$GITHUB_SHA" --version "$VERSION" --archive "$archive"
-          python3 scripts/validate-source.py --archive "$archive" --version "$VERSION" \
-            --revision "$GITHUB_SHA" --tree "$tree" --output-dir "$validation"
-          python3 scripts/check-source-evidence.py --archive "$archive" --version "$VERSION" \
-            --evidence "$validation/evidence.json" --revision "$GITHUB_SHA"
-          prefix='relocated prefix with spaces'
-          binary_sha=$(sha256sum "$validation/$prefix/lib/oximut/oximut" | cut -d ' ' -f 1)
-          jq -e --arg sha "$binary_sha" '.binarySha256 == $sha' "$validation/evidence.json" >/dev/null
-          cp "$validation/evidence.json" "$assets/r3-validation.evidence.json"
-          tar -C "$validation" -czf "$assets/validated-prefix.tar.gz" "$prefix"
-          python3 scripts/release-homebrew.py --prefix "$assets/validated-prefix.tar.gz" \
-            --evidence "$validation/evidence.json" --version "$VERSION" > "$assets/oximut.rb"
+          python3 "$tool" check "$archive.sha256"
+          for platform in $platforms; do
+            python3 "$tool" check "$assets/oximut-$VERSION-$platform-prefix.tar.gz.sha256"
+            # Each platform's evidence must describe the same source archive bytes.
+            python3 scripts/check-source-evidence.py --archive "$archive" --version "$VERSION" \
+              --evidence "$assets/oximut-$VERSION-$platform-r3-validation.evidence.json" \
+              --revision "$GITHUB_SHA" --platform "$platform"
+          done
+          python3 scripts/release-homebrew.py --assets "$assets" --version "$VERSION" > "$assets/oximut.rb"
           ruby -c "$assets/oximut.rb"
-          cd "$assets"
-          sha256sum validated-prefix.tar.gz > validated-prefix.tar.gz.sha256
-          sha256sum --strict --check "oximut-$VERSION-source.tar.gz.sha256" validated-prefix.tar.gz.sha256
           npm_output="$RUNNER_TEMP/release-npm"
-          python3 "$GITHUB_WORKSPACE/scripts/npm-packages.py" --assets "$assets" \
-            --evidence "$validation/evidence.json" --version "$VERSION" \
-            --revision "$GITHUB_SHA" --tree "$tree" --output "$npm_output" --smoke
+          python3 scripts/npm-packages.py main --packages "$assets" --version "$VERSION" --output "$npm_output"
           cp "$npm_output/oximut-$VERSION.tgz" "$assets/"
+          # The attestation covers every file here, so the set must be exactly the release.
+          expected="oximut-$VERSION-source.tar.gz oximut-$VERSION-source.tar.gz.sha256 \
+            oximut-$VERSION-source.tar.gz.spdx.json oximut-$VERSION-source.tar.gz.evidence.json \
+            oximut-$VERSION.tgz oximut.rb"
+          for platform in $platforms; do
+            expected="$expected oximut-$VERSION-$platform-prefix.tar.gz oximut-$VERSION-$platform-prefix.tar.gz.sha256 \
+              oximut-$VERSION-$platform-r3-validation.evidence.json oximut-$platform-$VERSION.tgz"
+          done
+          cd "$assets"
+          test "$(ls -1 | sort)" = "$(printf '%s\n' $expected | sort)"
           sha256sum -- * > SHA256SUMS
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qualified-release-linux-x64
+          name: qualified-release
           path: ${{ runner.temp }}/release-assets/*
           if-no-files-found: error
           compression-level: 0
           overwrite: false
 
   publish:
-    needs: qualify
+    needs: assemble
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'RuiCostafrg/oximut'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -139,25 +296,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.qualify.outputs.artifact }}
+          artifact-ids: ${{ needs.assemble.outputs.artifact }}
           path: release-assets
           digest-mismatch: error
       - name: Verify candidate bytes
         working-directory: release-assets
-        run: sha256sum --strict --check SHA256SUMS
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check SHA256SUMS
+          # Every file here is attested and released, so none may be unlisted.
+          test "$(ls -1 | grep -vx SHA256SUMS | sort)" = "$(cut -c 67- SHA256SUMS | sort)"
       - name: Attest the qualified assets
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            release-assets/oximut-${{ needs.qualify.outputs.version }}-source.tar.gz
-            release-assets/oximut-${{ needs.qualify.outputs.version }}-source.tar.gz.spdx.json
-            release-assets/oximut-${{ needs.qualify.outputs.version }}-source.tar.gz.evidence.json
-            release-assets/r3-validation.evidence.json
-            release-assets/validated-prefix.tar.gz
-            release-assets/oximut.rb
-            release-assets/oximut-${{ needs.qualify.outputs.version }}.tgz
-            release-assets/SHA256SUMS
+          subject-path: release-assets/*
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

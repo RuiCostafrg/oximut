@@ -180,6 +180,14 @@ actionlint .github/workflows/source-artifact.yml
 
 ## Validated Linux x86_64 prefix (private Homebrew tap)
 
+This section describes the per-PR candidate that `source-artifact.yml`
+validates on Linux x86-64 only. A stable release (`release.yml`) repeats the same
+validation on Linux x64, Linux arm64 and macOS arm64 and names each prefix
+`oximut-VERSION-PLATFORM-prefix.tar.gz`; see [Stable release](stable-release.md).
+The formula for a release has `on_linux` and `on_macos` blocks, one prefix and
+binary digest per platform. The macOS validation runs without bubblewrap (it is
+Linux-only), and its evidence records `isolation: unsandboxed-darwin-v1`.
+
 The source archive is the reviewable input. The **prebuilt prefix** that the
 private Homebrew tap installs (`validated-prefix.tar.gz`, attached to the GitHub
 pre-release) is a second artifact derived from it:
@@ -281,13 +289,14 @@ with:
     mutation-report.json
 ```
 
-The release must contain `validated-prefix.tar.gz` and its canonical
-`validated-prefix.tar.gz.sha256` sidecar from the exact R3-validated Ubuntu
-24.04 x86-64 prefix. The action checks the SHA-256 and verifies a GitHub-hosted
+The release must contain the prefix and its canonical `.sha256` sidecar from the
+exact R3-validated Ubuntu 24.04 x86-64 prefix: `validated-prefix.tar.gz` up to
+1.0.1, and `oximut-VERSION-linux-x64-prefix.tar.gz` for later releases. The
+action checks the SHA-256 and verifies a GitHub-hosted
 SLSA build provenance attestation registered in `RuiCostafrg/oximut`. It requires
 the signed repository ID `1431290496`, the exact signing identity
 `https://github.com/RuiCostafrg/oximut/.github/workflows/release.yml@refs/tags/vVERSION`,
-the corresponding source tag, and a subject named `validated-prefix.tar.gz`
+the corresponding source tag, and a subject named like that prefix archive
 with the archive digest. With `release-commit`, it also verifies both signed
 commit digests. Publish the exact prevalidated prefix with that attestation and
 protect the version tag against changes.

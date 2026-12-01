@@ -1,23 +1,64 @@
 class Oximut < Formula
   desc "Rust/Oxc mutation testing with a Vitest adapter"
   homepage "https://github.com/RuiCostafrg/oximut"
-  url "https://github.com/RuiCostafrg/oximut/releases/download/v@VERSION@/validated-prefix.tar.gz"
   version "@VERSION@"
-  sha256 "@PREFIX_SHA256@"
   license "MIT"
 
-  depends_on :linux
-  depends_on arch: :x86_64
+  # Each platform installs its own validated prefix and the matching Node
+  # runtime. Linux x86-64, Linux arm64 and macOS on Apple silicon are released.
+  on_linux do
+    on_intel do
+      url "https://github.com/RuiCostafrg/oximut/releases/download/v@VERSION@/oximut-@VERSION@-linux-x64-prefix.tar.gz"
+      sha256 "@LINUX_X64_PREFIX_SHA256@"
+
+      resource "node-runtime" do
+        url "https://nodejs.org/dist/v26.3.1/node-v26.3.1-linux-x64.tar.xz"
+        sha256 "55647180e4ae58ffeaa3294e89aa4abda7c371dfbd64b44cbdb022980177aae0"
+      end
+    end
+    on_arm do
+      url "https://github.com/RuiCostafrg/oximut/releases/download/v@VERSION@/oximut-@VERSION@-linux-arm64-prefix.tar.gz"
+      sha256 "@LINUX_ARM64_PREFIX_SHA256@"
+
+      resource "node-runtime" do
+        url "https://nodejs.org/dist/v26.3.1/node-v26.3.1-linux-arm64.tar.xz"
+        sha256 "c021380e64d1314d1218ab1f31e0f5b0f28f1f54ac779ef72a16c2bda0ca5c30"
+      end
+    end
+  end
+
+  on_macos do
+    on_arm do
+      url "https://github.com/RuiCostafrg/oximut/releases/download/v@VERSION@/oximut-@VERSION@-darwin-arm64-prefix.tar.gz"
+      sha256 "@DARWIN_ARM64_PREFIX_SHA256@"
+
+      resource "node-runtime" do
+        url "https://nodejs.org/dist/v26.3.1/node-v26.3.1-darwin-arm64.tar.xz"
+        sha256 "49aca22a8c2992c16688baa512a7b00c41a4608e9675fcaa81534767bf1116ce"
+      end
+    end
+    on_intel do
+      # There is no Intel macOS prefix. Point at the arm64 one only so the
+      # formula loads; `install` stops with an explanation before using it.
+      url "https://github.com/RuiCostafrg/oximut/releases/download/v@VERSION@/oximut-@VERSION@-darwin-arm64-prefix.tar.gz"
+      sha256 "@DARWIN_ARM64_PREFIX_SHA256@"
+    end
+  end
+
   depends_on "python@3.13"
+
+  BINARY_SHA256 = {
+    "linux-x64"    => "@LINUX_X64_BINARY_SHA256@",
+    "linux-arm64"  => "@LINUX_ARM64_BINARY_SHA256@",
+    "darwin-arm64" => "@DARWIN_ARM64_BINARY_SHA256@",
+  }.freeze
+
   # Preserve the exact native binary and npm tree; no strip, rebuild or npm ci.
   skip_clean :all
 
-  resource "node-runtime" do
-    url "https://nodejs.org/dist/v26.3.1/node-v26.3.1-linux-x64.tar.xz"
-    sha256 "55647180e4ae58ffeaa3294e89aa4abda7c371dfbd64b44cbdb022980177aae0"
-  end
-
   def install
+    odie "Oximut supports Linux (x86-64 and arm64) and macOS on Apple silicon only; macOS on Intel is not supported." if OS.mac? && Hardware::CPU.intel?
+    platform = if OS.mac? then "darwin-arm64" else (Hardware::CPU.arm? ? "linux-arm64" : "linux-x64") end
     # Homebrew normally strips the sole top-level archive directory.
     root = buildpath
     root /= "relocated prefix with spaces" unless (root/"bin/oximut").file?
@@ -29,7 +70,7 @@ class Oximut < Formula
     ENV.prepend_path "PATH", libexec/"node/bin"
     odie "Wrong Node" unless Utils.safe_popen_read(node, "--version").strip == "v26.3.1"
     odie "Wrong npm" unless Utils.safe_popen_read(npm, "--version").strip == "11.16.0"
-    odie "Binary differs from reviewed R3" unless Digest::SHA256.file(libexec/"validated-prefix/lib/oximut/oximut").hexdigest == "@BINARY_SHA256@"
+    odie "Binary differs from reviewed R3" unless Digest::SHA256.file(libexec/"validated-prefix/lib/oximut/oximut").hexdigest == BINARY_SHA256.fetch(platform)
     (bin/"oximut").write <<~SH
       #!/bin/sh
       export PATH="#{libexec}/node/bin:#{Formula["python@3.13"].opt_libexec}/bin:$PATH"
@@ -40,7 +81,8 @@ class Oximut < Formula
 
   def caveats
     <<~EOS
-      Validated on Ubuntu 24.04 x86-64 with glibc 2.39.
+      Validated on Ubuntu 24.04 (x86-64 and arm64, glibc 2.39) and macOS 15 on Apple silicon.
+      macOS validation runs without a sandbox (bubblewrap is Linux-only).
       Node 26.3.1 and npm 11.16.0 are bundled runtime resources.
       This formula installs the exact validated GitHub release prefix.
     EOS

@@ -16,6 +16,17 @@ SPEC.loader.exec_module(GATE)
 VERSION = distribution_fixture.VERSION
 
 
+class HostIsolationTest(unittest.TestCase):
+    def test_rejects_unsupported_hosts(self):
+        with mock.patch.object(GATE.platform, "system", return_value="Darwin"), \
+                mock.patch.object(GATE.platform, "machine", return_value="x86_64"):
+            with self.assertRaisesRegex(ValueError, "unsupported host"):
+                GATE.host_isolation()
+        with mock.patch.object(GATE.platform, "system", return_value="Darwin"), \
+                mock.patch.object(GATE.platform, "machine", return_value="arm64"):
+            self.assertEqual(GATE.host_isolation(), "unsandboxed-darwin-v1")
+
+
 class ArtifactValidation(unittest.TestCase):
     setUp = distribution_fixture.SourceDistribution.setUp
     git = distribution_fixture.SourceDistribution.git
@@ -198,7 +209,10 @@ class ArtifactValidation(unittest.TestCase):
             self.assertEqual((prefix / "lib/oximut/oximut").read_bytes(), b"exact compiled candidate")
             smokes.append(prefix)
             return "mock smoke"
-        with mock.patch.object(GATE, "run", side_effect=run), mock.patch.object(GATE.SANDBOX, "run", side_effect=run):
+        with mock.patch.object(GATE.platform, "system", return_value="Linux"), \
+                mock.patch.object(GATE.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(GATE, "run", side_effect=run), \
+                mock.patch.object(GATE.SANDBOX, "run", side_effect=run):
             evidence = GATE.validate(archive, VERSION, self.revision, self.tree, output)
         self.assertEqual(len(installations), 1)
         self.assertEqual(len(smokes), 2)
@@ -211,7 +225,9 @@ class ArtifactValidation(unittest.TestCase):
     def test_failure_evidence_and_no_install_for_invalid_artifact(self):
         archive = self.candidate()
         output = self.base / "failed"
-        with mock.patch.object(GATE, "run", side_effect=RuntimeError("injected failure")):
+        with mock.patch.object(GATE.platform, "system", return_value="Linux"), \
+                mock.patch.object(GATE.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(GATE, "run", side_effect=RuntimeError("injected failure")):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 GATE.validate(archive, VERSION, self.revision, self.tree, output)
         self.assertEqual(json.loads((output / "evidence.json").read_text())["status"], "failed")

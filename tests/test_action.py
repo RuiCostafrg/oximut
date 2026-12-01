@@ -230,3 +230,16 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual(json.loads(result.stdout), [str(self.workspace), *arguments])
         self.assertFalse((self.workspace / "injected").exists())
+
+
+class ArchiveNameTests(unittest.TestCase):
+    def test_releases_up_to_1_0_1_use_the_single_prefix_and_later_ones_the_linux_x64_prefix(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("action_install", ACTION / "install.py")
+        install = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(install)
+        for version in ("1.0.0", "1.0.1"):
+            self.assertEqual(install.archive_name(version), "validated-prefix.tar.gz")
+        for version in ("1.0.2", "1.1.0", "2.0.0", "1.0.10"):
+            self.assertEqual(install.archive_name(version), f"oximut-{version}-linux-x64-prefix.tar.gz")
+

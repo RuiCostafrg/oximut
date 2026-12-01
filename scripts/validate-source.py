@@ -22,6 +22,9 @@ SPEC.loader.exec_module(BUILDER)
 SANDBOX_SPEC = importlib.util.spec_from_file_location("candidate_sandbox", Path(__file__).with_name("candidate-sandbox.py"))
 SANDBOX = importlib.util.module_from_spec(SANDBOX_SPEC)
 SANDBOX_SPEC.loader.exec_module(SANDBOX)
+RELEASE_SPEC = importlib.util.spec_from_file_location("release_platforms", Path(__file__).with_name("release_platforms.py"))
+RELEASE = importlib.util.module_from_spec(RELEASE_SPEC)
+RELEASE_SPEC.loader.exec_module(RELEASE)
 MAX_COMPRESSED = 64 * 1024 * 1024
 MAX_EXPANDED = 256 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
@@ -141,8 +144,22 @@ def run(command, cwd, *, timeout=300):
     return result.stdout.strip()
 
 
+def host_isolation():
+    """Linux validates inside bubblewrap. macOS has no equivalent boundary, so it
+    runs the same install and smoke directly on a disposable CI runner, and the
+    evidence records that weaker isolation under its own name."""
+    # Resolve the host through the release manifest so an unsupported host (for
+    # example an Intel Mac) fails validation instead of claiming a boundary it
+    # does not have. Only macOS is unsandboxed; every released Linux host keeps
+    # the Linux boundary, and candidate-sandbox.py refuses to run without
+    # bubblewrap.
+    return RELEASE.PLATFORMS[RELEASE.host_platform()]["isolation"]
+
+
 def validate(archive, version, revision, tree, output):
     files, manifest, digest = inspect_archive(archive, version, revision, tree)
+    isolation = host_isolation()
+    sandboxed = isolation == "bubblewrap-pid-mount-v1"
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     evidence = {"gate": "R3", "status": "failed", "archiveSha256": digest,
@@ -150,7 +167,7 @@ def validate(archive, version, revision, tree, output):
                 "host": {"system": platform.system(), "machine": platform.machine(),
                          "platform": platform.platform()},
                 "tests": [], "toolVersions": {}, "buildCount": 0,
-                "isolation": "bubblewrap-pid-mount-v1"}
+                "isolation": isolation}
     try:
         for tool in ("rustc", "cargo", "node", "npm", "python3"):
             evidence["toolVersions"][tool] = run([tool, "--version"], output)
@@ -170,9 +187,13 @@ def validate(archive, version, revision, tree, output):
             # Validator modules come from the trusted checkout, never the installed candidate.
             (harness / "node_modules").symlink_to(trusted / "node_modules", target_is_directory=True)
             # One compilation, outside any benchmark; preserve exactly this installed binary.
-            evidence["installationLog"] = SANDBOX.run([
-                "/usr/bin/python3", source / "scripts/install-source.py", "--prefix", prefix],
-                cwd=source, writable=[source, prefix], timeout=4800, network=True)
+            install = [source / "scripts/install-source.py", "--prefix", prefix]
+            if sandboxed:
+                evidence["installationLog"] = SANDBOX.run(
+                    ["/usr/bin/python3", *install], cwd=source, writable=[source, prefix],
+                    timeout=4800, network=True)
+            else:
+                evidence["installationLog"] = run([sys.executable, *install], source, timeout=4800)
             SANDBOX.safe_tree(prefix)
             evidence["buildCount"] = 1
             binary = prefix / "lib/oximut/oximut"
@@ -187,8 +208,9 @@ def validate(archive, version, revision, tree, output):
                     prefix = relocated
                 reports = output / phase
                 log = run([sys.executable, harness / "scripts/smoke-install.py", "--prefix", prefix,
-                           "--reports-dir", reports, "--validator", harness / "scripts/validate-reports.mjs", "--isolated",
-                           # The claimed host is Ubuntu 24.04 (glibc): the addon must be built and used.
+                           "--reports-dir", reports, "--validator", harness / "scripts/validate-reports.mjs",
+                           *(["--isolated"] if sandboxed else []),
+                           # Every release host (Ubuntu 24.04 glibc, macOS) must build and use the addon.
                            "--require-zygote"],
                           harness, timeout=1200)
                 evidence["tests"].append({"phase": phase, "passed": True, "log": log})

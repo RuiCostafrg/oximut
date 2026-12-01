@@ -1,15 +1,19 @@
 name: Npm publication
 
-# The npm package is the scoped `@lotinha/oximut`: npm rejects the unscoped
-# name as too similar to an existing package. The installed command is still
-# `oximut`. Dispatch this workflow with `--ref vX.Y.Z` and the same tag as the
-# `tag` input. It verifies the attested release package and stages it.
+# Oximut ships as four npm packages: the scoped `@lotinha/oximut` (npm rejects
+# the unscoped name as too similar to an existing package; the installed
+# command is still `oximut`) plus one runtime package per platform,
+# `@lotinha/oximut-linux-x64`, `-linux-arm64` and `-darwin-arm64`, which the
+# main package lists as exact-version optional dependencies. Dispatch this
+# workflow with `--ref vX.Y.Z` and the same tag as the `tag` input. It verifies
+# the four attested release tarballs and stages them, platform packages first
+# and the main package last.
 #
 # The maintainer account uses device 2FA and npm routes publishes through
-# staging, so this workflow only stages the package; the maintainer then
-# approves it on npmjs.com. npm trusted publishing (OIDC) can replace that
-# manual login once it is configured for `@lotinha/oximut` in the package
-# settings; see docs/npm-packaging.md.
+# staging, so this workflow only stages the packages; the maintainer then
+# approves each on npmjs.com (platform packages before the main package). npm
+# trusted publishing (OIDC) can replace that manual login once it is configured
+# for each package in its settings; see docs/npm-packaging.md.
 on:
   workflow_dispatch:
     inputs:
@@ -39,8 +43,10 @@ jobs:
       id-token: write
     env:
       TAG: ${{ inputs.tag }}
-      NPM_NAME: '@lotinha/oximut'
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Validate the release tag
         run: |
           set -euo pipefail
@@ -48,7 +54,10 @@ jobs:
             echo "Tag must be a stable semver tag such as v1.0.1: $TAG" >&2; exit 1; }
           test "$GITHUB_REF" = "refs/tags/$TAG" || { echo "Run this workflow from the $TAG tag." >&2; exit 1; }
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
-          echo "PACKAGE=oximut-${TAG#v}.tgz" >> "$GITHUB_ENV"
+      - name: Derive the release platforms
+        run: |
+          set -euo pipefail
+          echo "PLATFORMS=$(python3 scripts/release_platforms.py list)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.3.1'
@@ -62,7 +71,7 @@ jobs:
           echo "a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5  $file" | sha512sum --strict --check
           npm install -g --ignore-scripts --no-audit --no-fund "$file"
           test "$(npm --version)" = "12.2.3"
-      - name: Verify the exact published GitHub release package
+      - name: Verify the exact published GitHub release packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -70,26 +79,50 @@ jobs:
           mkdir -p assets
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
             jq -e '(.isDraft or .isPrerelease) | not' >/dev/null
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE" --dir assets
           revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           test "$revision" = "$GITHUB_SHA"
-          gh attestation verify "assets/$PACKAGE" --repo "$GITHUB_REPOSITORY" \
+          for platform in $PLATFORMS; do
+            package="oximut-$platform-$VERSION.tgz"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir assets
+            gh attestation verify "assets/$package" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+            tar -xOzf "assets/$package" package/package.json |
+              jq -e --arg name "@lotinha/oximut-$platform" --arg version "$VERSION" \
+                '.name == $name and .version == $version and (.private != true) and
+                 ((keys - ["name", "version", "description", "license", "repository", "engines", "os", "cpu", "libc"]) == [])' >/dev/null
+          done
+          package="oximut-$VERSION.tgz"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir assets
+          gh attestation verify "assets/$package" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
-          tar -xOzf "assets/$PACKAGE" package/package.json |
-            jq -e --arg name "$NPM_NAME" --arg version "$VERSION" \
-              '.name == $name and .version == $version and (.private != true) and (has("scripts") | not)' >/dev/null
-      - name: Stage the verified npm package
+          # The main package must pin exactly the platform packages verified above.
+          expected=$(for platform in $PLATFORMS; do printf '%s\n' "@lotinha/oximut-$platform"; done | jq -Rs 'split("\n")[:-1]')
+          tar -xOzf "assets/$package" package/package.json |
+            jq -e --arg version "$VERSION" --argjson names "$expected" \
+              '.name == "@lotinha/oximut" and .version == $version and (.private != true) and
+               (has("scripts") | not) and (has("dependencies") | not) and
+               .bin == {"oximut": "bin/oximut.js"} and
+               .optionalDependencies == ([$names[] | {key: ., value: $version}] | from_entries)' >/dev/null
+      - name: Stage the verified npm packages
         run: |
           set -euo pipefail
-          file="./assets/$PACKAGE"
-          integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
           errors="$RUNNER_TEMP/npm-view.err"
-          if existing=$(npm view "$NPM_NAME@$VERSION" dist.integrity 2>"$errors"); then
-            test "$existing" = "$integrity" || { echo 'Published npm package differs from release bytes.' >&2; exit 1; }
-            echo "$NPM_NAME@$VERSION is already published with the expected integrity." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          grep -qx 'npm error code E404' "$errors" || { cat "$errors" >&2; exit 1; }
-          npm stage publish "$file" --access public --provenance --tag latest | tee -a "$GITHUB_STEP_SUMMARY"
-          echo 'Approve the staged package in npm to make it public.' >> "$GITHUB_STEP_SUMMARY"
+          packages=""
+          for platform in $PLATFORMS; do packages="$packages @lotinha/oximut-$platform:oximut-$platform-$VERSION.tgz"; done
+          # The main package goes last: it is useless before its optional dependencies exist.
+          packages="$packages @lotinha/oximut:oximut-$VERSION.tgz"
+          for entry in $packages; do
+            name="${entry%%:*}"
+            file="./assets/${entry#*:}"
+            integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+            if existing=$(npm view "$name@$VERSION" dist.integrity 2>"$errors"); then
+              test "$existing" = "$integrity" || { echo "Published $name differs from release bytes." >&2; exit 1; }
+              echo "$name@$VERSION is already published with the expected integrity." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            grep -qx 'npm error code E404' "$errors" || { cat "$errors" >&2; exit 1; }
+            npm stage publish "$file" --access public --provenance --tag latest | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo 'Approve the staged packages in npm, the platform packages before @lotinha/oximut.' >> "$GITHUB_STEP_SUMMARY"

@@ -2,11 +2,9 @@
 
 ## npm
 
-On Ubuntu 24.04 x86-64 with glibc, Node 26.3.1 and Python 3.11 or newer on
-PATH, install the prebuilt package into the project you want to mutation-test.
-The published package is Linux x86-64 only for now; on Linux arm64 and macOS arm64
-(see [Platform support](compatibility.md#platform-support)) install
-[from source](#from-source):
+Prebuilt packages exist for Linux x86-64 (glibc), Linux arm64 (glibc) and
+macOS on Apple silicon (arm64). With Node 26.3.1 and Python 3.11 or newer on
+PATH, install into the project you want to mutation-test:
 
 ```sh
 npm install --save-dev @lotinha/oximut
@@ -15,8 +13,19 @@ npx oximut --help
 
 npm does not accept the unscoped name `oximut` (it is too similar to an
 existing package), so the package is published as `@lotinha/oximut`. The
-command is still `oximut`. The package carries the validated release prefix
-described in [npm packaging](npm-packaging.md).
+command is still `oximut`. `@lotinha/oximut` is a small launcher. npm also
+installs the one runtime package for your platform from its optional
+dependencies (`@lotinha/oximut-linux-x64`, `@lotinha/oximut-linux-arm64` or
+`@lotinha/oximut-darwin-arm64`); each carries the validated release prefix
+described in [npm packaging](npm-packaging.md). Do not install with
+`--omit=optional`: without the runtime package `oximut` exits with an error
+that names the missing package. macOS on Intel, Windows and musl-based Linux
+are not supported; on musl Linux the install fails with a missing platform
+package error.
+
+The Linux packages are validated on Ubuntu 24.04 inside a bubblewrap sandbox.
+macOS has no equivalent sandbox, so the macOS package is validated by running
+the same install and smoke directly on a disposable CI runner.
 
 ## From source
 
