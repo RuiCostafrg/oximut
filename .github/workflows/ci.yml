@@ -180,7 +180,19 @@ jobs:
             *) patterns="test_supervisor.py test_zygote_addon_build.py test_smoke_zygote.py test_action.py test_install.py test_distribution.py test_artifact_validation.py test_source_evidence.py test_source_release_metadata.py test_npm_packages.py test_candidate_sandbox.py" ;;
           esac
           status=0
+          export OXIMUT_TRACE_FINGERPRINT="$RUNNER_TEMP/fingerprint-trace.tsv"
           for pattern in $patterns; do
             python3 -m unittest discover -s tests -p "$pattern" -v || status=1
           done
+          if [ -f "$OXIMUT_TRACE_FINGERPRINT" ]; then
+            python3 - "$OXIMUT_TRACE_FINGERPRINT" <<'PY'
+          import collections, sys
+          seen = collections.defaultdict(set)
+          for line in open(sys.argv[1]):
+              pid, path, digest = line.rstrip("\n").split("\t")
+              seen[(pid, path)].add(digest)
+          changed = sorted({path for (pid, path), digests in seen.items() if len(digests) > 1})
+          print("fingerprint inputs hashed:", len(seen), "paths with a changing hash:", changed[:40])
+          PY
+          fi
           exit $status

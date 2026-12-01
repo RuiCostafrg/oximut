@@ -55,7 +55,15 @@ fn file_hash_counted(path: &Path, profile: &mut FingerprintProfile) -> Result<St
         hash.update(&buffer[..count]);
     }
     profile.files_hashed += 1;
-    Ok(hex_digest(&hash.finalize()))
+    let digest = hex_digest(&hash.finalize());
+    // TEMPORARY diagnostic (macOS bring-up): list hashed inputs to the named file.
+    if let Some(trace) = env::var_os("OXIMUT_TRACE_FINGERPRINT") {
+        use std::io::Write;
+        if let Ok(mut out) = fs::OpenOptions::new().append(true).create(true).open(trace) {
+            let _ = writeln!(out, "{}\t{}\t{}", std::process::id(), path.display(), digest);
+        }
+    }
+    Ok(digest)
 }
 
 pub fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
