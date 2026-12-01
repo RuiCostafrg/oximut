@@ -13,7 +13,8 @@ const builtAddon = join(repository, 'packages/vitest-adapter/native/build/zygote
 const required = process.env.OXIMUT_REQUIRE_ZYGOTE_ADDON === '1';
 
 function addonProblem() {
-  if (process.platform !== 'linux') return `zygote workers need Linux, not ${process.platform}`;
+  if (process.platform !== 'linux' && process.platform !== 'darwin')
+    return `zygote workers need Linux or macOS, not ${process.platform}`;
   if (!existsSync(builtAddon))
     spawnSync('python3', [join(repository, 'scripts/build-zygote-addon.py')], { stdio: 'ignore' });
   return existsSync(builtAddon) ? undefined : 'the zygote addon could not be built';

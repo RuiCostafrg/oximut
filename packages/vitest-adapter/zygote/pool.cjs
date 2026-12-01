@@ -556,7 +556,8 @@ function templateFork(entry, args, options) {
 }
 
 function unavailableReason(addon) {
-  if (process.platform !== 'linux') return `unsupported platform ${process.platform}`;
+  if (process.platform !== 'linux' && process.platform !== 'darwin')
+    return `unsupported platform ${process.platform}`;
   if (!fs.existsSync(addon)) return `addon not found at ${addon}`;
   try {
     require(addon);

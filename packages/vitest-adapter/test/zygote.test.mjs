@@ -11,7 +11,8 @@ const required = process.env.OXIMUT_REQUIRE_ZYGOTE_ADDON === '1';
 
 // The real addon: the existing build output, else build it with the repository script.
 function addonProblem() {
-  if (process.platform !== 'linux') return `zygote workers need Linux, not ${process.platform}`;
+  if (process.platform !== 'linux' && process.platform !== 'darwin')
+    return `zygote workers need Linux or macOS, not ${process.platform}`;
   if (!existsSync(builtAddon))
     spawnSync('python3', [join(repository, 'scripts/build-zygote-addon.py')], { stdio: 'ignore' });
   return existsSync(builtAddon) ? undefined : 'the zygote addon could not be built';
@@ -27,7 +28,11 @@ function zygoteTest(name, options, body) {
 }
 // Fake addons exercise failures without the real one, but still need Linux.
 function linuxTest(name, options, body) {
-  test(name, { ...options, skip: process.platform !== 'linux' && 'Linux only' }, body);
+  test(
+    name,
+    { ...options, skip: !['linux', 'darwin'].includes(process.platform) && 'Linux or macOS only' },
+    body,
+  );
 }
 
 const code = "export const enabled = process.env.OXIMUT_ACTIVE_MUTANT !== 'kill';";

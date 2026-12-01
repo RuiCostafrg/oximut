@@ -126,7 +126,7 @@ fn parse_options(args: impl Iterator<Item = String>) -> Result<Option<Options>, 
 fn detect_platform() -> modes::Platform {
     let (physical_memory_bytes, cgroup_memory_limit_bytes) = resources::host_memory();
     modes::Platform {
-        zygote_platform: cfg!(target_os = "linux"),
+        zygote_platform: cfg!(any(target_os = "linux", target_os = "macos")),
         cpu_limit: resources::cpu_limit(),
         physical_memory_bytes,
         cgroup_memory_limit_bytes,
