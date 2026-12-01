@@ -22,9 +22,10 @@ Review the [release checklist](maintenance.md) against the final revision.
    and builds and smoke-tests its npm runtime package. A final job runs once
    after every platform passed. It cross-checks each platform's evidence
    against the source archive, builds the main npm package and the Homebrew
-   formula, and writes `SHA256SUMS` over the complete asset set. Any failed
-   platform fails the release; there is no partial release. The Linux legs
-   validate inside bubblewrap. macOS has no bubblewrap or equivalent
+   formula, and writes `SHA256SUMS` over the qualified assets, excluding
+   `SHA256SUMS` itself and the provenance bundle the publish job adds. Any
+   failed platform fails the release; there is no partial release. The Linux
+   legs validate inside bubblewrap. macOS has no bubblewrap or equivalent
    unprivileged sandbox, so its leg runs the same install and smoke directly on
    the disposable runner, and its evidence records the isolation as
    `unsandboxed-darwin-v1` instead of `bubblewrap-pid-mount-v1`.

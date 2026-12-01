@@ -37,6 +37,10 @@ def digest(path):
 
 def write_sums(files):
     # Same format as `sha256sum`: "<hex>  <name>", names relative to the sums file.
+    # Reject symlinks like check_sums does: a release asset must be the bytes on disk.
+    for path in files:
+        if path.is_symlink():
+            raise ValueError(f"checksum input is a symlink: {path.name}")
     return "".join(f"{digest(path)}  {path.name}\n" for path in files)
 
 

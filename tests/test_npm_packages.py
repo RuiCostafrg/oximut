@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -215,11 +216,37 @@ class NpmPackageTest(unittest.TestCase):
     def test_main_package_requires_every_platform_tarball_and_matching_manifests(self):
         self.write_inputs()
         self.build()
-        with self.assertRaises(OSError):  # the other two platforms' tarballs are absent
+        missing = next(key for key in RELEASE.PLATFORMS if key != self.platform)
+        expected = re.escape(f"oximut-{missing}-{VERSION}.tgz")
+        with self.assertRaisesRegex(OSError, expected):  # the other platforms' tarballs are absent
             NPM.build_main(self.root / "package", VERSION, self.root / "all")
         self.assertFalse((self.root / "all").exists())
         with self.assertRaisesRegex(ValueError, "invalid npm version"):
             NPM.build_main(self.root / "package", "1.0.0+local", self.root / "bad")
+
+    def rewrite_manifest(self, package, **changes):
+        with tarfile.open(package) as archive:
+            entries = [(entry, archive.extractfile(entry).read() if entry.isfile() else None)
+                       for entry in archive]
+        with tarfile.open(package, mode="w:gz", format=tarfile.GNU_FORMAT) as archive:
+            for entry, data in entries:
+                if entry.name == "package/package.json":
+                    manifest = json.loads(data)
+                    manifest.update(changes)
+                    data = json.dumps(manifest).encode()
+                    entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data) if data is not None else None)
+
+    def test_main_package_rejects_a_mismatched_platform_manifest(self):
+        self.write_inputs()
+        package = self.build()
+        for changes in ({"cpu": ["mips"]}, {"version": "9.9.9"}):
+            with self.subTest(changes=changes):
+                self.rewrite_manifest(package, **changes)
+                with self.assertRaisesRegex(ValueError, "unexpected platform package manifest"):
+                    NPM.build_main(self.root / "package", VERSION, self.root / "mismatch",
+                                   platforms=[self.platform])
+                self.assertFalse((self.root / "mismatch").exists())
 
     def test_rejects_wrong_asset_checksum_and_binary_hash(self):
         self.evidence["binarySha256"] = "0" * 64
@@ -359,6 +386,24 @@ class MainLauncherTest(unittest.TestCase):
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(timeout=15), 0)
         self.assertTrue(marker.exists())
+
+    def test_reports_a_missing_or_unusable_wrapper(self):
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the wrapper at {self.wrapper} is missing", result.stderr)
+
+        self.wrapper.write_text("#!/bin/sh\nexit 0\n")
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the wrapper at {self.wrapper} is not executable", result.stderr)
+
+        # The file exists, so a missing interpreter (Python) is the likely cause.
+        self.wrapper.write_text("#!/nonexistent/python3\nexit 0\n")
+        self.wrapper.chmod(0o755)
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot run", result.stderr)
+        self.assertIn("Python 3.11 or newer on PATH", result.stderr)
 
     def test_missing_runtime_package_names_the_package_and_the_fix(self):
         shutil.rmtree(self.runtime)

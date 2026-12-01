@@ -148,9 +148,12 @@ def host_isolation():
     """Linux validates inside bubblewrap. macOS has no equivalent boundary, so it
     runs the same install and smoke directly on a disposable CI runner, and the
     evidence records that weaker isolation under its own name."""
-    # Only macOS is unsandboxed; every other host keeps the Linux boundary, and
-    # candidate-sandbox.py refuses to run where bubblewrap is unavailable.
-    return RELEASE.PLATFORMS["darwin-arm64" if platform.system() == "Darwin" else "linux-x64"]["isolation"]
+    # Resolve the host through the release manifest so an unsupported host (for
+    # example an Intel Mac) fails validation instead of claiming a boundary it
+    # does not have. Only macOS is unsandboxed; every released Linux host keeps
+    # the Linux boundary, and candidate-sandbox.py refuses to run without
+    # bubblewrap.
+    return RELEASE.PLATFORMS[RELEASE.host_platform()]["isolation"]
 
 
 def validate(archive, version, revision, tree, output):

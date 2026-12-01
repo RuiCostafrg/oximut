@@ -139,6 +139,14 @@ class ReleaseAssetsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no checksums"):
             ASSETS.check_sums(sums)
 
+    def test_checksum_inputs_reject_symlinks(self):
+        target = self.root / "a.bin"
+        target.write_bytes(b"one")
+        link = self.root / "link.bin"
+        link.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "checksum input is a symlink: link.bin"):
+            ASSETS.write_sums([target, link])
+
 
 if __name__ == "__main__":
     unittest.main()

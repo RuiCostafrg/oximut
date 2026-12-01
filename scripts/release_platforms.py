@@ -77,4 +77,12 @@ def check_host(key, host):
             f"expected {value['label']} R3 evidence")
     if value["os"] == "linux":
         require(host["platform"].endswith(f"-{value['machine']}-with-glibc{GLIBC_VERSION}"),
-                f"expected Ubuntu 24.04 {value['label']} R3 evidence")
+                f"expected {value['label']} R3 evidence with glibc {GLIBC_VERSION}")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("list",), help="print the release platform keys")
+    parser.parse_args()
+    print(" ".join(PLATFORMS))

@@ -5,6 +5,7 @@
 // matching platform. This file finds that package and runs its wrapper with
 // the same arguments, stdio, exit code, and fatal signal.
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const SUPPORTED = ['linux-x64', 'linux-arm64', 'darwin-arm64'];
@@ -49,7 +50,19 @@ const forwarders = FORWARDED.map((signal) => {
 });
 
 child.on('error', (error) => {
-  fail(`cannot run ${wrapper}: ${error.message}. The wrapper needs Python 3.11 or newer on PATH.`);
+  if (error.code === 'ENOENT' && !fs.existsSync(wrapper)) {
+    fail(`the wrapper at ${wrapper} is missing. Reinstall @lotinha/oximut.`);
+    return;
+  }
+  if (error.code === 'EACCES') {
+    fail(`the wrapper at ${wrapper} is not executable. Reinstall @lotinha/oximut.`);
+    return;
+  }
+  if (error.code === 'ENOENT') {
+    fail(`cannot run ${wrapper}: ${error.message}. The wrapper needs Python 3.11 or newer on PATH.`);
+    return;
+  }
+  fail(`cannot run ${wrapper}: ${error.message} (${error.code}).`);
 });
 
 child.on('exit', (code, signal) => {

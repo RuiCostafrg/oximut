@@ -235,7 +235,19 @@ jobs:
         run: |
           set -euo pipefail
           assets="$RUNNER_TEMP/release-assets"
-          platforms="linux-x64 linux-arm64 darwin-arm64"
+          platforms=$(python3 scripts/release_platforms.py list)
+          # The qualify matrix has to stay literal for GitHub, so the artifacts it
+          # produced must be exactly the platforms the release tooling knows.
+          qualified=$(for archive in "$assets"/oximut-"$VERSION"-*-prefix.tar.gz; do
+            name=${archive##*/}
+            printf '%s\n' "${name#oximut-$VERSION-}" | sed 's/-prefix\.tar\.gz$//'
+          done | sort)
+          test "$(printf '%s\n' $platforms | sort)" = "$qualified" || {
+            echo "qualified artifacts do not match release_platforms.py list" >&2
+            echo "artifacts: $qualified" >&2
+            echo "release_platforms.py: $platforms" >&2
+            exit 1
+          }
           tool="$GITHUB_WORKSPACE/scripts/release-assets.py"
           archive="$assets/oximut-$VERSION-source.tar.gz"
           python3 "$tool" check "$archive.sha256"

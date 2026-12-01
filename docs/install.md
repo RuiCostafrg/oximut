@@ -20,7 +20,8 @@ dependencies (`@lotinha/oximut-linux-x64`, `@lotinha/oximut-linux-arm64` or
 described in [npm packaging](npm-packaging.md). Do not install with
 `--omit=optional`: without the runtime package `oximut` exits with an error
 that names the missing package. macOS on Intel, Windows and musl-based Linux
-are not supported, and `oximut` says so on them.
+are not supported; on musl Linux the install fails with a missing platform
+package error.
 
 The Linux packages are validated on Ubuntu 24.04 inside a bubblewrap sandbox.
 macOS has no equivalent sandbox, so the macOS package is validated by running

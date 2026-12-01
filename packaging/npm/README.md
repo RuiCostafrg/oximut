@@ -12,11 +12,11 @@ adapter, native zygote addon, and locked dependencies are in a per-platform
 package that npm installs as an optional dependency of the one that matches
 your machine:
 
-| Platform | Package |
-| --- | --- |
-| Linux x86-64 (glibc) | `@lotinha/oximut-linux-x64` |
-| Linux arm64 (glibc) | `@lotinha/oximut-linux-arm64` |
-| macOS arm64 (Apple silicon) | `@lotinha/oximut-darwin-arm64` |
+| Platform | Package | Validated on |
+| --- | --- | --- |
+| Linux x86-64 (glibc) | `@lotinha/oximut-linux-x64` | Ubuntu 24.04 (glibc 2.39) |
+| Linux arm64 (glibc) | `@lotinha/oximut-linux-arm64` | Ubuntu 24.04 (glibc 2.39) |
+| macOS arm64 (Apple silicon) | `@lotinha/oximut-darwin-arm64` | macOS 15 on Apple silicon |
 
 Other platforms (macOS on Intel, Windows, musl-based Linux) are not supported.
 Do not install with `--omit=optional` or `--no-optional`: the runtime would be

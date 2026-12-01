@@ -43,8 +43,10 @@ jobs:
       id-token: write
     env:
       TAG: ${{ inputs.tag }}
-      PLATFORMS: 'linux-x64 linux-arm64 darwin-arm64'
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Validate the release tag
         run: |
           set -euo pipefail
@@ -52,6 +54,10 @@ jobs:
             echo "Tag must be a stable semver tag such as v1.0.1: $TAG" >&2; exit 1; }
           test "$GITHUB_REF" = "refs/tags/$TAG" || { echo "Run this workflow from the $TAG tag." >&2; exit 1; }
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - name: Derive the release platforms
+        run: |
+          set -euo pipefail
+          echo "PLATFORMS=$(python3 scripts/release_platforms.py list)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.3.1'
