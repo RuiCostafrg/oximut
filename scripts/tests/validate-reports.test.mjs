@@ -112,7 +112,7 @@ test('checks that sources and mutators agree with the mutant list', async () => 
   const { validateReport } = await import(validator.href);
   const hash = 'a'.repeat(64);
   const bound = (sources, mutators) => ({ ...structuredClone(sample), sources, mutators });
-  const all = { selection: 'all', families: ['arithmetic', 'array-declaration', 'arrow-function', 'assignment-operator', 'block-statement', 'boolean-literal', 'comparison-boundary', 'conditional-expression', 'equality-operator', 'logical-operator', 'method-expression', 'object-literal', 'optional-chaining', 'string-literal', 'unary-operator', 'update-operator'] };
+  const all = { selection: 'all', families: ['arithmetic', 'array-declaration', 'arrow-function', 'assignment-operator', 'block-statement', 'boolean-literal', 'comparison-boundary', 'conditional-expression', 'equality-operator', 'logical-operator', 'method-expression', 'object-literal', 'optional-chaining', 'regex', 'string-literal', 'unary-operator', 'update-operator'] };
   const subject = '/fixture/src/subject.ts';
 
   // A file that kept no mutants is still listed, with a zero count.
