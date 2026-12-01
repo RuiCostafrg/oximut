@@ -150,44 +150,84 @@ impl<'a> RegexParser<'a> {
     }
 
     fn disjunction(&mut self) -> Option<()> {
+        let mut preceding_pipe = None;
         loop {
-            self.alternative()?;
-            if !self.eat('|') {
+            let start = self.pos;
+            let lone_anchor = self.alternative()?;
+            let end = self.pos;
+            let pipe = self.pos;
+            if self.eat('|') {
+                if let Some(index) = lone_anchor {
+                    // A lone anchor leaves an empty alternative. The printer
+                    // drops that alternative together with one `|`; prefer the
+                    // preceding one so the following alternative keeps its
+                    // separator, as in `a|^|b` -> `a|b`.
+                    if let Some(preceding) = preceding_pipe {
+                        self.mutations[index].start = preceding;
+                        self.mutations[index].end = end;
+                    } else {
+                        self.mutations[index].start = start;
+                        self.mutations[index].end = self.pos;
+                    }
+                }
+                preceding_pipe = Some(pipe);
+            } else {
+                if let (Some(index), Some(preceding)) = (lone_anchor, preceding_pipe) {
+                    self.mutations[index].start = preceding;
+                    self.mutations[index].end = end;
+                }
                 return Some(());
             }
         }
     }
 
-    fn alternative(&mut self) -> Option<()> {
+    /// Returns the anchor-removal mutation that empties this alternative, if
+    /// the alternative is exactly one bare `^` or `$`.
+    fn alternative(&mut self) -> Option<Option<usize>> {
+        let mut lone_anchor = None;
+        let mut terms = 0;
         while !matches!(self.peek(), None | Some('|' | ')')) {
-            self.term()?;
+            let first = self.mutations.len();
+            let anchor = self.term()?;
+            terms += 1;
+            if anchor {
+                lone_anchor = Some(first);
+            }
         }
-        Some(())
+        Some(if terms == 1 { lone_anchor } else { None })
     }
 
-    fn term(&mut self) -> Option<()> {
+    /// Returns true for a bare `^` or `$`, which the printer may treat as an
+    /// empty alternative when it is the only term.
+    fn term(&mut self) -> Option<bool> {
         match self.peek()? {
             '^' | '$' => {
                 let start = self.pos;
                 self.bump();
                 self.push(start, self.pos, "");
-                self.quantifier()
+                let before_quantifier = self.pos;
+                self.quantifier()?;
+                Some(self.pos == before_quantifier)
             }
             '(' => {
                 self.group()?;
-                self.quantifier()
+                self.quantifier()?;
+                Some(false)
             }
             '[' => {
                 self.class()?;
-                self.quantifier()
+                self.quantifier()?;
+                Some(false)
             }
             '\\' => {
                 self.escape(false)?;
-                self.quantifier()
+                self.quantifier()?;
+                Some(false)
             }
             '.' => {
                 self.bump();
-                self.quantifier()
+                self.quantifier()?;
+                Some(false)
             }
             '*' | '+' | '?' => None,
             '{' => match self.brace() {
@@ -195,13 +235,15 @@ impl<'a> RegexParser<'a> {
                 // look like a quantifier is a literal atom (as in JS Annex B).
                 Brace::NotQuantifier => {
                     self.bump();
-                    self.quantifier()
+                    self.quantifier()?;
+                    Some(false)
                 }
                 Brace::Invalid | Brace::Valid(_) => None,
             },
             _ => {
                 self.bump();
-                self.quantifier()
+                self.quantifier()?;
+                Some(false)
             }
         }
     }
@@ -1773,9 +1815,11 @@ fn generate_with(
             continue;
         }
         // Different edits can yield the very same file (`!!x` loses either `!`).
-        // Keep the first; never drop a mutant of the three older families.
+        // Keep the first, except where Stryker reports one mutant per edit even
+        // when the edited files match (`^^` loses either anchor).
         let first_of_its_kind = distinct.insert(Sha256::digest(code.as_bytes()).to_vec());
-        if !first_of_its_kind && !matches!(edit.operator, ARITHMETIC | BOOLEAN | COMPARISON) {
+        if !first_of_its_kind && !matches!(edit.operator, ARITHMETIC | BOOLEAN | COMPARISON | REGEX)
+        {
             collector.diagnostics.push(format!(
                 "excluded {id}: the edited file is identical to an earlier mutant's"
             ));
@@ -3367,6 +3411,26 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             (r#"const r = /\v+/;"#, r#"/\v+/"#, &[r#"/\v/"#, r#"/\V+/"#]),
             (r#"const r = /^/;"#, r#"/^/"#, &[]),
             (r#"const r = /$/;"#, r#"/$/"#, &[]),
+            (r#"const r = /^|a/;"#, r#"/^|a/"#, &[r#"/a/"#]),
+            (r#"const r = /a|^/;"#, r#"/a|^/"#, &[r#"/a/"#]),
+            (r#"const r = /(^|a)/;"#, r#"/(^|a)/"#, &[r#"/(a)/"#]),
+            (r#"const r = /(a|^)/;"#, r#"/(a|^)/"#, &[r#"/(a)/"#]),
+            (r#"const r = /^||a/;"#, r#"/^||a/"#, &[r#"/|a/"#]),
+            (r#"const r = /a||^/;"#, r#"/a||^/"#, &[r#"/a|/"#]),
+            (r#"const r = /^^/;"#, r#"/^^/"#, &[r#"/^/"#, r#"/^/"#]),
+            (
+                r#"const r = /^|^|a/;"#,
+                r#"/^|^|a/"#,
+                &[r#"/^|a/"#, r#"/^|a/"#],
+            ),
+            (r#"const r = /(a|^|b)/;"#, r#"/(a|^|b)/"#, &[r#"/(a|b)/"#]),
+            (
+                r#"const r = /(^|a|^)/;"#,
+                r#"/(^|a|^)/"#,
+                &[r#"/(a|^)/"#, r#"/(^|a)/"#],
+            ),
+            (r#"const r = /(^|)/;"#, r#"/(^|)/"#, &[r#"/()/"#]),
+            (r#"const r = /(^|a|)/;"#, r#"/(^|a|)/"#, &[r#"/(a|)/"#]),
             (r#"const r = /[\c]/;"#, r#"/[\c]/"#, &[r#"/[^\c]/"#]),
             (r#"const r = new RegExp("^", "");"#, r#""^""#, &[]),
             (
