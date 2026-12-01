@@ -632,7 +632,7 @@ impl<'a> Scheduler<'a> {
                 failed_signals.push(worker);
                 continue;
             }
-            let stop_by = Instant::now() + Duration::from_secs(7);
+            let stop_by = Instant::now() + Duration::from_millis(coordinator::SHUTDOWN_MS);
             if let Err(error) = write_frame(&mut worker.channel, &frame(STOP, b""), stop_by)
                 && !peer_gone(&error)
             {

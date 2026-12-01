@@ -22,11 +22,25 @@ const MAX_JOBS_PER_CONTROLLER: usize = 50;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024 + 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const OUTPUT_BYTES: usize = 32 * 1024;
-/// Shutdown must finish within the scheduler's 7 s slot bound: a graceful
-/// close reply, the controller's exit, then verified cleanup.
+/// Shutdown is bounded: a graceful close reply, the controller's exit, then
+/// verified cleanup. The scheduler gives a slot `SHUTDOWN_MS` to finish all three.
 const CLOSE_MS: u64 = 3_000;
-const EXIT_MS: u64 = 1_000;
+/// How long a controller that has acknowledged `close` and disconnected may take to
+/// disappear. Its own work is done by then (it exits within a few milliseconds of the
+/// disconnect), so what remains is the operating system tearing the process down. Traced
+/// on macOS CI runners, the median is 25 to 60 ms per job, and one of about 1,300
+/// shutdowns took 999 ms between the controller's exit handler and the parent seeing
+/// the exit. A second would then declare a healthy controller dead and invalidate the
+/// run's evidence; Linux has shown no such tail.
+const EXIT_MS: u64 = if cfg!(target_os = "macos") {
+    4_000
+} else {
+    1_000
+};
 const CLEANUP_MS: u64 = 2_000;
+/// The scheduler's bound for one slot's shutdown (7 s on Linux), with a second
+/// of margin over the three phases above.
+pub const SHUTDOWN_MS: u64 = CLOSE_MS + EXIT_MS + CLEANUP_MS + 1_000;
 /// Vitest resolves a run before its pool has awaited fork termination, so the
 /// last test fork may still be exiting when the reply arrives. Owned
 /// processes get this long (within the job deadline) to exit before leak
@@ -784,12 +798,14 @@ impl Controller {
     }
 
     /// Graceful close, falling back to verified cleanup. Either way, success
-    /// requires an empty owned tree afterwards; `Ok(false)` reports that the
-    /// controller had to be killed (it did not close gracefully).
-    fn close(mut self) -> Result<bool, String> {
-        let deadline = Instant::now() + Duration::from_millis(CLOSE_MS);
+    /// requires an empty owned tree afterwards; `Ok(Some(why))` reports that the
+    /// controller had to be killed (it did not close gracefully) and why.
+    fn close(mut self) -> Result<Option<String>, String> {
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(CLOSE_MS);
         let graceful = match self.request("close", &serde_json::json!({}), deadline) {
             Ok(Reply::Result(_)) => {
+                let replied = started.elapsed();
                 let _ = self.channel.shutdown(std::net::Shutdown::Both);
                 let exit_by = Instant::now() + Duration::from_millis(EXIT_MS);
                 let exited = wait::child_exit(&mut self.child, exit_by)
@@ -797,9 +813,16 @@ impl Controller {
                     .flatten()
                     .is_some();
                 self.reaped |= exited;
-                exited
+                (!exited).then(|| {
+                    format!(
+                        "no exit within {EXIT_MS} ms of the close reply, which took {} ms",
+                        replied.as_millis()
+                    )
+                })
             }
-            _ => false,
+            Ok(Reply::Error(error)) => Some(format!("close was refused: {error}")),
+            Err(Wait::Deadline) => Some(format!("no close reply within {CLOSE_MS} ms")),
+            Err(Wait::Failed(error)) => Some(format!("close failed: {error}")),
         };
         self.terminate().map(|()| graceful)
     }
@@ -876,9 +899,9 @@ impl Coordinator {
     }
 
     /// Retires the controller. Only a failed verified cleanup is an error
-    /// (and poisons the slot); `Ok(false)` means it had to be killed.
-    fn close(&mut self) -> Result<bool, String> {
-        let closed = self.controller.take().map_or(Ok(true), Controller::close);
+    /// (and poisons the slot); `Ok(Some(why))` means it had to be killed.
+    fn close(&mut self) -> Result<Option<String>, String> {
+        let closed = self.controller.take().map_or(Ok(None), Controller::close);
         if let Err(error) = &closed {
             self.poisoned.get_or_insert_with(|| error.clone());
         }
@@ -1220,10 +1243,12 @@ impl Coordinator {
     /// Final shutdown: close the controller and prove the slot owns nothing.
     pub fn finish(&mut self) -> Result<(), String> {
         // A controller that must be killed at shutdown invalidates evidence.
-        let closed = self.close().and_then(|graceful| {
-            graceful
-                .then_some(())
-                .ok_or_else(|| "Controller did not close; owned processes reaped".to_string())
+        let closed = self.close().and_then(|killed| {
+            killed.map_or(Ok(()), |why| {
+                Err(format!(
+                    "Controller did not close ({why}); owned processes reaped"
+                ))
+            })
         });
         let deadline = Instant::now() + Duration::from_millis(CLEANUP_MS);
         loop {

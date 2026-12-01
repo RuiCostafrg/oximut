@@ -15,7 +15,7 @@
     "typecheck": "tsc -p packages/vitest-adapter/tsconfig.json",
     "test": "npm run test:fixtures && npm run test:adapter && npm run test:benchmarks",
     "test:fixtures": "vitest run --config fixtures/pure/vitest.config.ts && vitest run --config fixtures/stateful/vitest.config.ts",
-    "test:adapter": "node --test packages/vitest-adapter/test/*.test.mjs",
+    "test:adapter": "node --test --test-timeout=600000 packages/vitest-adapter/test/*.test.mjs",
     "test:benchmarks": "python3 -m unittest discover -s benchmarks/tests -v",
     "benchmark": "python3 benchmarks/run.py",
     "experiment": "node packages/vitest-adapter/experiment.mjs --output .oximut/experiment.json"
