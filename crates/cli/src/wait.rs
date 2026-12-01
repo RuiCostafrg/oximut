@@ -123,7 +123,8 @@ pub fn any_exit(
             match std::io::Error::last_os_error().raw_os_error() {
                 // Exited (or never existed): a zombie only counts when ours.
                 Some(libc::ESRCH) => {
-                    if ours_to_reap(pid) {
+                    let gone = crate::processes::identity(pid).ok().flatten().is_none();
+                    if gone || ours_to_reap(pid) {
                         return;
                     }
                 }

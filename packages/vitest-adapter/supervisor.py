@@ -24,8 +24,13 @@ owned_group = None
 
 
 def _ps(*args):
-    result = subprocess.run(['ps', *args], capture_output=True, text=True)
-    return result.stdout
+    return _ps_rows(*args)[0]
+
+
+def _ps_rows(*args):
+    """`ps` output and the PID of the probe itself, which a snapshot must not list."""
+    probe = subprocess.Popen(['ps', *args], stdout=subprocess.PIPE, text=True)
+    return probe.communicate()[0], probe.pid
 
 
 def _darwin_row(fields):
@@ -137,12 +142,14 @@ def snapshot(deadline=None):
     check_deadline(deadline)
     result = {}
     if DARWIN:
-        for row in _ps('-ax', '-o', 'pid=,ppid=,pgid=,state=,lstart=').splitlines():
+        text, probe_pid = _ps_rows('-ax', '-o', 'pid=,ppid=,pgid=,state=,lstart=')
+        for row in text.splitlines():
             check_deadline(deadline)
             fields = row.split()
             if len(fields) >= 5:
                 pid, identity = _darwin_row(fields)
-                result[pid] = identity
+                if pid != probe_pid:
+                    result[pid] = identity
         check_deadline(deadline)
         return result
     for item in os.listdir('/proc'):

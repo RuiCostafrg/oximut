@@ -2572,6 +2572,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn exited_process_without_memory_map_has_no_resident_working_set() {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .arg("--list")
