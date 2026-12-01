@@ -28,12 +28,16 @@ async function exists(path) {
   }
 }
 const DARWIN = process.platform === 'darwin';
-/** macOS has no /proc: `ps` rows of pid, parent, process group and start time. */
+/**
+ * macOS has no /proc: `ps` rows of pid, parent, process group and start time (five
+ * words: `Mon Dec  1 00:15:20 2026`). The probes are `ps` processes themselves, ours
+ * and the supervisor's, so rows of a `ps` command are left out.
+ */
 function psRows(...selection) {
   return new Promise((resolvePs, reject) => {
     execFile(
       'ps',
-      ['-o', 'pid=,ppid=,pgid=,lstart=', ...selection],
+      ['-o', 'pid=,ppid=,pgid=,lstart=,comm=', ...selection],
       { encoding: 'utf8' },
       (error, stdout) => {
         // ps exits 1 when -p names no live process.
@@ -43,12 +47,13 @@ function psRows(...selection) {
           stdout
             .split('\n')
             .map((line) => line.trim().split(/\s+/))
-            .filter((fields) => fields.length >= 4 && /^\d+$/.test(fields[0]))
-            .map(([pid, parent, group, ...start]) => ({
+            .filter((fields) => fields.length >= 9 && /^\d+$/.test(fields[0]))
+            .filter((fields) => fields.slice(8).join(' ').split('/').at(-1) !== 'ps')
+            .map(([pid, parent, group, ...rest]) => ({
               pid: Number(pid),
               parent: Number(parent),
               group: Number(group),
-              start: start.join(' '),
+              start: rest.slice(0, 5).join(' '),
             })),
         );
       },

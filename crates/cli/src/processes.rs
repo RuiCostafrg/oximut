@@ -344,28 +344,32 @@ pub mod mac {
             return *known;
         }
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
-        let mut buffer = vec![0u8; 1 << 20];
-        let mut size = buffer.len();
-        let status = unsafe {
-            libc::sysctl(
-                mib.as_mut_ptr(),
-                3,
-                buffer.as_mut_ptr().cast::<c_void>(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        let found = status == 0
-            && buffer[..size]
-                .windows(entry.len())
-                .any(|window| window == entry);
-        // A failed read (the process exited, or is not ours) is not cached: the
-        // answer for a live process of this user does not change, but a PID that
-        // was mid-exec can.
-        if status == 0
-            && let Ok(mut cache) = TAGGED.lock()
-        {
+        thread_local! {
+            // ARG_MAX bytes, allocated once per thread (zero pages are lazy).
+            static BUFFER: std::cell::RefCell<Vec<u8>> =
+                std::cell::RefCell::new(vec![0u8; 1 << 20]);
+        }
+        let found = BUFFER.with_borrow_mut(|buffer| {
+            let mut size = buffer.len();
+            let status = unsafe {
+                libc::sysctl(
+                    mib.as_mut_ptr(),
+                    3,
+                    buffer.as_mut_ptr().cast::<c_void>(),
+                    &mut size,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            status == 0
+                && buffer[..size]
+                    .windows(entry.len())
+                    .any(|window| window == entry)
+        });
+        // Negative answers are cached too: an unreadable process (exited, or
+        // another user's) does not become readable, and rescanning hundreds of
+        // system daemons on every sample would dominate the accounting cost.
+        if let Ok(mut cache) = TAGGED.lock() {
             let cache = cache.get_or_insert_default();
             if cache.len() > 100_000 {
                 cache.clear();
@@ -389,6 +393,7 @@ pub mod mac {
 
     /// The fields of `proc_bsdinfo` the ownership scans need.
     pub struct Bsd {
+        pub uid: u32,
         pub ppid: u32,
         pub pgid: u32,
         /// Process start time in microseconds since the epoch.
@@ -438,6 +443,7 @@ pub mod mac {
             ));
         }
         Ok(Some(Bsd {
+            uid: info.pbi_uid,
             ppid: info.pbi_ppid,
             pgid: info.pbi_pgid,
             start: info
@@ -451,7 +457,10 @@ pub mod mac {
     /// process group, or carrying the owner tag) is attributed to this process, as
     /// a subreaper would adopt it.
     pub fn attributed(pid: u32, info: &Bsd) -> (u32, u64) {
-        let adopted = info.ppid <= 1 && (owns_group(info.pgid) || carries_tag(pid, info.start));
+        // Only this user's processes can carry the tag (and be read for it).
+        let adopted = info.ppid <= 1
+            && (owns_group(info.pgid)
+                || (info.uid == unsafe { libc::geteuid() } && carries_tag(pid, info.start)));
         (
             if adopted {
                 std::process::id()
