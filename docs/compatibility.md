@@ -135,6 +135,8 @@ Notes:
   token (`a-+b` would become `a--b`; `typeof!x` would lose its keyword), when the
   replacement leaves the file unchanged, or when the edited file no longer parses
   (`1?.b` would become `1.b`).
+* Regex replacements on the same span keep the parser's insertion order, not
+  Stryker's order; the set of replacements is the same.
 * Edits that yield exactly the same file produce one mutant, except for the first three
   families, whose mutants are never merged; when a newer family would repeat an older
   family's mutant (`if (true)` → `if (false)`), the older mutant is the one kept.

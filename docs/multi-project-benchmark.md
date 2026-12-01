@@ -65,8 +65,9 @@ same list to Oximut `--source` and Stryker `mutate`). They do not generate the s
   operator Oximut mirrors. `--scope full` runs everything each tool has by default (Stryker then also
   generates its `CallExpression` mutants).
 * The operators still differ in detail (Stryker's arithmetic operator also rewrites `%`, it reprints some
-  expressions, and it keeps a replacement Oximut drops when it would fuse with the preceding token), so
-  every cell records both exact edited-file identity
+  expressions, and it keeps a replacement Oximut drops when it would fuse with the preceding token; the
+  regex parser emits no mutants for a pattern it rejects and drops a replacement whose edited file does not
+  parse), so every cell records both exact edited-file identity
   sets (`benchmarks/m6.py` `mutation_identity`), how many edits are shared, and whether the tools agree
   on the shared mutants. Unlike the colord harness, unequal scopes are reported, not rejected.
 * `vitest.related` is switched off for Stryker, as in the colord benchmark; pass `--stryker-related` to keep
