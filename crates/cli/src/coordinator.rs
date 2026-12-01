@@ -497,6 +497,50 @@ fn semi_space_flag(override_mib: Option<&str>, node_options: Option<&str>) -> Op
     Some(format!("--max-semi-space-size={mib}"))
 }
 
+/// Initial old-generation size of the controller's V8 heap, in MiB (see `old_generation_flags`).
+const DEFAULT_INITIAL_OLD_SPACE_MIB: u64 = 16;
+/// How far the controller's old generation may grow past its live size before V8 collects it.
+const DEFAULT_HEAP_GROWING_PERCENT: u64 = 100;
+
+/// The Node flags that keep the controller's old generation near what is live.
+///
+/// V8 collects the old generation only after it has grown past a floor and a growing factor
+/// tuned for throughput: measured on tslog and ufo, the controller's old space reached 80 to
+/// 134 MiB with 27 to 45 MiB of it live before a full collection, and the process held that peak
+/// for seconds after the collection had freed it. That was the largest process in a small
+/// project's peak (430 to 470 MiB Pss of 620 to 780). A 16 MiB floor and a growing percent of 100
+/// keep the heap within twice what is live, at about 1% more CPU time (40 and 70 cut a little
+/// more memory and cost more: 5% wall on colord-scale at 40). `OXIMUT_INITIAL_OLD_SPACE_MIB` and `OXIMUT_HEAP_GROWING_PERCENT`
+/// override the values (0 leaves V8's own), and a flag of the same name in `NODE_OPTIONS`
+/// wins.
+fn old_generation_flags(
+    initial_mib: Option<&str>,
+    growing_percent: Option<&str>,
+    node_options: Option<&str>,
+) -> Vec<String> {
+    let value = |raw: Option<&str>, default: u64| match raw {
+        None | Some("") => Some(default),
+        Some(raw) => raw.parse::<u64>().ok(),
+    };
+    let own = |name: &str| {
+        node_options.is_some_and(|options| options.split_whitespace().any(|a| a.starts_with(name)))
+    };
+    let mut flags = vec![];
+    if let Some(mib) = value(initial_mib, DEFAULT_INITIAL_OLD_SPACE_MIB)
+        && mib > 0
+        && !own("--initial-old-space-size")
+    {
+        flags.push(format!("--initial-old-space-size={mib}"));
+    }
+    if let Some(percent) = value(growing_percent, DEFAULT_HEAP_GROWING_PERCENT)
+        && percent > 0
+        && !own("--heap-growing-percent")
+    {
+        flags.push(format!("--heap-growing-percent={percent}"));
+    }
+    flags
+}
+
 impl Controller {
     fn spawn(options: &Options, worker: &Path) -> Result<Self, String> {
         probe_pidfd()?;
@@ -509,6 +553,11 @@ impl Controller {
         ) {
             command.arg(flag);
         }
+        command.args(old_generation_flags(
+            env::var("OXIMUT_INITIAL_OLD_SPACE_MIB").ok().as_deref(),
+            env::var("OXIMUT_HEAP_GROWING_PERCENT").ok().as_deref(),
+            env::var("NODE_OPTIONS").ok().as_deref(),
+        ));
         command
             .arg(worker)
             .current_dir(&options.root)
@@ -1403,6 +1452,40 @@ mod tests {
         assert_eq!(
             semi_space_flag(None, Some("--max-semi-space-size=32 --no-warnings")),
             None
+        );
+    }
+
+    #[test]
+    fn the_controller_old_generation_is_kept_near_its_live_size_unless_the_user_chose() {
+        assert_eq!(
+            old_generation_flags(None, None, None),
+            ["--initial-old-space-size=16", "--heap-growing-percent=100"]
+        );
+        assert_eq!(
+            old_generation_flags(
+                Some("32"),
+                Some(""),
+                Some("--no-warnings --max-old-space-size=4096")
+            ),
+            ["--initial-old-space-size=32", "--heap-growing-percent=100"]
+        );
+        // 0 and anything unusable leave V8's own value for that flag.
+        assert_eq!(
+            old_generation_flags(Some("0"), Some("many"), None),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            old_generation_flags(None, Some("0"), None),
+            ["--initial-old-space-size=16"]
+        );
+        // A flag of the user's own is never overridden.
+        assert_eq!(
+            old_generation_flags(None, None, Some("--heap-growing-percent=200")),
+            ["--initial-old-space-size=16"]
+        );
+        assert_eq!(
+            old_generation_flags(None, None, Some("--initial-old-space-size=256")),
+            ["--heap-growing-percent=100"]
         );
     }
 

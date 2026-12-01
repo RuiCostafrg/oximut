@@ -250,7 +250,7 @@ eligible.
 
 Where the peak goes is measured, not guessed: `benchmarks/memory_attribution.py` attributes a
 run's peak Pss to the Rust CLI, the scheduler, the controller, the zygote, the templates and the
-lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Three things keep it down:
+lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Four things keep it down:
 
 - the mutants of a switched file share one module and one source map instead of a copy each;
 - a template is built when the slots come within three lanes per slot of the first lane that
@@ -261,7 +261,17 @@ lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Three thin
   page it touched; after a forced collection the controller's young generation was 62 MiB
   committed with nothing in it, out of 350 to 440 MiB resident. `OXIMUT_MAX_SEMI_SPACE_MIB`
   overrides the cap (0 leaves Node's default); a `--max-semi-space-size` of your own, on the
-  process or in `NODE_OPTIONS`, is never overridden.
+  process or in `NODE_OPTIONS`, is never overridden;
+- the controller's old generation is kept near its live size (`--initial-old-space-size=16
+  --heap-growing-percent=100`).
+  V8 collects the old generation only after a floor and a growing factor tuned for throughput:
+  on tslog and ufo the controller's old space reached 80 to 134 MiB with 27 to 45 MiB live before
+  its first full collection, and the process kept that peak for seconds after it was freed,
+  430 to 470 MiB Pss out of a 620 to 780 MiB peak. With the flags the controller peaks near
+  300 MiB, at about 1% more CPU time (a growing percent of 40 saves a little more and costs 5% of
+  wall time on `colord-scale`). `OXIMUT_INITIAL_OLD_SPACE_MIB` and `OXIMUT_HEAP_GROWING_PERCENT` override the values
+  (0 leaves V8's own); a flag of the same name in `NODE_OPTIONS` is never overridden. Only the controller takes them: lanes are short-lived and their garbage
+  collection would be paid per mutant.
 
 ## Rolling lanes (automatic with two or more workers)
 
