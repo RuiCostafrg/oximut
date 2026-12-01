@@ -14,6 +14,9 @@ spec = importlib.util.spec_from_file_location(
     'oximut_supervisor', REPO / 'packages/vitest-adapter/supervisor.py')
 supervisor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(supervisor)
+# The cleanup tests below mock the Linux subreaper/pidfd flow, so they exercise
+# it on every host; the macOS substitutions have their own tests at the end.
+supervisor.DARWIN = False
 
 
 class PidfdRoutedToKill(unittest.TestCase):
@@ -533,3 +536,49 @@ class RealPidfdCleanup(unittest.TestCase):
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=3)
+
+class DarwinSubstitutions(unittest.TestCase):
+    """macOS has no subreaper, /proc or pidfd: ps rows, groups and a re-read before kill."""
+
+    def setUp(self):
+        for name, value in [('DARWIN', True), ('owned_group', 500)]:
+            patcher = patch.object(supervisor, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_an_orphan_in_the_owned_group_is_adopted_by_the_supervisor(self):
+        me = supervisor.os.getpid()
+        rows = [(500, me, 500, 'S', '1.000000'),
+                (501, 1, 500, 'S', '2.000000'),
+                (502, 1, 777, 'S', '3.000000'),
+                (503, 501, 500, 'Z', '4.000000')]
+        with patch.object(supervisor, 'darwin_rows', return_value=rows):
+            table = supervisor.snapshot()
+        self.assertEqual(table[501][0], me)   # orphan inside the owned group
+        self.assertEqual(table[502][0], 1)    # outside it: not ours
+        self.assertEqual(table[503], (501, '4.000000', 'Z'))
+        self.assertEqual(sorted(supervisor.descendants(table, me)), [500, 501, 503])
+
+    def test_libproc_reads_this_process_without_a_helper_process(self):
+        if sys.platform != 'darwin':
+            self.skipTest('libproc is macOS only')
+        row = supervisor._darwin_row(supervisor.os.getpid())
+        self.assertEqual(row[0], supervisor.os.getpid())
+        self.assertEqual(row[1], supervisor.os.getppid())
+        self.assertIn(row[0], [item[0] for item in supervisor.darwin_rows()])
+
+    def test_a_signal_follows_an_identity_re_read_and_never_a_stale_identity(self):
+        with (patch.object(supervisor, 'process_identity',
+                           return_value=(1, 'now', 'S')),
+              patch.object(supervisor.os, 'kill') as kill):
+            self.assertFalse(supervisor.signal_verified(7, 'earlier', None))
+            kill.assert_not_called()
+            self.assertTrue(supervisor.signal_verified(7, 'now', None))
+            kill.assert_called_once_with(7, supervisor.signal.SIGKILL)
+
+    def test_pidfd_probe_is_skipped(self):
+        supervisor.probe_pidfd()
+
+
+if __name__ == '__main__':
+    unittest.main()

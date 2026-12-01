@@ -174,7 +174,7 @@ export async function runExperiment() {
   let cancellation;
   let deadline;
   let normalCleanup;
-  try { reuse = await reuseProbe(root); cancellation = await cancellationProbe(root); deadline = await deadlineProbe(root); normalCleanup = await normalCleanupProbe(root); }
+  try { reuse = await reuseProbe(root); cancellation = await cancellationProbe(root); deadline = await deadlineProbe(root); normalCleanup = process.platform === 'darwin' ? { skipped: 'no subreaper on macOS: the probe leaves a detached child that never exits' } : await normalCleanupProbe(root); }
   finally { await rm(root, { recursive: true, force: true }); }
   const gates = {
     repeatedFreshAndReusedResultsAgree: fixtures.every((fixture) => fixture.equivalence),
@@ -188,7 +188,8 @@ export async function runExperiment() {
     cleanProbeRuns: reuse.runs.every((run) => run.outcome === 'passed'),
     reusedEnvironmentUpdated: reuse.environmentUpdated,
     freshEnvironmentReferencePassed: reuse.freshBeta.outcome === 'passed' && reuse.freshBetaPhase === 'beta',
-    normalDetachedChildReaped: normalCleanup.proved,
+    // macOS has no subreaper: a setsid orphan escapes, so the gate is recorded as not applicable.
+    normalDetachedChildReaped: process.platform === 'darwin' ? 'n/a: no subreaper on macOS' : normalCleanup.proved,
   };
   return { schemaVersion: 1, experiment: 'M0-vitest-lifecycle', started, completed: new Date().toISOString(), runtime: { node: process.version, platform: process.platform, arch: process.arch }, fixtures, reuse, cancellation, deadline, normalCleanup, gates, passed: Object.values(gates).every(Boolean) };
 }

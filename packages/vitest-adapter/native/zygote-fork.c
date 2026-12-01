@@ -1,8 +1,13 @@
 // Minimal N-API addon for a Node "zygote" fork server.
 //
-// Compiled with gcc -shared -fPIC and loaded by Node. Node/libuv symbols are
+// Compiled with gcc -shared -fPIC (Linux/glibc) or clang -bundle
+// -undefined dynamic_lookup (macOS) and loaded by Node. Node/libuv symbols are
 // intentionally left undefined so they bind against the node binary at dlopen
 // time (do NOT link with -z defs).
+//
+// Linux needs glibc-specific repairs around fork() (V8's MADV_DONTFORK heap and
+// a sleeping-waiter condvar); macOS needs neither and forks plainly. The
+// Linux-only parts are under `#ifdef __linux__`.
 #include <node_api.h>
 #include <uv.h>
 
@@ -47,6 +52,15 @@ static void DumpStack(int sig) {
   backtrace_symbols_fd(frames, n, 2);
 }
 
+#include <stdint.h>
+
+// Diagnostics of the last fork; only Linux fills them in (futexOffset stays -1
+// elsewhere).
+static long futex_offset = -1;  // offset of __g_signals[0] in pthread_cond_t
+static uintptr_t last_condvar = 0;
+static int last_workers = 0;
+
+#ifdef __linux__
 static int ReenableForkCopy(void) {
   FILE* maps = fopen("/proc/self/maps", "re");
   if (!maps) return -1;
@@ -74,9 +88,6 @@ static int ReenableForkCopy(void) {
 #include <sys/syscall.h>
 #include <time.h>
 
-static long futex_offset = -1;  // offset of __g_signals[0] in pthread_cond_t
-static uintptr_t last_condvar = 0;
-static int last_workers = 0;
 
 static int ReadSyscall(pid_t tid, long* nr, uintptr_t* arg0) {
   char path[64], buf[256];
@@ -166,10 +177,13 @@ static int FindWorkerCondvar(uintptr_t* condvar, int* workers) {
   return result;
 }
 
+#endif  // __linux__
+
 // fork(): returns the pid (0 in the child), or -2 while a V8 worker is busy.
 // In the child the libuv loop must be reinitialized before any further loop use.
 static napi_value Fork(napi_env env, napi_callback_info info) {
   (void)info;
+#ifdef __linux__
   if (futex_offset < 0) futex_offset = CalibrateFutexOffset();
   if (futex_offset < 0) {
     napi_throw_error(env, NULL, "fork: could not calibrate the condvar layout");
@@ -186,15 +200,18 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
   last_condvar = condvar;
   last_workers = workers;
   if (ReenableForkCopy() < 0) return ThrowErrno(env, "maps", errno);
+#endif
   pid_t pid = fork();
   if (pid < 0) return ThrowErrno(env, "fork", errno);
   if (pid == 0) {
+#ifdef __linux__
     // As uv_cond_init does: a fresh condvar on the monotonic clock.
     pthread_condattr_t attr;
     pthread_condattr_init(&attr);
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     pthread_cond_init((pthread_cond_t*)condvar, &attr);
     pthread_condattr_destroy(&attr);
+#endif
     signal(SIGUSR2, DumpStack);  // diagnostic: kill -USR2 <pid> prints a stack
     int rc = uv_loop_fork(uv_default_loop());
     if (rc != 0) {
@@ -226,8 +243,24 @@ static napi_value LastCondvar(napi_env env, napi_callback_info info) {
 static napi_value Socketpair(napi_env env, napi_callback_info info) {
   (void)info;
   int fds[2];
+#ifdef SOCK_CLOEXEC
   if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0)
     return ThrowErrno(env, "socketpair", errno);
+#else
+  // macOS has no SOCK_CLOEXEC: set it right after creation (the zygote is
+  // single-threaded in its fork path, so there is no race with an exec).
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+    return ThrowErrno(env, "socketpair", errno);
+  for (int i = 0; i < 2; i++) {
+    int flags = fcntl(fds[i], F_GETFD);
+    if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
+      int err = errno;
+      close(fds[0]);
+      close(fds[1]);
+      return ThrowErrno(env, "fcntl(FD_CLOEXEC)", err);
+    }
+  }
+#endif
 
   napi_value arr, a, b;
   if (napi_create_array_with_length(env, 2, &arr) != napi_ok) return NULL;

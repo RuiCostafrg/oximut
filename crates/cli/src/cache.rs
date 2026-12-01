@@ -765,6 +765,7 @@ fn runtime_identity(options: &Options) -> Result<Vec<u8>, String> {
     }
     let existing = super::descendants(std::process::id());
     let mut child = command.spawn().map_err(|e| format!("node runtime: {e}"))?;
+    super::processes::register_group(child.id());
     let deadline = Instant::now() + Duration::from_millis(options.deadlines.baseline_ms.min(5_000));
     let mut owned = std::collections::BTreeMap::new();
     let result = loop {
@@ -965,7 +966,20 @@ fn fingerprint_inputs(
                 &env::current_dir().unwrap_or_else(|_| options.root.clone()),
             )
         })
-        .map(|p| p.canonicalize().unwrap_or(p));
+        // A report that does not exist yet resolves through its directory, so the
+        // fingerprint is the same before and after the first run (on macOS the
+        // temporary directory is itself a symlink: /var -> /private/var).
+        .map(|p| {
+            p.canonicalize().unwrap_or_else(|_| {
+                match (
+                    p.parent().and_then(|dir| dir.canonicalize().ok()),
+                    p.file_name(),
+                ) {
+                    (Some(dir), Some(name)) => dir.join(name),
+                    _ => p,
+                }
+            })
+        });
     let mut tree = Tree {
         hash: Sha256::new(),
         allowed,
@@ -1046,9 +1060,19 @@ fn hash_environment(
     environment: &std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
     declared: &[String],
 ) {
+    // The macOS per-run owner tag (see `processes::mac`) differs on every run and
+    // says nothing about the project's inputs. Elsewhere Oximut never sets it, so
+    // it is an ordinary variable and stays hashed.
+    let environment: std::collections::BTreeMap<_, _> = environment
+        .iter()
+        .filter(|(name, _)| {
+            !cfg!(target_os = "macos") || name.as_encoded_bytes() != b"OXIMUT_OWNER_TAG"
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
     part(hash, b"inherited-environment");
     part(hash, &(environment.len() as u64).to_le_bytes());
-    for (name, value) in environment {
+    for (name, value) in &environment {
         part(hash, name.as_encoded_bytes());
         part(hash, value.as_encoded_bytes());
     }

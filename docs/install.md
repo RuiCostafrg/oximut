@@ -33,7 +33,10 @@ Oximut supports source checkout installation. See the
 [1.0.1 release notes](release-notes-1.0.1.md) for the release channels and
 [source distribution](distribution.md) for the archive format and prerequisites.
 
-The stable source validation host is Ubuntu 24.04 x86-64 with Rust **1.96.0**, Node **26.3.1**, npm
+Source builds also work on Linux arm64 and on macOS arm64, which have no prebuilt
+package yet (Xcode command-line tools
+provide the C compiler for the optional addon). The stable source validation host is
+Ubuntu 24.04 x86-64 with Rust **1.96.0**, Node **26.3.1**, npm
 **11.16.0**, and Python 3. Use the checkout's `rust-toolchain.toml`, `.node-version`,
 and `package.json` pins. Node and Python must also be on PATH when running the
 installed command. A source build needs network access to the Cargo and npm
@@ -76,7 +79,7 @@ install or modify that project's dependencies.
 the native executable's development default refers to the build checkout's
 adapter. Use the launcher above, or pass an explicit adapter with its dependencies.
 
-On Linux with glibc and a C compiler, the installer also compiles an optional
+On Linux with glibc (or macOS) and a C compiler, the installer also compiles an optional
 native "zygote" addon into the bundle; otherwise it prints a skip notice, the
 install still succeeds, and Oximut uses normal workers. It is used by default on
 Linux, because persistent execution is the default (opt out with `--no-zygote` or

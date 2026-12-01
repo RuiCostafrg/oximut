@@ -10,6 +10,7 @@ import {
   cpuBudgetWaitMs,
   cpuTicks,
   killTree,
+  parsePsTime,
   processTree,
   sampleWindowMs,
 } from '../worker-liveness.ts';
@@ -175,4 +176,23 @@ test('killTree reports every process it signals, leaves first, and ignores a mis
   const signalled = [];
   killTree(2 ** 31 - 3, (pid) => signalled.push(pid));
   assert.deepEqual(signalled, [2 ** 31 - 3]);
+});
+
+test('parsePsTime reads the CPU time macOS ps prints, in 1/100 s ticks', () => {
+  assert.equal(parsePsTime(' 0:00.07\n'), 7);
+  assert.equal(parsePsTime('1:02.50'), 6250);
+  assert.equal(parsePsTime('1:02:03.45'), 372345);
+  assert.equal(parsePsTime('2-01:00:00'), 2 * 8640000 + 360000);
+  assert.equal(parsePsTime('garbage'), undefined);
+});
+
+test('cpuTicks and processTree work on the host platform', async () => {
+  const child = spawnNode('setTimeout(() => {}, 2000)');
+  try {
+    await sleep(100);
+    assert.ok(processTree(process.pid).includes(child.pid));
+    assert.equal(typeof cpuTicks(child.pid), 'number');
+  } finally {
+    child.kill('SIGKILL');
+  }
 });

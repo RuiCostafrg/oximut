@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 const repository = resolve(import.meta.dirname, '../../..');
 // Longest a lane waits for its neighbours, and how long a `mid*` lane holds its slot.
@@ -336,6 +337,10 @@ test('a lane stopped at its deadline takes its whole process tree with it', {
   // reaper still answers signal 0, so look at its state).
   const running = async () => {
     try {
+      if (process.platform !== 'linux') {
+        const { stdout } = await promisify(execFile)('ps', ['-o', 'stat=', '-p', String(child)]);
+        return stdout.trim() !== '' && !/^[ZX]/.test(stdout.trim());
+      }
       const stat = await readFile(`/proc/${child}/stat`, 'utf8');
       return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(')') + 2));
     } catch {

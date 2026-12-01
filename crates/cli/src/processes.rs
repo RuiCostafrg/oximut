@@ -1,4 +1,9 @@
-//! One broad /proc discovery, with pure projections for each process tree.
+//! One broad process discovery, with pure projections for each process tree.
+//!
+//! Linux reads `/proc`. macOS has no `/proc` and no child subreaper, so it reads
+//! libproc instead and emulates a subreaper with process groups: see [`mac`].
+// The Linux-only helpers (`/proc/<pid>/children` walking) are unused on macOS.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
@@ -22,6 +27,23 @@ fn read_record(mut reader: impl std::io::Read) -> std::io::Result<String> {
     })
 }
 
+#[cfg(target_os = "macos")]
+#[allow(unused_imports)]
+pub use mac::{register_group, resident_bytes};
+
+/// Records that `pid`, a child just spawned with its own process group, leads a
+/// group this process owns. macOS has no subreaper, so a descendant orphaned
+/// inside an owned group is attributed to this process by [`identity`]. Linux
+/// adopts orphans with `PR_SET_CHILD_SUBREAPER`, which needs no registration.
+#[cfg(not(target_os = "macos"))]
+pub fn register_group(_pid: u32) {}
+
+#[cfg(target_os = "macos")]
+pub fn identity(pid: u32) -> Result<Option<(u32, u64)>, String> {
+    mac::identity(pid)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn identity(pid: u32) -> Result<Option<(u32, u64)>, String> {
     let stat = match read_proc(format!("/proc/{pid}/stat")) {
         Ok(stat) => stat,
@@ -125,6 +147,15 @@ fn parse_children(
 pub struct ProcessTable(BTreeMap<u32, (u32, u64)>);
 
 impl ProcessTable {
+    #[cfg(target_os = "macos")]
+    pub fn read_for_cleanup() -> Self {
+        let Ok(pids) = mac::list_pids() else {
+            return Self::default();
+        };
+        Self::collect(pids.into_iter().map(|pid| Ok(Some(pid))), identity).unwrap_or_default()
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn read_for_cleanup() -> Self {
         // Match cleanup's existing best-effort directory/stat handling. Never
         // retain this table between calls or reuse an accounting sample to kill.
@@ -138,6 +169,16 @@ impl ProcessTable {
         Self::collect(pids, identity).unwrap_or_default()
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn read_with(
+        read_identity: impl FnMut(u32) -> Result<Option<(u32, u64)>, String>,
+    ) -> Result<Self, String> {
+        let pids =
+            mac::list_pids().map_err(|error| format!("process accounting unavailable: {error}"))?;
+        Self::collect(pids.into_iter().map(|pid| Ok(Some(pid))), read_identity)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn read_with(
         read_identity: impl FnMut(u32) -> Result<Option<(u32, u64)>, String>,
     ) -> Result<Self, String> {
@@ -176,6 +217,13 @@ impl ProcessTable {
     /// links (CONFIG_PROC_CHILDREN). Any sign that the tree changed during the
     /// walk is an error; callers then use broad discovery for that sample.
     /// Cleanup verification and forced samples always use broad discovery.
+    #[cfg(target_os = "macos")]
+    pub fn read_tree(_root: u32) -> Result<Option<Self>, String> {
+        // macOS has no per-task `children` links: callers use broad discovery.
+        Ok(None)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn read_tree(root: u32) -> Result<Option<Self>, String> {
         if fs::metadata(format!("/proc/{root}/task/{root}/children")).is_err() {
             return Ok(None);
@@ -238,6 +286,280 @@ impl ProcessTable {
             .filter(|(pid, _)| owned.contains(pid))
             .map(|(&pid, &(_, start))| (pid, start))
             .collect()
+    }
+}
+
+/// macOS process discovery through libproc, plus a subreaper emulation.
+///
+/// Linux gives each owner (the CLI and every slot) `PR_SET_CHILD_SUBREAPER`, so
+/// any process orphaned below it is re-parented to it and stays reachable by
+/// walking parent links. macOS has no such facility: an orphan is re-parented to
+/// launchd (PID 1). [`identity`] therefore reports an orphan (parent 1) as a child
+/// of this process when it is recognisably ours, which restores the adoption
+/// semantics the ownership scans rely on:
+///
+/// - it sits in a process group this process started (children are spawned with
+///   `process_group(0)` and registered through [`register_group`], bound to the
+///   leader's start time so a reused PID is never claimed); it is adopted by the
+///   group's leader while that lives, like the nearest subreaper, or
+/// - its environment carries `OXIMUT_OWNER_TAG`, which `main` sets once and every
+///   descendant inherits, so even a `setsid` daemon is attributed. A process that
+///   both leaves its group and starts with an environment that drops the tag
+///   escapes, which Linux's subreaper would still catch.
+#[cfg(target_os = "macos")]
+pub mod mac {
+    use std::collections::{BTreeMap, HashMap};
+    use std::ffi::c_void;
+    use std::sync::{Mutex, OnceLock};
+
+    /// Environment variable marking everything one Oximut run started.
+    pub const OWNER_TAG: &str = "OXIMUT_OWNER_TAG";
+
+    /// The `NAME=value` entry a descendant's environment must carry.
+    fn owner_entry() -> Option<&'static [u8]> {
+        static ENTRY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+        ENTRY
+            .get_or_init(|| {
+                let value = std::env::var(OWNER_TAG)
+                    .ok()
+                    .filter(|value| !value.is_empty())?;
+                let mut entry = vec![0u8];
+                entry.extend_from_slice(format!("{OWNER_TAG}={value}").as_bytes());
+                entry.push(0);
+                Some(entry)
+            })
+            .as_deref()
+    }
+
+    /// A process's environment is fixed at exec, so one read per generation.
+    static TAGGED: Mutex<Option<HashMap<(u32, u64), bool>>> = Mutex::new(None);
+
+    /// Whether the process carries this run's owner tag in its environment
+    /// (`KERN_PROCARGS2`: only readable for the same user, otherwise no).
+    fn carries_tag(pid: u32, start: u64) -> bool {
+        let Some(entry) = owner_entry() else {
+            return false;
+        };
+        if let Ok(mut cache) = TAGGED.lock()
+            && let Some(known) = cache.get_or_insert_default().get(&(pid, start))
+        {
+            return *known;
+        }
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+        thread_local! {
+            // ARG_MAX bytes, allocated once per thread (zero pages are lazy).
+            static BUFFER: std::cell::RefCell<Vec<u8>> =
+                std::cell::RefCell::new(vec![0u8; 1 << 20]);
+        }
+        let found = BUFFER.with_borrow_mut(|buffer| {
+            let mut size = buffer.len();
+            let status = unsafe {
+                libc::sysctl(
+                    mib.as_mut_ptr(),
+                    3,
+                    buffer.as_mut_ptr().cast::<c_void>(),
+                    &mut size,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            status == 0
+                && buffer[..size]
+                    .windows(entry.len())
+                    .any(|window| window == entry)
+        });
+        // Negative answers are cached too: an unreadable process (exited, or
+        // another user's) does not become readable, and rescanning hundreds of
+        // system daemons on every sample would dominate the accounting cost.
+        if let Ok(mut cache) = TAGGED.lock() {
+            let cache = cache.get_or_insert_default();
+            if cache.len() > 100_000 {
+                cache.clear();
+            }
+            cache.insert((pid, start), found);
+        }
+        found
+    }
+
+    /// Process groups this process started, by group ID, with the start time of
+    /// the leader that created each. A group ID is a PID: once the group is empty
+    /// the number can be reused, so the numeric ID alone would later claim an
+    /// unrelated process.
+    static GROUPS: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
+
+    /// Records `pid`, a child just spawned as the leader of its own group. The
+    /// child is not reaped yet, so its identity is still readable.
+    pub fn register_group(pid: u32) {
+        if let Ok(Some(leader)) = bsd_info(pid)
+            && let Ok(mut groups) = GROUPS.lock()
+        {
+            groups.insert(pid, leader.start);
+        }
+    }
+
+    /// Whether `pid` sits in a process group this process started (by group ID
+    /// alone: for deciding whether an unreadable process could be ours, not for
+    /// attribution). `getpgid` answers for any process, readable or not.
+    pub fn in_owned_group(pid: u32) -> bool {
+        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+        group > 0
+            && GROUPS
+                .lock()
+                .is_ok_and(|groups| groups.contains_key(&(group as u32)))
+    }
+
+    /// Who adopts an orphan of `pgid`, which started at `start`: the group's
+    /// leader while it is alive (the nearest "subreaper" on Linux), otherwise
+    /// this process. `None` when the group is not one this process started: the
+    /// leader's PID now names a different process, or the orphan predates it.
+    fn group_adopter(pid: u32, pgid: u32, start: u64) -> Option<u32> {
+        let registered = *GROUPS.lock().ok()?.get(&pgid)?;
+        if start < registered {
+            return None;
+        }
+        if pid == pgid {
+            return Some(std::process::id());
+        }
+        match bsd_info(pgid) {
+            Ok(Some(leader)) if leader.start == registered => Some(pgid),
+            Ok(Some(_)) => None,
+            Ok(None) => Some(std::process::id()),
+            Err(_) => None,
+        }
+    }
+
+    /// The fields of `proc_bsdinfo` the ownership scans need.
+    pub struct Bsd {
+        pub uid: u32,
+        pub ppid: u32,
+        pub pgid: u32,
+        /// Process start time in microseconds since the epoch.
+        pub start: u64,
+    }
+
+    /// `Ok(None)` when the process is gone. A zombie is still reported: like a
+    /// Linux `/proc/<pid>/stat`, it stays readable until its parent reaps it.
+    ///
+    /// libproc answers EPERM for processes it will not describe (other users'
+    /// hardened system processes, or one mid-exec). That is reported as
+    /// `PermissionDenied`, not as an exit: best-effort discovery skips such a
+    /// process, but verification must not read it as gone.
+    pub fn bsd_info(pid: u32) -> std::io::Result<Option<Bsd>> {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast::<c_void>(),
+                size,
+            )
+        };
+        if got <= 0 {
+            let error = std::io::Error::last_os_error();
+            return match error.raw_os_error() {
+                Some(0) | Some(libc::ESRCH) | None => Ok(None),
+                _ => Err(error),
+            };
+        }
+        if got != size {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "short proc_bsdinfo",
+            ));
+        }
+        Ok(Some(Bsd {
+            uid: info.pbi_uid,
+            ppid: info.pbi_ppid,
+            pgid: info.pbi_pgid,
+            start: info
+                .pbi_start_tvsec
+                .saturating_mul(1_000_000)
+                .saturating_add(info.pbi_start_tvusec),
+        }))
+    }
+
+    /// `(parent, start)`, where an orphan that is recognisably ours (in an owned
+    /// process group, or carrying the owner tag) is attributed as a subreaper
+    /// would adopt it: to the leader of its owned group while that is alive, so
+    /// the leader's slot sees its own orphans, and otherwise to this process.
+    pub fn attributed(pid: u32, info: &Bsd) -> (u32, u64) {
+        let parent = if info.ppid > 1 {
+            info.ppid
+        } else if let Some(adopter) = group_adopter(pid, info.pgid, info.start) {
+            adopter
+        } else if info.uid == unsafe { libc::geteuid() } && carries_tag(pid, info.start) {
+            // Only this user's processes can carry the tag (and be read for it).
+            std::process::id()
+        } else {
+            info.ppid
+        };
+        (parent, info.start)
+    }
+
+    pub fn identity(pid: u32) -> Result<Option<(u32, u64)>, String> {
+        match bsd_info(pid) {
+            Ok(info) => Ok(info.as_ref().map(|info| attributed(pid, info))),
+            // Best-effort callers (broad discovery, signalling checks) skip an
+            // unreadable process; strict verification calls `bsd_info` itself.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(None),
+            Err(error) => Err(format!(
+                "process identity unavailable for PID {pid}: {error}"
+            )),
+        }
+    }
+
+    /// Every PID the kernel lists.
+    pub fn list_pids() -> std::io::Result<Vec<u32>> {
+        let mut capacity = 2048usize;
+        loop {
+            let mut pids = vec![0 as libc::pid_t; capacity];
+            let bytes = (capacity * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+            let count =
+                unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast::<c_void>(), bytes) };
+            if count < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // A full buffer may have truncated the list: retry larger.
+            if (count as usize) < capacity {
+                pids.truncate(count as usize);
+                return Ok(pids
+                    .into_iter()
+                    .filter(|&pid| pid > 0)
+                    .map(|pid| pid as u32)
+                    .collect());
+            }
+            capacity *= 2;
+        }
+    }
+
+    /// Resident set size in bytes, `Ok(None)` for a process that is gone. macOS
+    /// has no per-mapping proportional accounting (Linux Pss), so this is plain
+    /// RSS: pages shared copy-on-write between forks count once per process.
+    pub fn resident_bytes(pid: u32) -> Result<Option<u64>, String> {
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTASKINFO,
+                0,
+                (&mut info as *mut libc::proc_taskinfo).cast::<c_void>(),
+                size,
+            )
+        };
+        if got == size {
+            return Ok(Some(info.pti_resident_size));
+        }
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
+            // An exited process, a zombie (no task left to measure), or one libproc
+            // refuses to inspect (EPERM, as in `bsd_info`): nothing to charge.
+            Some(0) | Some(libc::ESRCH) | Some(libc::EPERM) | None => Ok(None),
+            _ if got > 0 => Err(format!("short proc_taskinfo for PID {pid}")),
+            _ => Err(format!("RSS accounting unavailable for PID {pid}: {error}")),
+        }
     }
 }
 

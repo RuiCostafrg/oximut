@@ -6,10 +6,11 @@ intended for a GitHub Release attachment. This is a release candidate, not stabl
 push, tag, publish to npm/crates.io, or build downloadable binaries. GitHub's
 automatic repository snapshots are not this curated source format.
 
-The initial installation scope is Linux. No macOS, Windows, cross-compilation,
+The installation scope is Linux and macOS arm64 (see
+[Platform support](compatibility.md#platform-support)). No Windows, cross-compilation,
 or prebuilt binary target support is claimed by this format. The source archive
 is architecture independent; successful installation on a particular Linux
-architecture still requires compiling and validating it there. Separate artifact
+or macOS architecture still requires compiling and validating it there. Separate artifact
 validation is required before attaching anything to a release.
 
 ## Build an archive
@@ -68,7 +69,7 @@ claim that release validation has passed.
 
 ## Install and relocate
 
-Installation requires Linux, Rust **1.96.0** (Cargo and a working native linker /
+Installation requires Linux or macOS arm64 (Xcode command-line tools for the native linker), Rust **1.96.0** (Cargo and a working native linker /
 C toolchain), Node **26.3.1**, npm **11.16.0**, and Python **3.11 or newer** on PATH.
 Cargo and npm registry access is needed unless all locked dependencies are cached.
 The archive contains source and lockfiles, not vendored dependencies. Provide
@@ -78,7 +79,7 @@ graph. The source builder does not download or check these toolchains.
 ```sh
 tar -xzf oximut-1.0.0-rc.3-source.tar.gz
 cd oximut-1.0.0-rc.3
-sha256sum -c SOURCE-DISTRIBUTION/SHA256SUMS
+sha256sum -c SOURCE-DISTRIBUTION/SHA256SUMS            # macOS: shasum -a 256 -c SOURCE-DISTRIBUTION/SHA256SUMS
 python3 scripts/install-source.py --prefix "$HOME/oximut-rc3"
 python3 scripts/smoke-install.py --prefix "$HOME/oximut-rc3"          # add --require-zygote on glibc Linux
 ```
@@ -215,7 +216,7 @@ that executes mutants must report `zygote=on`, and the pool's own counters must
 show forked workers and no zygote failure. A requested-but-unloadable addon
 would fall back to normal workers silently, which that check does not accept.
 
-A host without the addon (musl/Alpine, macOS, a source install without a C
+A host without the addon (musl/Alpine, a source install without a C
 compiler) is still a working install: the installer prints
 `Zygote addon skipped: ...`, the run reports `zygote=off`, and mutants run in
 normal workers with identical outcomes. The musl fallback is exercised in CI by

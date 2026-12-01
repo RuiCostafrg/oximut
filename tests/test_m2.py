@@ -42,7 +42,7 @@ class PersistentEquivalence(unittest.TestCase):
                                     for d in shared['diagnostics']), shared['diagnostics'])
 
     def test_shared_cli_barrier_and_process_cleanup(self):
-        if len(os.sched_getaffinity(0)) < 2:
+        if (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1) < 2:
             self.skipTest('the barrier needs two concurrent workers')
         with tempfile.TemporaryDirectory(prefix='oximut-lane-cli-') as temporary:
             root = pathlib.Path(temporary)

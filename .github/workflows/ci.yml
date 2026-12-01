@@ -85,3 +85,108 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+
+  linux-arm64:
+    name: Linux arm64 (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
+    # Not a required check: proves the runtime on another platform. No bubblewrap
+    # sandbox, performance gate or release steps here.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - run: npm ci
+      - run: cargo build -p oximut-cli --locked
+      - name: Build the zygote addon
+        run: python3 scripts/build-zygote-addon.py
+      - name: cargo test
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked
+      - name: Adapter tests
+        if: ${{ !cancelled() }}
+        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 npm run test:adapter
+      - name: Fixture tests
+        if: ${{ !cancelled() }}
+        run: npm run test:fixtures
+      - name: Benchmark harness tests
+        if: ${{ !cancelled() }}
+        run: npm run test:benchmarks
+      - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
+        if: ${{ !cancelled() }}
+        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest discover -s tests -v
+
+  macos-arm64:
+    name: macOS arm64 (macos-15, ${{ matrix.suite }})
+    runs-on: macos-15
+    # Not a required check: proves the runtime on Apple Silicon. No bubblewrap
+    # sandbox, performance gate or release steps here. Suites run as separate
+    # jobs so each has a short, independently readable log.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # The real-addon tests skip without the addon; this job must prove it works.
+      OXIMUT_REQUIRE_ZYGOTE_ADDON: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cargo, adapter, e2e-m1, e2e-m2, e2e-m3, e2e-m4, e2e-other]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - run: npm ci
+      - run: cargo build -p oximut-cli --locked
+      - name: Build the zygote addon
+        run: python3 scripts/build-zygote-addon.py
+      - name: cargo test
+        if: matrix.suite == 'cargo'
+        timeout-minutes: 20
+        run: cargo test --workspace --locked -- --test-threads=1
+      - name: Adapter tests
+        if: matrix.suite == 'adapter'
+        timeout-minutes: 25
+        run: npm run test:adapter
+      - name: Fixture tests
+        if: matrix.suite == 'adapter'
+        timeout-minutes: 10
+        run: npm run test:fixtures
+      - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
+        if: startsWith(matrix.suite, 'e2e')
+        timeout-minutes: 40
+        run: |
+          case "${{ matrix.suite }}" in
+            e2e-m1) patterns="test_m1*.py test_collection_errors.py test_bail_parity.py test_contract.py" ;;
+            e2e-m2) patterns="test_m2*.py test_native_coordinator.py test_deadlines.py" ;;
+            e2e-m3) patterns="test_m3*.py test_mutator_families.py test_instrumented_baseline.py test_baseline_evidence.py" ;;
+            e2e-m4) patterns="test_m4.py test_m5.py test_compile_cache.py" ;;
+            *) patterns="test_supervisor.py test_zygote_addon_build.py test_smoke_zygote.py test_action.py test_install.py test_distribution.py test_artifact_validation.py test_source_evidence.py test_source_release_metadata.py test_npm_packages.py test_candidate_sandbox.py" ;;
+          esac
+          status=0
+          for pattern in $patterns; do
+            python3 -m unittest discover -s tests -p "$pattern" -v || status=1
+          done
+          exit $status
