@@ -1,9 +1,10 @@
 """Subreaper: own and reap descendants even when tests detach them.
 
 Linux uses PR_SET_CHILD_SUBREAPER, /proc and pidfds. macOS has none of them: the
-controller runs in its own process group, `ps` supplies identities, an orphan left
-in that group is attributed to the supervisor, and a signal is preceded by an
-identity re-read instead of a pidfd. A test that leaves the group (setsid) after
+supervisor leads its own process group and the controller shares it (so one group
+kill reaches both), libproc supplies identities, an orphan left in that group is
+attributed to the supervisor, and a signal is preceded by an identity re-read
+instead of a pidfd. A test that leaves the group (setsid) after
 being orphaned escapes on macOS; Linux's subreaper still reaches it.
 
 The inherited Node IPC descriptor connects the parent directly to worker.mjs;
@@ -19,7 +20,7 @@ import sys
 import time
 
 DARWIN = sys.platform == 'darwin'
-# macOS: process group owned by this supervisor, set once the controller starts.
+# macOS: the process group this supervisor leads, set before the controller starts.
 owned_group = None
 
 
@@ -164,7 +165,9 @@ def signal_verified(pid, stamp, deadline):
     """
     check_deadline(deadline)
     if DARWIN:
-        if process_identity(pid)[1] != stamp:
+        current = process_identity(pid)[1]
+        check_deadline(deadline)
+        if current != stamp:
             return False
         try:
             os.kill(pid, signal.SIGKILL)
@@ -282,10 +285,13 @@ def main():
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     if DARWIN:
-        controller = subprocess.Popen([node, worker], pass_fds=(ipc_fd,), process_group=0)
-        owned_group = controller.pid
-    else:
-        controller = subprocess.Popen([node, worker], pass_fds=(ipc_fd,))
+        # Lead our own group (a detached fork already does) and keep the controller
+        # in it: the parent's SIGKILL fallback targets this group, so it must
+        # reach the controller and everything it orphans too.
+        if os.getpgrp() != os.getpid():
+            os.setpgid(0, 0)
+        owned_group = os.getpgrp()
+    controller = subprocess.Popen([node, worker], pass_fds=(ipc_fd,))
     owned = {}
     unexpected_identity_failure = False
     try:
@@ -409,7 +415,7 @@ def main():
               'allExited': all(item['state'] in ('absent', 'Z') for item in states),
               'allReaped': all(item['state'] == 'absent' for item in states),
               'controllerStatus': controller_status,
-              'method': ('macOS process group + ps identities + kill after identity re-read'
+              'method': ('macOS process group + libproc identities + kill after identity re-read'
                          if DARWIN else
                          'Linux PR_SET_CHILD_SUBREAPER + waitpid ECHILD; observed PID/start-time identities')}
     with open(report_path, 'w', encoding='utf8') as stream:

@@ -174,7 +174,7 @@ export async function runExperiment() {
   let cancellation;
   let deadline;
   let normalCleanup;
-  try { reuse = await reuseProbe(root); cancellation = await cancellationProbe(root); deadline = await deadlineProbe(root); normalCleanup = await normalCleanupProbe(root); }
+  try { reuse = await reuseProbe(root); cancellation = await cancellationProbe(root); deadline = await deadlineProbe(root); normalCleanup = process.platform === 'darwin' ? { skipped: 'no subreaper on macOS: the probe leaves a detached child that never exits' } : await normalCleanupProbe(root); }
   finally { await rm(root, { recursive: true, force: true }); }
   const gates = {
     repeatedFreshAndReusedResultsAgree: fixtures.every((fixture) => fixture.equivalence),

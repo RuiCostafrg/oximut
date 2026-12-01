@@ -23,8 +23,8 @@ def supported_libc():
 SOURCE = ROOT / "packages/vitest-adapter/native/zygote-fork.c"
 
 
-def glibc_node_path():
-    """PATH in which a glibc Node with headers is found first, or None."""
+def supported_node_path():
+    """PATH in which a supported Node (glibc on Linux, any on macOS) with headers is found first, or None."""
     candidates = [os.environ.get("PATH", "")]
     import glob
     candidates += [f"{d}:{os.environ.get('PATH', '')}" for d in glob.glob("/tmp/oximut-node.*/bin")]
@@ -55,9 +55,9 @@ class ZygoteAddonBuild(unittest.TestCase):
         self.output = Path(self.temporary.name) / "build/zygote-fork.node"
 
     def test_real_build_produces_loadable_addon(self):
-        path = glibc_node_path()
+        path = supported_node_path()
         if path is None:
-            skip_unless_required(self, "no glibc Node with headers and C compiler")
+            skip_unless_required(self, "no supported Node (glibc on Linux, any on macOS) with headers and a C compiler")
         with mock.patch.dict(os.environ, {"PATH": path}):
             built, reason = BUILD.build_addon(SOURCE, self.output)
             self.assertTrue(built, reason)

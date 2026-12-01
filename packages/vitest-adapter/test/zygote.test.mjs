@@ -26,8 +26,9 @@ function zygoteTest(name, options, body) {
     await body(t);
   });
 }
-// Fake addons exercise failures without the real one, but still need Linux.
-function linuxTest(name, options, body) {
+// Fake addons exercise failures without the real one, but still need a supported
+// platform (Linux or macOS).
+function supportedTest(name, options, body) {
   test(
     name,
     { ...options, skip: !['linux', 'darwin'].includes(process.platform) && 'Linux or macOS only' },
@@ -223,7 +224,7 @@ zygoteTest('baseline workers stay stock under OXIMUT_ZYGOTE', { timeout: 120000 
   assert.equal(event.ppid, child.pid);
 });
 
-linuxTest(
+supportedTest(
   'a missing addon means normal workers, one log line and no helpers',
   {
     timeout: 240000,
@@ -273,7 +274,7 @@ function assertFellBack(result) {
   assert.equal(result.diagnostics.match(/zygote workers disabled/g).length, 1);
 }
 
-linuxTest(
+supportedTest(
   'a zygote killed before the first mutant fork falls back to real workers',
   {
     timeout: 240000,
@@ -304,7 +305,7 @@ module.exports = { ...real, fork() { if (${inZygote}) process.kill(process.pid, 
   },
 );
 
-linuxTest(
+supportedTest(
   'a zygote that never reports ready is killed and replaced by real workers',
   {
     timeout: 240000,

@@ -108,16 +108,23 @@ test('a throwing checkpoint propagates and stops further scans and checks', asyn
   }
 });
 
-// The fixture worker learns the report path from its parent's argv, waits for the
+// The fixture worker learns the report path from its parent's command line, waits for the
 // supervisor's .ready marker, then makes cleanup.json a dangling symlink so the real
 // supervisor's final report write fails (that write is outside its .error handler).
 // For 'error' it also plants a .error diagnostic in the supervisor's documented format.
 const sabotageWorker = (diagnostic, target) => `
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // The supervisor (our parent) was started as: python3 supervisor.py node worker <report>.
+// macOS has no cmdline file: the report is the tail of the ps command line, found by its
+// fixed temp prefix because a TMPDIR containing spaces cannot be split on spaces.
+const command = process.platform === 'darwin'
+  ? execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(process.ppid)], { encoding: 'utf8' }).trim()
+  : '';
 const report = process.platform === 'darwin'
-  ? execFileSync('ps', ['-o', 'command=', '-p', String(process.ppid)], { encoding: 'utf8' }).trim().split(' ').at(-1)
+  ? command.slice(command.lastIndexOf(join(tmpdir(), 'oximut-controller-')))
   : readFileSync('/proc/' + process.ppid + '/cmdline', 'utf8').split('\\0').filter(Boolean).at(-1);
 process.on('message', async (m) => {
   while (!existsSync(report + '.ready')) await new Promise((r) => setTimeout(r, 5));

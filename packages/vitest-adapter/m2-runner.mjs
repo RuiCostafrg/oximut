@@ -40,9 +40,10 @@ function psRows(...selection) {
       ['-o', 'pid=,ppid=,pgid=,lstart=,comm=', ...selection],
       { encoding: 'utf8' },
       (error, stdout) => {
-        // ps exits 1 when -p names no live process.
-        if (error && stdout === '') return resolvePs([]);
-        if (error && error.code !== 1) return reject(error);
+        // Only `-p` with a PID that is not running is an empty table (ps exits 1
+        // with nothing printed). Any other failure, above all of the `-ax` scan, must
+        // not read as "no processes": that would let leaked descendants pass.
+        if (error && !(selection[0] === '-p' && error.code === 1)) return reject(error);
         resolvePs(
           stdout
             .split('\n')
