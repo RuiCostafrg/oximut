@@ -22,11 +22,25 @@ const MAX_JOBS_PER_CONTROLLER: usize = 50;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024 + 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const OUTPUT_BYTES: usize = 32 * 1024;
-/// Shutdown must finish within the scheduler's 7 s slot bound: a graceful
-/// close reply, the controller's exit, then verified cleanup.
+/// Shutdown is bounded: a graceful close reply, the controller's exit, then
+/// verified cleanup. The scheduler gives a slot `SHUTDOWN_MS` to finish all three.
 const CLOSE_MS: u64 = 3_000;
-const EXIT_MS: u64 = 1_000;
+/// How long a controller that has acknowledged `close` and disconnected may take to
+/// disappear. Its own work is done by then (it exits within a few milliseconds of the
+/// disconnect), so what remains is the operating system tearing the process down. On
+/// macOS that takes 25 to 60 ms and, about once in a thousand shutdowns on a loaded
+/// CI runner, close to a second (measured: 999 ms between the controller's exit
+/// handler and the parent seeing the exit). A second would then declare a healthy
+/// controller dead and invalidate the run's evidence; Linux has no such tail.
+const EXIT_MS: u64 = if cfg!(target_os = "macos") {
+    4_000
+} else {
+    1_000
+};
 const CLEANUP_MS: u64 = 2_000;
+/// The scheduler's bound for one slot's shutdown (7 s on Linux), with a second
+/// of margin over the three phases above.
+pub const SHUTDOWN_MS: u64 = CLOSE_MS + EXIT_MS + CLEANUP_MS + 1_000;
 /// Vitest resolves a run before its pool has awaited fork termination, so the
 /// last test fork may still be exiting when the reply arrives. Owned
 /// processes get this long (within the job deadline) to exit before leak
