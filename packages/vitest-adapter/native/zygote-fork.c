@@ -52,6 +52,14 @@ static void DumpStack(int sig) {
   backtrace_symbols_fd(frames, n, 2);
 }
 
+#include <stdint.h>
+
+// Diagnostics of the last fork; only Linux fills them in (futexOffset stays -1
+// elsewhere).
+static long futex_offset = -1;  // offset of __g_signals[0] in pthread_cond_t
+static uintptr_t last_condvar = 0;
+static int last_workers = 0;
+
 #ifdef __linux__
 static int ReenableForkCopy(void) {
   FILE* maps = fopen("/proc/self/maps", "re");
@@ -80,9 +88,6 @@ static int ReenableForkCopy(void) {
 #include <sys/syscall.h>
 #include <time.h>
 
-static long futex_offset = -1;  // offset of __g_signals[0] in pthread_cond_t
-static uintptr_t last_condvar = 0;
-static int last_workers = 0;
 
 static int ReadSyscall(pid_t tid, long* nr, uintptr_t* arg0) {
   char path[64], buf[256];

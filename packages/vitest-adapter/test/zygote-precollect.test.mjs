@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { fork, spawnSync } from 'node:child_process';
+import { execFile, fork, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 // Experimental --zygote-precollect: a mutant whose single selected test file has a
 // warm template is forked from that template. Needs the real fork addon.
@@ -96,6 +97,14 @@ test('other', () => expect(fn()).toBe(1));`,
  */
 async function childrenOf(parent) {
   const children = [];
+  if (process.platform !== 'linux') {
+    const { stdout } = await promisify(execFile)('ps', ['-ax', '-o', 'pid=,ppid=']);
+    for (const line of stdout.split('\n')) {
+      const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+      if (ppid === parent) children.push(pid);
+    }
+    return children;
+  }
   for (const entry of await readdir('/proc')) {
     if (!/^\d+$/.test(entry)) continue;
     try {

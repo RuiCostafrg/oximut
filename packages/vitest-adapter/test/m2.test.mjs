@@ -253,8 +253,11 @@ test('M2 replaces controller after timeout and crash and preserves total deadlin
   assert.equal((await s.run('disabled')).outcome, 'passed');
 });
 
+// macOS has no subreaper: a detached (setsid) grandchild orphaned by its parent
+// escapes ownership there, see docs/compatibility.md#platform-support.
 test('M2 reaps detached descendants of passing jobs before publishing results', {
   timeout: 60000,
+  skip: process.platform === 'darwin' && 'macOS has no subreaper for setsid orphans',
 }, async (t) => {
   const s = await session(t);
   const marker = join(s.root, 'session/detached.pid');

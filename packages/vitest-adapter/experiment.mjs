@@ -188,7 +188,8 @@ export async function runExperiment() {
     cleanProbeRuns: reuse.runs.every((run) => run.outcome === 'passed'),
     reusedEnvironmentUpdated: reuse.environmentUpdated,
     freshEnvironmentReferencePassed: reuse.freshBeta.outcome === 'passed' && reuse.freshBetaPhase === 'beta',
-    normalDetachedChildReaped: normalCleanup.proved,
+    // macOS has no subreaper: a setsid orphan escapes, so the gate is recorded as not applicable.
+    normalDetachedChildReaped: process.platform === 'darwin' ? 'n/a: no subreaper on macOS' : normalCleanup.proved,
   };
   return { schemaVersion: 1, experiment: 'M0-vitest-lifecycle', started, completed: new Date().toISOString(), runtime: { node: process.version, platform: process.platform, arch: process.arch }, fixtures, reuse, cancellation, deadline, normalCleanup, gates, passed: Object.values(gates).every(Boolean) };
 }

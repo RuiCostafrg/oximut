@@ -3919,19 +3919,43 @@ console.log(JSON.stringify([results, log]));
     fn run(code: &str, active: &str) -> String {
         let prelude = "globalThis.guard = (n => () => { if (++n > 40) throw new Error('runaway'); return true; })(0);\n";
         let code = format!("{prelude}{code}");
-        let result = std::process::Command::new("timeout")
-            .args([
-                "-s",
-                "KILL",
-                "10",
-                "node",
-                "--input-type=module",
-                "--eval",
-                &code,
-            ])
+        // Stopped after 10 s by killing the child (`timeout(1)` is not on macOS).
+        use std::io::Read;
+        let mut child = std::process::Command::new("node")
+            .args(["--input-type=module", "--eval", &code])
             .env("OXIMUT_ACTIVE_MUTANT", active)
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .expect("Node is required for switching semantics tests");
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let out = std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        let err = std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                break child.wait().unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let result = std::process::Output {
+            status,
+            stdout: out.join().unwrap(),
+            stderr: err.join().unwrap(),
+        };
         match result.status.code() {
             Some(0) => String::from_utf8(result.stdout).unwrap(),
             _ => format!(
