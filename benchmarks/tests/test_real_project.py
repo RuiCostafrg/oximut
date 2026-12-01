@@ -329,12 +329,13 @@ class WorkloadSelectionTests(unittest.TestCase):
         self.assertEqual(manifest['sentinel'], {'file': 'src/manipulate/invert.ts',
                                                 'original': '255 - rgba.r',
                                                 'replacement': '255 + rgba.r'})
-        # Stryker's operator exclusions for the default are byte-for-byte what they always were.
+        # Stryker's operator exclusions for the default keep the pinned operators and add
+        # the regex family the manifest does not declare.
         self.assertEqual(benchmark.stryker_excluded_mutations(manifest), [
             'EqualityOperator', 'AssignmentOperator', 'CallExpression', 'ArrayDeclaration',
             'ArrowFunction', 'BlockStatement', 'ConditionalExpression', 'LogicalOperator',
-            'MethodExpression', 'ObjectLiteral', 'OptionalChaining', 'Regex', 'StringLiteral',
-            'UnaryOperator', 'UpdateOperator'])
+            'MethodExpression', 'ObjectLiteral', 'OptionalChaining', 'StringLiteral',
+            'UnaryOperator', 'UpdateOperator', 'Regex'])
 
     def test_colord_workloads_stay_pinned_to_their_families(self):
         # The operator families are on by default in Oximut, so the colord workloads pin the
@@ -342,7 +343,7 @@ class WorkloadSelectionTests(unittest.TestCase):
         self.assertEqual(benchmark.load_manifest('colord')['families'], ['arithmetic', 'boolean-literal'])
         scale = benchmark.load_manifest('colord-scale')
         self.assertEqual(scale['families'], ['arithmetic'])
-        self.assertEqual(benchmark.stryker_excluded_mutations(scale)[-1], 'BooleanLiteral')
+        self.assertEqual(benchmark.stryker_excluded_mutations(scale)[-2:], ['BooleanLiteral', 'Regex'])
         for name in benchmark.WORKLOADS:
             excluded = benchmark.stryker_excluded_mutations(benchmark.load_manifest(name))
             self.assertTrue({'EqualityOperator', 'LogicalOperator', 'UnaryOperator', 'UpdateOperator',
