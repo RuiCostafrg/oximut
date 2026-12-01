@@ -27,11 +27,11 @@ const OUTPUT_BYTES: usize = 32 * 1024;
 const CLOSE_MS: u64 = 3_000;
 /// How long a controller that has acknowledged `close` and disconnected may take to
 /// disappear. Its own work is done by then (it exits within a few milliseconds of the
-/// disconnect), so what remains is the operating system tearing the process down. On
-/// macOS that takes 25 to 60 ms and, about once in a thousand shutdowns on a loaded
-/// CI runner, close to a second (measured: 999 ms between the controller's exit
-/// handler and the parent seeing the exit). A second would then declare a healthy
-/// controller dead and invalidate the run's evidence; Linux has no such tail.
+/// disconnect), so what remains is the operating system tearing the process down. Traced
+/// on macOS CI runners, the median is 25 to 60 ms per job, and one of about 1,300
+/// shutdowns took 999 ms between the controller's exit handler and the parent seeing
+/// the exit. A second would then declare a healthy controller dead and invalidate the
+/// run's evidence; Linux has shown no such tail.
 const EXIT_MS: u64 = if cfg!(target_os = "macos") {
     4_000
 } else {

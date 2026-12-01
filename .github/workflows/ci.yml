@@ -169,7 +169,9 @@ jobs:
       - name: Adapter tests
         if: matrix.suite == 'adapter'
         timeout-minutes: 25
-        run: npm run test:adapter
+        # A hang here once ran to the step timeout with no output. Forcing the runner
+        # to exit at the end makes a test that leaks a handle fail by name instead.
+        run: node --test --test-force-exit --test-timeout=600000 packages/vitest-adapter/test/*.test.mjs
       - name: Fixture tests
         if: matrix.suite == 'adapter'
         timeout-minutes: 10
