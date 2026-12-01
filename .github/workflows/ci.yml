@@ -121,6 +121,9 @@ jobs:
       - name: Fixture tests
         if: ${{ !cancelled() }}
         run: npm run test:fixtures
+      - name: Benchmark harness tests
+        if: ${{ !cancelled() }}
+        run: npm run test:benchmarks
       - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
         if: ${{ !cancelled() }}
         run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest discover -s tests -v
@@ -134,6 +137,9 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    env:
+      # The real-addon tests skip without the addon; this job must prove it works.
+      OXIMUT_REQUIRE_ZYGOTE_ADDON: '1'
     strategy:
       fail-fast: false
       matrix:
