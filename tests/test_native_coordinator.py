@@ -15,7 +15,7 @@ ROOT = REPO / 'fixtures/m1'
 # drives it natively because it sits beside a file named m2-runner.mjs.
 CONTROLLER = r"""
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 const mode = process.env.OXIMUT_FAKE_MODE;
 const log = (event) => appendFileSync(process.env.OXIMUT_FAKE_LOG,
   JSON.stringify({ ...event, pid: process.pid }) + '\n');
@@ -149,6 +149,19 @@ process.on('message', (message) => {
     };
     wait(); return;
   }
+  if (mode === 'parallel-close' && request.kind === 'mutant') {
+    // Both slots close only if the spare finished warming before the run ended;
+    // otherwise it is abandoned at shutdown and this controller waits for a second
+    // close that never comes. Hold the mutants until the spare reports ready.
+    const ready = () => readFileSync(process.env.OXIMUT_FAKE_LOG, 'utf8').split('\n')
+      .some((line) => line.includes('"warm-ready"'));
+    const wait = () => {
+      if (!ready()) return setTimeout(wait, 10);
+      reply({ result: { outcome: 'passed', tests: { passed: 1, failed: 0, skipped: 0 },
+        errors: [], ...(request.resident ? { resident: request.resident.length } : {}) } });
+    };
+    wait(); return;
+  }
   if (mode === 'warm-order' && request.kind === 'mutant') {
     const path = process.env.OXIMUT_FAKE_LOG + '.mutants';
     appendFileSync(path, request.jobId + '\n');
@@ -167,10 +180,16 @@ process.on('message', (message) => {
     const spare = () => readFileSync(process.env.OXIMUT_FAKE_LOG, 'utf8').trim().split('\n')
       .map((line) => JSON.parse(line))
       .find((e) => e.event === 'initialize' && e.job === 'spare-warm')?.pid;
+    // A zombie awaiting its reaper still answers signal 0, so look at its state:
+    // /proc on Linux, ps elsewhere (macOS has no /proc).
     const gone = (pid) => {
       try { process.kill(pid, 0); } catch { return true; }
-      try { return /^[ZX]/.test(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]); }
-      catch { return true; }
+      try {
+        const state = process.platform === 'darwin'
+          ? execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+          : readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1];
+        return state === '' || /^[ZX]/.test(state);
+      } catch { return true; }
     };
     const wait = () => {
       const pid = spare();
@@ -226,16 +245,20 @@ process.once('disconnect', () => process.exit(0));
 
 
 def alive(pid):
+    """Whether `pid` is a live process; a zombie awaiting its reaper is not."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    stat = Path(f'/proc/{pid}/stat')
-    try:
-        return stat.read_text().rsplit(')', 1)[1].split()[0] not in ('Z', 'X')
-    except (FileNotFoundError, IndexError):
-        return False
-
+    if sys.platform != 'darwin':
+        try:
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] not in ('Z', 'X')
+        except (FileNotFoundError, IndexError):
+            return False
+    # macOS has no /proc: ask ps. An empty state means the process is gone.
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)],
+                           text=True, capture_output=True).stdout.strip()
+    return state != '' and state[0] not in ('Z', 'X')
 
 
 def pinned_modes(extra):
