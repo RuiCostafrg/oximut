@@ -55,15 +55,7 @@ fn file_hash_counted(path: &Path, profile: &mut FingerprintProfile) -> Result<St
         hash.update(&buffer[..count]);
     }
     profile.files_hashed += 1;
-    let digest = hex_digest(&hash.finalize());
-    // TEMPORARY diagnostic (macOS bring-up): list hashed inputs to the named file.
-    if let Some(trace) = env::var_os("OXIMUT_TRACE_FINGERPRINT") {
-        use std::io::Write;
-        if let Ok(mut out) = fs::OpenOptions::new().append(true).create(true).open(trace) {
-            let _ = writeln!(out, "{}\t{}\t{}", std::process::id(), path.display(), digest);
-        }
-    }
-    Ok(digest)
+    Ok(hex_digest(&hash.finalize()))
 }
 
 pub fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -674,6 +666,19 @@ impl Tree<'_> {
             return Ok(());
         }
         part(&mut self.hash, path.as_os_str().as_encoded_bytes());
+        // TEMPORARY diagnostic (macOS bring-up).
+        if let Some(trace) = env::var_os("OXIMUT_TRACE_FINGERPRINT") {
+            use std::io::Write;
+            if let Ok(mut out) = fs::OpenOptions::new().append(true).create(true).open(trace) {
+                let _ = writeln!(
+                    out,
+                    "{}\t{}\t{}",
+                    std::process::id(),
+                    self.profile.phase,
+                    path.display()
+                );
+            }
+        }
         let metadata = match fs::symlink_metadata(path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

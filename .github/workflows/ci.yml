@@ -187,12 +187,20 @@ jobs:
           if [ -f "$OXIMUT_TRACE_FINGERPRINT" ]; then
             python3 - "$OXIMUT_TRACE_FINGERPRINT" <<'PY'
           import collections, sys
-          seen = collections.defaultdict(set)
+          runs = collections.defaultdict(lambda: collections.defaultdict(set))
           for line in open(sys.argv[1]):
-              pid, path, digest = line.rstrip("\n").split("\t")
-              seen[(pid, path)].add(digest)
-          changed = sorted({path for (pid, path), digests in seen.items() if len(digests) > 1})
-          print("fingerprint inputs hashed:", len(seen), "paths with a changing hash:", changed[:40])
+              pid, phase, path = line.rstrip("\n").split("\t")
+              runs[pid][phase].add(path)
+          shown = 0
+          for pid, phases in runs.items():
+              if len(phases) < 2:
+                  continue
+              first, last = phases.get("prepare", set()), phases.get("pre-publication", set())
+              if first != last and shown < 6:
+                  shown += 1
+                  print("run", pid, "added:", sorted(last - first)[:10], "removed:", sorted(first - last)[:10])
+          sizes = collections.Counter("/".join(p.split("/")[:7]) for r in runs.values() for ph in r.values() for p in ph)
+          print("largest hashed prefixes:", sizes.most_common(6))
           PY
           fi
           exit $status
