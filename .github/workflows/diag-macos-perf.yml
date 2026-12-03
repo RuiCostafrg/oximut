@@ -1,0 +1,78 @@
+name: Temporary macOS perf diagnostics
+on:
+  push:
+    branches: ['diag/macos-perf']
+permissions:
+  contents: read
+jobs:
+  run:
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts
+      - run: python3 scripts/build-zygote-addon.py
+      - run: cargo build --locked --release -p oximut-cli
+      - name: Build the base (without the sibling fix)
+        env:
+          BASE: 6ef7599
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/base/node_modules"
+          cd "$RUNNER_TEMP/base"
+          python3 scripts/build-zygote-addon.py
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-base" cargo build --locked --release -p oximut-cli
+      - name: Machine
+        run: |
+          uname -a
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            sysctl hw.ncpu hw.perflevel0.logicalcpu hw.perflevel1.logicalcpu hw.memsize hw.pagesize machdep.cpu.brand_string || true
+            otool -l "$(node -p process.execPath)" | grep -A3 'segname __TEXT' | head -8 || true
+            ls -l "$(node -p process.execPath)"
+          else
+            nproc; getconf PAGESIZE; ls -l "$(node -p process.execPath)"
+          fi
+      - name: Runs
+        env:
+          DIAG_OUT: ${{ runner.temp }}/diag-out
+          DIAG_BINARY: ${{ github.workspace }}/target/release/oximut
+          DIAG_BASE_BINARY: ${{ github.workspace }}/target-base/release/oximut
+          DIAG_PROJECTS: pathe ufo tslog
+          DIAG_ROUNDS: '2'
+          DIAG_VARIANTS: >-
+            {"base": {"binary": "DIAG_BASE_BINARY"},
+             "fix": {},
+             "trace": {"trace": true},
+             "vmmap": {"vmmap": true},
+             "w3": {"workers": 3},
+             "thread": {"args": ["--isolation", "fresh-thread"]},
+             "noprecollect": {"args": ["--no-zygote-precollect"]},
+             "semi4": {"env": {"OXIMUT_MAX_SEMI_SPACE_MIB": "4"}}}
+        run: python3 diag/run.py
+      - name: Pack
+        if: always()
+        run: tar -czf "$RUNNER_TEMP/diag.tar.gz" --exclude='diag-project' -C "$RUNNER_TEMP" diag-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diag-${{ matrix.runner }}
+          path: ${{ runner.temp }}/diag.tar.gz
+          retention-days: 5
