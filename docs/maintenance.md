@@ -3,8 +3,8 @@
 This page records the maintenance policy and release gate status. The detailed
 runtime contract remains in [compatibility.md](compatibility.md); milestone
 behavior is documented in [M1](m1.md), [M2](m2.md), [M3](m3.md),
-[M4](m4.md), [M5](m5.md), and [M6](m6.md). The rationale and full acceptance
-criteria are in the [release roadmap](release-roadmap.md). This checklist is a
+[M4](m4.md), [M5](m5.md), and [M6](m6.md). The requirements for a support
+claim are in the [roadmap](release-roadmap.md#support-claims). This checklist is a
 status record, not proof that a gate has passed.
 
 ## Candidate status
@@ -27,7 +27,7 @@ does not by itself satisfy a candidate gate.
 | Support and security | Pending | Confirm [SUPPORT.md](../SUPPORT.md) and [SECURITY.md](../SECURITY.md) match the actual support boundary and available reporting route; record security/update policy review. |
 | Release notes and claims | Pending | State known limits and only claims supported by archived candidate evidence. Link the compatibility contract, installation instructions, and benchmark evidence where relevant. |
 
-The detailed gate definitions and optional expansion evidence are maintained in
+Support-claim requirements and platforms not planned are in
 [release-roadmap.md](release-roadmap.md). When a gate is accepted, replace its
 status with a dated evidence reference to the candidate revision and artifact;
 do not mark it complete solely because its documentation exists.

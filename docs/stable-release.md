@@ -1,25 +1,30 @@
 # Stable release
 
-The stable distribution (1.0.0 and later) targets Ubuntu 24.04 x86-64.
-Starting with 1.1.0, the first release that ships per-platform assets, it also
-targets Ubuntu 24.04 arm64 and macOS 15 on Apple silicon (arm64); macOS on
-Intel and Windows are not released. The [compatibility contract](compatibility.md)
+The stable distribution targets Ubuntu 24.04 on x86-64 (1.0.0 and later) and,
+starting with 1.1.0, the first release that ships per-platform assets, also
+Ubuntu 24.04 on arm64 and macOS 15 on Apple silicon (arm64); macOS on Intel and
+Windows are not released. The [compatibility contract](compatibility.md)
 defines the pinned prerequisites.
 Review the [release checklist](maintenance.md) against the final revision.
 
 1. Merge the release changes through reviewed PRs. Prepare the annotated tag
    message with the stable release notes and use the same version in Cargo,
    the npm workspace manifests, and both lockfiles.
-2. Run correctness CI and Outcome parity on the exact `main` commit. Run the
-   Stable release workflow manually on that commit to validate the candidate
-   archive and installed prefix. Record the run URLs and results before tagging.
+2. Run correctness CI on the exact `main` commit. `outcome-parity.yml` runs on
+   `pull_request` only, so dispatch it on `main` after the final merge
+   (`gh workflow run outcome-parity.yml --ref main`) and wait for it to succeed
+   before tagging. Run the Stable release workflow manually on that commit to
+   validate the candidate archive and installed prefix. Record the run URLs and
+   results before tagging; the tag workflow requires a successful `ci.yml` and
+   `outcome-parity.yml` run on the tagged commit.
 3. Push the annotated `vX.Y.Z` tag (for 1.1.0, `v1.1.0`) for the reviewed commit. The tag workflow
-   confirms the matching green runs on `main` and builds the source archive
-   once. A matrix of native runners then validates that same archive:
-   `ubuntu-24.04` (linux-x64), `ubuntu-24.04-arm` (linux-arm64) and `macos-15`
-   (darwin-arm64). Each installs and relocates the source once, checks the
-   binary digest against its relocation evidence, packs the validated prefix,
-   and builds and smoke-tests its npm runtime package. A final job runs once
+   confirms the matching green `ci.yml` and `outcome-parity.yml` runs on `main`
+   and builds the source archive once. A matrix of native runners then validates
+   that same archive: `ubuntu-24.04` (linux-x64), `ubuntu-24.04-arm`
+   (linux-arm64) and `macos-15` (darwin-arm64). Each installs and relocates the
+   source once on its native runner, checks the binary digest against its
+   relocation evidence, packs the validated prefix, and builds and smoke-tests
+   its npm runtime package. A final job runs once
    after every platform passed. It cross-checks each platform's evidence
    against the source archive, builds the main npm package and the Homebrew
    formula, and writes `SHA256SUMS` over the qualified assets, excluding
@@ -74,7 +79,7 @@ the source archive and its metadata, the per-platform
 `.github/workflows/release.yml` at the exact release tag.
 The [npm packages](npm-packaging.md) are smoke-tested from the same prefixes.
 
-Releases before this layout, such as 1.0.0 and 1.0.1, have a single
-`validated-prefix.tar.gz`. The GitHub Action (`action/install.py`) installs that
-asset for releases up to 1.0.1 and `oximut-VERSION-linux-x64-prefix.tar.gz` for
-later ones; it still supports Linux x86-64 only.
+`validated-prefix.tar.gz` is the legacy single-prefix name used up to 1.0.1.
+The GitHub Action (`action/install.py`) installs that asset for releases up to
+1.0.1 and `oximut-VERSION-linux-x64-prefix.tar.gz` for later ones; it still
+supports Linux x86-64 only.

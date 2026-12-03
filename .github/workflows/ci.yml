@@ -132,9 +132,11 @@ jobs:
     name: macOS arm64 (macos-15, ${{ matrix.suite }})
     runs-on: macos-15
     # Not a required check: proves the runtime on Apple Silicon. No bubblewrap
-    # sandbox, performance gate or release steps here. Suites run as separate
-    # jobs so each has a short, independently readable log.
-    timeout-minutes: 60
+    # sandbox, performance gate or release steps here. Three jobs keep demand on
+    # the scarce hosted macOS arm64 runners low; the e2e job runs every suite as
+    # its own named step so a failure still points at one suite.
+    # Five e2e steps at 40 minutes each plus setup.
+    timeout-minutes: 240
     permissions:
       contents: read
     env:
@@ -143,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cargo, adapter, e2e-m1, e2e-m2, e2e-m3, e2e-m4, e2e-other]
+        suite: [cargo, adapter, e2e]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,19 +178,83 @@ jobs:
         if: matrix.suite == 'adapter'
         timeout-minutes: 10
         run: npm run test:fixtures
-      - name: End-to-end mutation runs on the fixtures (M1-M5 acceptance)
-        if: startsWith(matrix.suite, 'e2e')
+      - name: End-to-end mutation runs (M1 correctness and collection errors)
+        if: matrix.suite == 'e2e'
         timeout-minutes: 40
         run: |
-          case "${{ matrix.suite }}" in
-            e2e-m1) patterns="test_m1*.py test_collection_errors.py test_bail_parity.py test_contract.py" ;;
-            e2e-m2) patterns="test_m2*.py test_native_coordinator.py test_deadlines.py" ;;
-            e2e-m3) patterns="test_m3*.py test_mutator_families.py test_instrumented_baseline.py test_baseline_evidence.py" ;;
-            e2e-m4) patterns="test_m4.py test_m5.py test_compile_cache.py" ;;
-            *) patterns="test_supervisor.py test_zygote_addon_build.py test_smoke_zygote.py test_action.py test_install.py test_distribution.py test_artifact_validation.py test_source_evidence.py test_source_release_metadata.py test_npm_packages.py test_candidate_sandbox.py" ;;
-          esac
           status=0
-          for pattern in $patterns; do
+          patterns=(
+            "test_m1*.py"
+            "test_collection_errors.py"
+            "test_bail_parity.py"
+            "test_contract.py"
+          )
+          for pattern in "${patterns[@]}"; do
+            python3 -m unittest discover -s tests -p "$pattern" -v || status=1
+          done
+          exit $status
+      - name: End-to-end mutation runs (M2 isolation, coordinator and deadlines)
+        if: ${{ !cancelled() && matrix.suite == 'e2e' }}
+        timeout-minutes: 40
+        run: |
+          status=0
+          patterns=(
+            "test_m2*.py"
+            "test_native_coordinator.py"
+            "test_deadlines.py"
+          )
+          for pattern in "${patterns[@]}"; do
+            python3 -m unittest discover -s tests -p "$pattern" -v || status=1
+          done
+          exit $status
+      - name: End-to-end mutation runs (M3 selection, families and baseline evidence)
+        if: ${{ !cancelled() && matrix.suite == 'e2e' }}
+        timeout-minutes: 40
+        run: |
+          status=0
+          patterns=(
+            "test_m3*.py"
+            "test_mutator_families.py"
+            "test_instrumented_baseline.py"
+            "test_baseline_evidence.py"
+          )
+          for pattern in "${patterns[@]}"; do
+            python3 -m unittest discover -s tests -p "$pattern" -v || status=1
+          done
+          exit $status
+      - name: End-to-end mutation runs (M4 cache, M5 acceptance and compile cache)
+        if: ${{ !cancelled() && matrix.suite == 'e2e' }}
+        timeout-minutes: 40
+        run: |
+          status=0
+          patterns=(
+            "test_m4.py"
+            "test_m5.py"
+            "test_compile_cache.py"
+          )
+          for pattern in "${patterns[@]}"; do
+            python3 -m unittest discover -s tests -p "$pattern" -v || status=1
+          done
+          exit $status
+      - name: End-to-end mutation runs (supervisor, addon, install and release metadata)
+        if: ${{ !cancelled() && matrix.suite == 'e2e' }}
+        timeout-minutes: 40
+        run: |
+          status=0
+          patterns=(
+            "test_supervisor.py"
+            "test_zygote_addon_build.py"
+            "test_smoke_zygote.py"
+            "test_action.py"
+            "test_install.py"
+            "test_distribution.py"
+            "test_artifact_validation.py"
+            "test_source_evidence.py"
+            "test_source_release_metadata.py"
+            "test_npm_packages.py"
+            "test_candidate_sandbox.py"
+          )
+          for pattern in "${patterns[@]}"; do
             python3 -m unittest discover -s tests -p "$pattern" -v || status=1
           done
           exit $status
