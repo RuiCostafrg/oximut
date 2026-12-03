@@ -903,6 +903,8 @@ impl Budget {
     pub fn simulate_host(&mut self, available: fn() -> Option<u64>, budget: u64, lane_peak: u64) {
         self.effective_workers = 2;
         self.available_reader = available;
+        // Admission may come before the next sample: replace the real host's figure too.
+        self.host_available = available().unwrap_or(0);
         self.budget_bytes = budget;
         self.base_budget_bytes = budget;
         self.cgroups = vec![];
