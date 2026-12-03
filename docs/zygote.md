@@ -295,7 +295,11 @@ errors without the shared controller. They work with or without the zygote:
   context, so as soon as a slot's worker has exited and its result is attributed,
   the next queued mutant starts there. Nothing waits for the slowest lane.
   A batch of at most `width` lanes, a memory-limited batch and thread isolation
-  keep the barrier behaviour; a Vitest build whose pool factory cannot be found
+  keep the barrier behaviour. A batch is memory-limited when admission cannot fit
+  `width` lanes. On macOS that is not asked again while the controller of a rolling
+  batch is still alive: it already holds those lanes' memory, and a smaller batch
+  would free none of it.
+  A Vitest build whose pool factory cannot be found
   runs the lanes in barrier rounds.
 - Every mutant still runs in its own forked process, results are attributed per
   lane, and a resident or image change still drains every slot first, because a

@@ -897,6 +897,18 @@ impl Budget {
         state.sample(&[], true);
         Ok(state)
     }
+    /// A two-worker host of `budget` bytes whose available memory comes from
+    /// `available`, with `lane_peak` already measured per lane.
+    #[cfg(test)]
+    pub fn simulate_host(&mut self, available: fn() -> Option<u64>, budget: u64, lane_peak: u64) {
+        self.effective_workers = 2;
+        self.available_reader = available;
+        self.budget_bytes = budget;
+        self.base_budget_bytes = budget;
+        self.cgroups = vec![];
+        self.measured_worker_peak_bytes = lane_peak;
+        self.admission_worker_cost_bytes = lane_peak + lane_peak.div_ceil(4);
+    }
     /// When the next periodic sample falls due: the scheduler's longest wait
     /// for a job event, so sampling keeps its cadence without gating dispatch.
     pub fn next_sample_at(&self) -> Instant {
