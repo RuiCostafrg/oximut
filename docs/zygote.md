@@ -112,9 +112,10 @@ A zygote worker that deadlocks looks like a timeout, which a normal worker would
 not produce. So the controller treats a zygote timeout with suspicion, unless the
 adapter saw that the worker was alive and working:
 
-- The adapter reads a lane worker's CPU time (`/proc/<pid>/stat` on Linux; macOS has
-  no `/proc`, so it runs `ps -o time=`, which costs a short child process per
-  reading) a fifth of the
+- The adapter reads a lane worker's CPU time (`/proc/<pid>/stat` on Linux; on macOS
+  libproc through the zygote addon, and `ps -o time=` only without a built addon,
+  because starting `ps` stalls the controller for milliseconds per reading) a fifth
+  of the
   deadline (100 ms to 2 s) before the deadline and again when the deadline stops it,
   and reports the timeout as `timeoutKind`: `busy` (at least 20% of a core used in
   that window: a real infinite loop), `idle` (the worker was not running: a stalled

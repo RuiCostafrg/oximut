@@ -196,3 +196,42 @@ test('cpuTicks and processTree work on the host platform', async () => {
     child.kill('SIGKILL');
   }
 });
+
+// On macOS these readings run on the event loop every lane of a controller shares,
+// several times per mutant: starting `ps` for each made large runs miss their time
+// limit. With no PATH there is no `ps` to start, so only a direct reading answers.
+test(
+  'process readings start no helper process',
+  { skip: !['linux', 'darwin'].includes(process.platform) && 'Linux or macOS only' },
+  async () => {
+    const child = spawnNode('setInterval(() => {}, 1000)');
+    const path = process.env.PATH;
+    try {
+      await sleep(100);
+      process.env.PATH = '';
+      assert.equal(typeof cpuTicks(child.pid), 'number');
+      assert.ok(processTree(process.pid).includes(child.pid));
+    } finally {
+      process.env.PATH = path;
+      child.kill('SIGKILL');
+    }
+  },
+);
+
+// Mach time units are not nanoseconds on Apple Silicon: a wrong conversion would
+// read a looping worker as idle (or as 40 times busier than it is).
+test('a looping process gains CPU time at about wall-clock speed or less', async () => {
+  const looping = spawnNode('console.log("up"); for (;;);');
+  try {
+    await ready(looping);
+    const before = cpuTicks(looping.pid);
+    const started = performance.now();
+    await sleep(1000);
+    const usedMs = (cpuTicks(looping.pid) - before) * 10;
+    const elapsedMs = performance.now() - started;
+    assert.ok(usedMs >= elapsedMs * 0.2, `${usedMs} ms of CPU in ${elapsedMs} ms`);
+    assert.ok(usedMs <= elapsedMs * 3, `${usedMs} ms of CPU in ${elapsedMs} ms`);
+  } finally {
+    looping.kill('SIGKILL');
+  }
+});

@@ -78,8 +78,9 @@ paths are unchanged; macOS substitutes:
   identity (PID plus start time) immediately before `kill(2)`. Only the window
   between the two calls can hit a reused PID.
 - **Exit waits**: kqueue `EVFILT_PROC`/`NOTE_EXIT` in place of pidfd polling.
-- **Liveness probes** (CPU time and process tree of a timed-out worker) call
-  `ps` instead of reading `/proc`.
+- **Liveness probes** (CPU time and process tree of a lane worker) ask libproc
+  through the zygote addon instead of reading `/proc`; without a built addon they
+  call `ps`, which is much slower.
 - **Python supervisor** (legacy M0/M2 relay): libproc identities, a process group
   and a re-read before `kill`, as above.
 - **Zygote**: see [zygote.md](zygote.md#macos).
