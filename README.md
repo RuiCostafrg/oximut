@@ -58,6 +58,43 @@ runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 i
 `2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
 [evidence page](benchmarks/results/2026-12-03-three-platforms/README.md).
 
+### Highlights
+
+- **CPU: 38–79% less than Stryker on every platform.** All 33 measured cells meet the 0.80x target
+  (0.21x–0.62x), on Linux x64, Linux arm64 and macOS arm64.
+- **Up to 4x faster on small and mid-size suites:** hookable 0.25x and ufo 0.33x of Stryker's wall time on
+  Linux, colord-scale 0.33x with identical outcomes for all 206 mutants.
+- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x on es-toolkit.
+- **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
+  macOS (0.42x–0.75x); summed RSS, which counts shared pages once per process, misses 0.80x on most small
+  suites and on every measured macOS cell.
+
+Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/wall-dark.svg">
+  <img alt="Wall time, Oximut / Stryker, at 2 workers on Linux x64, Linux arm64 and macOS arm64" src="benchmarks/results/2026-12-03-three-platforms/charts/wall-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/cpu-dark.svg">
+  <img alt="CPU time, Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-03-three-platforms/charts/cpu-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/pss-dark.svg">
+  <img alt="Peak memory (Pss), Oximut / Stryker, at 2 workers on Linux x64 and arm64" src="benchmarks/results/2026-12-03-three-platforms/charts/pss-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/rss-dark.svg">
+  <img alt="Peak memory (summed RSS), Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-03-three-platforms/charts/rss-light.svg" width="760">
+</picture>
+
+The charts are generated from the committed summaries by
+[`charts.py`](benchmarks/results/2026-12-03-three-platforms/charts.py); the tables below have every cell,
+including 4 workers.
+
 ### Linux x64 (`ubuntu-24.04`, 4 vCPUs)
 
 | Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
