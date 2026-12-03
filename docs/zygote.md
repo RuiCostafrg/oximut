@@ -112,9 +112,10 @@ A zygote worker that deadlocks looks like a timeout, which a normal worker would
 not produce. So the controller treats a zygote timeout with suspicion, unless the
 adapter saw that the worker was alive and working:
 
-- The adapter reads a lane worker's CPU time (`/proc/<pid>/stat` on Linux; macOS has
-  no `/proc`, so it runs `ps -o time=`, which costs a short child process per
-  reading) a fifth of the
+- The adapter reads a lane worker's CPU time (`/proc/<pid>/stat` on Linux; on macOS
+  libproc through the zygote addon, and `ps -o time=` only without a built addon,
+  because starting `ps` stalls the controller for milliseconds per reading) a fifth
+  of the
   deadline (100 ms to 2 s) before the deadline and again when the deadline stops it,
   and reports the timeout as `timeoutKind`: `busy` (at least 20% of a core used in
   that window: a real infinite loop), `idle` (the worker was not running: a stalled
@@ -295,7 +296,12 @@ errors without the shared controller. They work with or without the zygote:
   context, so as soon as a slot's worker has exited and its result is attributed,
   the next queued mutant starts there. Nothing waits for the slowest lane.
   A batch of at most `width` lanes, a memory-limited batch and thread isolation
-  keep the barrier behaviour; a Vitest build whose pool factory cannot be found
+  keep the barrier behaviour. A batch is memory-limited when admission cannot fit
+  `width` lanes. On macOS, a batch stays rolling without that check while the
+  controller admitted at that width is still alive: part of what admission prices
+  per lane is the controller and its templates, which are already resident. A first
+  admission that fits fewer lanes than the workers still sets a smaller width.
+  A Vitest build whose pool factory cannot be found
   runs the lanes in barrier rounds.
 - Every mutant still runs in its own forked process, results are attributed per
   lane, and a resident or image change still drains every slot first, because a

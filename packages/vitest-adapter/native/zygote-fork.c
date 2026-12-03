@@ -22,6 +22,12 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <mach/mach_time.h>
+#include <stdint.h>
+#include <sys/resource.h>
+#endif
 
 // Build for the glibc Node that loads the addon. A bionic Node needs a bionic
 // toolchain; mixing a glibc build into bionic Node is unsupported.
@@ -377,6 +383,56 @@ static napi_value GetPpid(napi_env env, napi_callback_info info) {
   return GetInt(env, (int64_t)getppid());
 }
 
+#ifdef __APPLE__
+// macOS has no /proc, and starting `ps` blocks the controller's event loop for
+// milliseconds per reading. These two libproc calls take microseconds.
+
+// cpuTicks(pid): user plus system CPU time in 1/100 s, or null when unreadable.
+static napi_value CpuTicks(napi_env env, napi_callback_info info) {
+  int pid = GetFdArg(env, info, "cpuTicks");
+  if (pid < 0) return NULL;
+  struct rusage_info_v0 usage;
+  mach_timebase_info_data_t base;
+  napi_value result;
+  if (pid == 0 || proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t*)&usage) != 0 ||
+      mach_timebase_info(&base) != KERN_SUCCESS || base.denom == 0) {
+    napi_get_null(env, &result);
+    return result;
+  }
+  // The times are in Mach absolute time units, not nanoseconds, on Apple Silicon.
+  uint64_t units = usage.ri_user_time + usage.ri_system_time;
+  double nanoseconds = (double)units * base.numer / base.denom;
+  return GetInt(env, (int64_t)(nanoseconds / 1e7));
+}
+
+// childPids(pid): the direct children of a process, or undefined when the list
+// cannot be read whole, so that the caller falls back to `ps`.
+static napi_value ChildPids(napi_env env, napi_callback_info info) {
+  int pid = GetFdArg(env, info, "childPids");
+  if (pid < 0) return NULL;
+  pid_t pids[1024];
+  // Count the filled entries rather than trust the unit of the return value.
+  memset(pids, 0, sizeof(pids));
+  napi_value result;
+  if (napi_create_array(env, &result) != napi_ok) return NULL;
+  if (pid == 0) return result;
+  errno = 0;
+  int listed = proc_listchildpids(pid, pids, sizeof(pids));
+  // A process that is gone, or has no children, lists none.
+  if (listed < 0 || (listed == 0 && errno != 0 && errno != ESRCH)) return NULL;
+  size_t capacity = sizeof(pids) / sizeof(pids[0]);
+  if (pids[capacity - 1] > 0) return NULL;  // may be truncated
+  uint32_t length = 0;
+  for (size_t i = 0; i < capacity; i++) {
+    if (pids[i] <= 0) continue;
+    napi_value child = GetInt(env, pids[i]);
+    if (child == NULL) return NULL;
+    napi_set_element(env, result, length++, child);
+  }
+  return result;
+}
+#endif
+
 NAPI_MODULE_INIT() {
   napi_property_descriptor props[] = {
       {"fork", NULL, Fork, NULL, NULL, NULL, napi_default_jsproperty, NULL},
@@ -401,5 +457,16 @@ NAPI_MODULE_INIT() {
                              sizeof(props) / sizeof(props[0]),
                              props) != napi_ok)
     return NULL;
+#ifdef __APPLE__
+  napi_property_descriptor darwin[] = {
+      {"cpuTicks", NULL, CpuTicks, NULL, NULL, NULL, napi_default_jsproperty,
+       NULL},
+      {"childPids", NULL, ChildPids, NULL, NULL, NULL, napi_default_jsproperty,
+       NULL},
+  };
+  if (napi_define_properties(env, exports, sizeof(darwin) / sizeof(darwin[0]),
+                             darwin) != napi_ok)
+    return NULL;
+#endif
   return exports;
 }
