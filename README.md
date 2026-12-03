@@ -65,7 +65,7 @@ runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 i
   Linux arm64 and macOS arm64.
 - **Up to 4x faster (wall-clock time) on small and mid-size suites:** Oximut finishes in 0.25x (hookable)
   and 0.33x (ufo) of Stryker's time on Linux, and colord-scale in 0.33x with identical outcomes for all 206 mutants.
-- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x on es-toolkit.
+- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x (es-toolkit-no-globalthis, Linux arm64, 4 workers).
 - **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
   macOS (0.42x–0.75x); summed RSS, which counts shared pages once per process, misses 0.80x on most small
   suites and on every measured macOS cell.
