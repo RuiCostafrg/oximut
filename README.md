@@ -67,7 +67,7 @@ the command is unchanged. macOS on Intel and Windows are not supported. See the
 ## Start here
 
 - [Implementation plan](PLAN.md): milestones, dependencies, and acceptance gates.
-- [Roadmap to 1.0.0](docs/release-roadmap.md): remaining release gates and implementation order.
+- [Roadmap](docs/release-roadmap.md): what has shipped, what comes next, and what a support claim requires.
 - [Maintenance and release checklist](docs/maintenance.md): pending candidate gates, versioning, and evidence policy.
 - [Support policy](SUPPORT.md) and [security reporting](SECURITY.md).
 - [M1 runner](docs/m1.md): commands, report semantics, exit codes, and limitations.
