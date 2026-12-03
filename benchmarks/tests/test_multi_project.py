@@ -379,6 +379,34 @@ def paired_runs(oximut_walls, stryker_walls, warmup_pair=True, **kwargs):
     return runs
 
 
+class MachineTests(unittest.TestCase):
+    def test_cpu_model_is_read_from_cpuinfo_or_lscpu(self):
+        self.assertEqual(bench.parse_cpu_model('processor\t: 0\nmodel name\t: AMD EPYC 7763\n'), 'AMD EPYC 7763')
+        lscpu = 'Architecture:        aarch64\nModel name:          Neoverse-N2\n'
+        self.assertEqual(bench.parse_cpu_model(lscpu), 'Neoverse-N2')
+        # arm64 /proc/cpuinfo names no model, and lscpu prints "-" for an unknown one.
+        self.assertIsNone(bench.parse_cpu_model('CPU implementer\t: 0x41\nModel name: -\n'))
+
+    def test_a_macos_cell_says_its_memory_is_rss_and_has_no_pss_ratio(self):
+        machine = {'cpu_model': 'Apple M1', 'usable_cpus': 3, 'system': 'Darwin', 'arch': 'arm64',
+                   'memory_method': 'sum-live-libproc-resident-size'}
+        runs = [run('oximut', 1, 4., rss=300, orphaned_process_count=2, peak_aggregate_pss_bytes=None),
+                run('stryker', 1, 8., rss=600, peak_aggregate_pss_bytes=None)]
+        summary = report.summarize_cell(cell(runs, machine=machine))
+        self.assertNotIn('pss', summary['ratios'])
+        self.assertIsNone(summary['oximut']['pss_bytes'])
+        self.assertEqual(summary['oximut']['orphaned_processes'], 2)
+        markdown = report.render_markdown([summary])
+        self.assertIn('Platform: Darwin arm64.', markdown)
+        self.assertIn('summed RSS only', markdown)
+
+    def test_the_share_of_cpu_from_orphans_is_reported_where_it_is_measured(self):
+        runs = [run('oximut', 1, 4., cpu=10., cpu_orphaned_seconds=1.), run('stryker', 1, 8., cpu=20.)]
+        summary = report.summarize_cell(cell(runs))
+        self.assertAlmostEqual(summary['oximut']['orphaned_cpu_share'], .1)
+        self.assertIsNone(summary['stryker']['orphaned_cpu_share'])
+
+
 class ReportTests(unittest.TestCase):
     def test_ratios_are_paired_per_round_and_warmups_do_not_count(self):
         summary = report.summarize_cell(cell(paired_runs([4., 5., 6.], [10., 10., 10.])))
