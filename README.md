@@ -60,16 +60,17 @@ runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 i
 
 ### Highlights
 
-- **CPU: 38–79% less than Stryker on every platform.** All 33 measured cells meet the 0.80x target
-  (0.21x–0.62x), on Linux x64, Linux arm64 and macOS arm64.
-- **Up to 4x faster on small and mid-size suites:** hookable 0.25x and ufo 0.33x of Stryker's wall time on
-  Linux, colord-scale 0.33x with identical outcomes for all 206 mutants.
+- **Much less CPU work on every platform:** Oximut needs 0.21x–0.62x of Stryker's CPU time for the same
+  mutation run (Stryker uses 1.6x–4.8x more CPU). All 33 measured cells meet the 0.80x target, on Linux x64,
+  Linux arm64 and macOS arm64.
+- **Up to 4x faster (wall-clock time) on small and mid-size suites:** Oximut finishes in 0.25x (hookable)
+  and 0.33x (ufo) of Stryker's time on Linux, and colord-scale in 0.33x with identical outcomes for all 206 mutants.
 - **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x on es-toolkit.
 - **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
   macOS (0.42x–0.75x); summed RSS, which counts shared pages once per process, misses 0.80x on most small
   suites and on every measured macOS cell.
 
-Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
+All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/wall-dark.svg">
