@@ -50,6 +50,71 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 - Control total process-tree memory and avoid excessive concurrency.
 - Explain every mutant result and every fallback in machine-readable reports.
 
+## Performance
+
+Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.1, on hosted GitHub
+runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 is better). Targets: wall
+<= 0.50, CPU <= 0.80, memory <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
+`2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
+[evidence page](benchmarks/results/2026-12-03-three-platforms/README.md).
+
+### Linux x64 (`ubuntu-24.04`, 4 vCPUs)
+
+| Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| es-toolkit | 0.500 ? | **0.578** | 0.394 | 0.495 | 0.444 | 0.280 | 0.468 | 0.316 |
+| es-toolkit-no-globalthis | 0.496 ? | **0.551** | 0.404 | 0.448 | 0.413 | 0.250 | 0.438 | 0.284 |
+| hookable | 0.256 | 0.252 | 0.219 | 0.207 | 0.698 | 0.501 | **0.964** | 0.687 |
+| pathe | **0.525** | 0.501 ? | 0.458 | 0.498 | 0.641 | 0.450 | 0.780 | 0.568 |
+| std-env | 0.515 ? | 0.521 ? | 0.456 | 0.506 | 0.690 | 0.786 ? | **0.931** | **1.122** |
+| tslog | 0.487 ? | **0.544** | 0.431 | 0.474 | 0.718 | 0.704 | **0.916** | **0.830** |
+| ufo | 0.328 | 0.326 | 0.292 | 0.304 | 0.759 | 0.556 | **1.041** | 0.760 |
+
+- Wall <= 0.50x: met in 4 of 14 cells; missed: pathe 2w, tslog 4w, es-toolkit 4w, es-toolkit-no-globalthis 4w; inconclusive: pathe 4w, std-env 2w, std-env 4w, tslog 2w, es-toolkit 2w, es-toolkit-no-globalthis 2w.
+- CPU <= 0.80x: met in 14 of 14 cells.
+- Memory (Pss) <= 0.80x: met in 13 of 14 cells; inconclusive: std-env 4w.
+- Memory (summed RSS) <= 0.80x: met in 8 of 14 cells; missed: hookable 2w, std-env 2w, std-env 4w, tslog 2w, tslog 4w, ufo 2w.
+
+### Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)
+
+| Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| es-toolkit | not run | **0.590** | not run | 0.491 | not run | 0.230 | not run | 0.261 |
+| es-toolkit-no-globalthis | **0.510** | **0.577** | 0.423 | 0.480 | 0.406 | 0.212 | 0.431 | 0.252 |
+| hookable | 0.278 | 0.292 | 0.251 | 0.252 | 0.666 | 0.509 | **0.943** | 0.697 |
+| pathe | **0.623** | **0.561** | 0.562 | 0.559 | 0.666 | 0.447 | **0.815** | 0.562 |
+| std-env | **0.628** | **0.670** | 0.569 | 0.617 | 0.710 | 0.801 ? | **0.946** | **1.131** |
+| tslog | 0.506 ? | **0.533** | 0.444 | 0.465 | 0.755 | 0.731 | **0.960** | 0.848 ? |
+| ufo | 0.366 | 0.341 | 0.335 | 0.314 | 0.813 ? | 0.562 | **1.041** | 0.753 |
+
+- Wall <= 0.50x: met in 4 of 13 cells; missed: pathe 2w, pathe 4w, std-env 2w, std-env 4w, tslog 4w, es-toolkit 4w, es-toolkit-no-globalthis 2w, es-toolkit-no-globalthis 4w; inconclusive: tslog 2w.
+- CPU <= 0.80x: met in 13 of 13 cells.
+- Memory (Pss) <= 0.80x: met in 11 of 13 cells; inconclusive: std-env 4w, ufo 2w.
+- Memory (summed RSS) <= 0.80x: met in 6 of 13 cells; missed: hookable 2w, pathe 2w, std-env 2w, std-env 4w, tslog 2w, ufo 2w; inconclusive: tslog 4w.
+- Not measured: es-toolkit 2w.
+
+### macOS arm64 (`macos-15`, 3 CPUs)
+
+| Project | Wall 2w | CPU 2w | RSS 2w |
+| --- | --- | --- | --- |
+| hookable | 0.423 ? | 0.314 | **0.953** |
+| std-env | **0.691** | 0.577 | **0.943** |
+| tslog | **0.634** | 0.506 | **1.237** |
+| ufo | **0.541** | 0.372 | **1.148** |
+
+- Wall <= 0.50x: met in 0 of 4 cells; missed: std-env 2w, tslog 2w, ufo 2w; inconclusive: hookable 2w.
+- CPU <= 0.80x: met in 4 of 4 cells.
+- Memory (summed RSS) <= 0.80x: met in 0 of 4 cells; missed: hookable 2w, std-env 2w, tslog 2w, ufo 2w.
+- macOS has no Pss: its memory figure is summed RSS and is not comparable with Linux Pss.
+- Not measured: pathe 2w, es-toolkit 2w, es-toolkit-no-globalthis 2w.
+
+### Linux x64, `colord-scale` (206 identical mutants)
+
+| Workers | Wall | CPU | RSS |
+| --- | --- | --- | --- |
+| 2 | 0.325 | 0.290 | 0.812 ? |
+| 4 | 0.326 | 0.283 | 0.639 |
+
 ## Install
 
 On Linux x86-64, Linux arm64 or macOS on Apple silicon, install the prebuilt
@@ -117,8 +182,8 @@ python3 benchmarks/run.py --repetitions 5 --warmups 1 --output .oximut/baseline-
 
 This measures ordinary Vitest and Stryker on the same fixtures. It does not compare
 an Oximut mutation engine with Stryker. Keep other builds/tests idle while measuring.
-The process-tree checks and measurement harness require Linux `/proc`; the adapter
-is deliberately restricted to the pinned Vitest version for this milestone.
+This baseline harness requires Linux `/proc` (the multi-project harness also measures on
+macOS); the adapter is deliberately restricted to the pinned Vitest version for this milestone.
 
 When running Ubuntu through Android/Termux PRoot, put a Linux Node executable on
 `PATH`. An inherited Android Node can fail to load native bindings from Ubuntu
