@@ -18,7 +18,7 @@ straddles the target (inconclusive). Otherwise the target is met.
 | --- | --- |
 | Multi-project, Linux x64 | <https://github.com/RuiCostafrg/oximut/actions/runs/47154909137> |
 | Multi-project, Linux arm64 | <https://github.com/RuiCostafrg/oximut/actions/runs/47154920311> |
-| Multi-project, macOS arm64 | <https://github.com/RuiCostafrg/oximut/actions/runs/47154930064> |
+| Multi-project, macOS arm64 | <https://github.com/RuiCostafrg/oximut/actions/runs/47154930064>; pathe 2w: <https://github.com/RuiCostafrg/oximut/actions/runs/47187857489> |
 | colord-scale, Linux x64, 2 workers | <https://github.com/RuiCostafrg/oximut/actions/runs/47155065823> |
 | colord-scale, Linux x64, 4 workers | <https://github.com/RuiCostafrg/oximut/actions/runs/47155055238> |
 
@@ -73,31 +73,34 @@ memory verdict differs between them.
 | tslog | 4 | 848 / 846 | 658 (658) | 42.0 / 78.4 | **0.533 [0.519, 0.580]** | 0.465 [0.454, 0.502] | 0.731 [0.665, 0.748] | 0.848 [0.796, 0.857] ? | 5 | Neoverse-N2 |
 | ufo | 2 | 723 / 706 | 519 (519) | 25.1 / 68.8 | 0.366 [0.363, 0.369] | 0.335 [0.331, 0.340] | 0.813 [0.753, 0.815] ? | **1.041 [1.006, 1.067]** | 5 | Neoverse-N2 |
 | ufo | 4 | 723 / 706 | 519 (519) | 17.2 / 51.4 | 0.341 [0.334, 0.345] | 0.314 [0.308, 0.319] | 0.562 [0.553, 0.597] | 0.753 [0.735, 0.779] | 5 | Neoverse-N2 |
+| es-toolkit | 2 | 4320 / 4287 | 3167 (3164) | 573.4 / 1086.7 | **0.528 [0.522, 0.537]** | 0.434 [0.432, 0.443] | 0.511 [0.449, 0.529] | 0.536 [0.472, 0.551] | 3 | Neoverse-N2 |
 | es-toolkit | 4 | 4320 / 4287 | 3167 (3159) | 444.4 / 753.9 | **0.590 [0.588, 0.598]** | 0.491 [0.489, 0.493] | 0.230 [0.223, 0.243] | 0.261 [0.261, 0.283] | 3 | Neoverse-N2 |
 | es-toolkit-no-globalthis | 2 | 4283 / 4250 | 3137 (3134) | 567.9 / 1091.1 | **0.510 [0.508, 0.520]** | 0.423 [0.421, 0.429] | 0.406 [0.402, 0.406] | 0.431 [0.426, 0.436] | 3 | Neoverse-N2 |
 | es-toolkit-no-globalthis | 4 | 4283 / 4250 | 3137 (3133) | 415.0 / 719.3 | **0.577 [0.568, 0.589]** | 0.480 [0.474, 0.485] | 0.212 [0.211, 0.212] | 0.252 [0.243, 0.253] | 3 | Neoverse-N2 |
 
-- Wall <= 0.50x: met in 4 of 13 cells; missed: pathe 2w, pathe 4w, std-env 2w, std-env 4w, tslog 4w, es-toolkit 4w, es-toolkit-no-globalthis 2w, es-toolkit-no-globalthis 4w; inconclusive: tslog 2w.
-- CPU <= 0.80x: met in 13 of 13 cells.
-- Memory (Pss) <= 0.80x: met in 11 of 13 cells; inconclusive: std-env 4w, ufo 2w.
-- Memory (summed RSS) <= 0.80x: met in 6 of 13 cells; missed: hookable 2w, pathe 2w, std-env 2w, std-env 4w, tslog 2w, ufo 2w; inconclusive: tslog 4w.
-
-Not measured: es-toolkit 2w.
+- Wall <= 0.50x: met in 4 of 14 cells; missed: pathe 2w, pathe 4w, std-env 2w, std-env 4w, tslog 4w, es-toolkit 2w, es-toolkit 4w, es-toolkit-no-globalthis 2w, es-toolkit-no-globalthis 4w; inconclusive: tslog 2w.
+- CPU <= 0.80x: met in 14 of 14 cells.
+- Memory (Pss) <= 0.80x: met in 12 of 14 cells; inconclusive: std-env 4w, ufo 2w.
+- Memory (summed RSS) <= 0.80x: met in 7 of 14 cells; missed: hookable 2w, pathe 2w, std-env 2w, std-env 4w, tslog 2w, ufo 2w; inconclusive: tslog 4w.
 
 ## macOS arm64 (`macos-15`, 3 CPUs)
 
 | Project | Workers | Mutants O / S | Shared (same verdict) | Wall s O / S | Wall [95% CI] | CPU [95% CI] | Memory (summed RSS) [95% CI] | n | CPU model |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | hookable | 2 | 339 / 336 | 219 (219) | 13.3 / 30.0 | 0.423 [0.375, 0.559] ? | 0.314 [0.309, 0.340] | **0.953 [0.950, 0.968]** | 5 | Apple M1 (Virtual) |
+| pathe | 2 | 498 / 484 | 388 (387) | 49.2 / 65.8 | **0.747 [0.644, 0.845]** | 0.580 [0.532, 0.662] | **0.845 [0.838, 0.911]** | 5 | Apple M1 (Virtual) |
 | std-env | 2 | 99 / 100 | 91 (73) | 6.4 / 9.2 | **0.691 [0.612, 0.843]** | 0.577 [0.542, 0.736] | **0.943 [0.922, 0.948]** | 5 | Apple M1 (Virtual) |
 | tslog | 2 | 848 / 846 | 658 (658) | 65.9 / 114.1 | **0.634 [0.545, 0.682]** | 0.506 [0.454, 0.574] | **1.237 [1.151, 1.265]** | 5 | Apple M1 (Virtual) |
 | ufo | 2 | 723 / 706 | 519 (519) | 25.7 / 47.6 | **0.541 [0.514, 0.626]** | 0.372 [0.366, 0.427] | **1.148 [1.139, 1.176]** | 5 | Apple M1 (Virtual) |
 
-- Wall <= 0.50x: met in 0 of 4 cells; missed: std-env 2w, tslog 2w, ufo 2w; inconclusive: hookable 2w.
-- CPU <= 0.80x: met in 4 of 4 cells.
-- Memory (summed RSS) <= 0.80x: met in 0 of 4 cells; missed: hookable 2w, std-env 2w, tslog 2w, ufo 2w.
+- Wall <= 0.50x: met in 0 of 5 cells; missed: pathe 2w, std-env 2w, tslog 2w, ufo 2w; inconclusive: hookable 2w.
+- CPU <= 0.80x: met in 5 of 5 cells.
+- Memory (summed RSS) <= 0.80x: met in 0 of 5 cells; missed: hookable 2w, pathe 2w, std-env 2w, tslog 2w, ufo 2w.
 
-Not measured: pathe 2w, es-toolkit 2w, es-toolkit-no-globalthis 2w.
+Not measured: es-toolkit 2w and es-toolkit-no-globalthis 2w. Oximut's first round hit the harness's 1,800 s
+tool limit in both and was killed. For es-toolkit-no-globalthis it had already written its report for all 4,283
+mutants (6 infrastructure errors in `src/util/serialize.ts`), so the process did not exit after finishing;
+for es-toolkit no report was written. The cause is under investigation.
 
 ## colord-scale (Linux x64 only)
 

@@ -25,6 +25,7 @@ Platform: Linux aarch64.
 
 | Project | Workers | CPU | Mutants Oximut / Stryker | Oximut wall s | Stryker wall s | Wall ratio [95% CI] | CPU ratio [95% CI] | RSS ratio [95% CI] | Pss ratio [95% CI] | Oximut outcome sha | Oximut K/S/NC | Stryker K/S/NC | Flags |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| es-toolkit | 2 | Neoverse-N2 | 4320 / 4287 | 573.4 | 1086.7 | 0.528x [0.522, 0.537] (n=3) | 0.434x [0.432, 0.443] | 0.536x [0.472, 0.551] | 0.511x [0.449, 0.529] | `730c90541ee0` | 3682/443/63 (+132 timeout) | 3639/440/63 (+142 timeout, 3 invalid) | wall ratio above the 0.5x target; 3/3167 shared mutants classified differently; Oximut outcomes differ between rounds; Stryker outcomes differ between rounds |
 | es-toolkit | 4 | Neoverse-N2 | 4320 / 4287 | 444.4 | 753.9 | 0.590x [0.588, 0.598] (n=3) | 0.491x [0.489, 0.493] | 0.261x [0.261, 0.283] | 0.230x [0.223, 0.243] | `730c90541ee0` | 3682/443/63 (+132 timeout) | 3637/432/64 (+154 timeout) | wall ratio above the 0.5x target; 8/3167 shared mutants classified differently; Oximut outcomes differ between rounds; Stryker outcomes differ between rounds |
 | es-toolkit-no-globalthis | 2 | Neoverse-N2 | 4283 / 4250 | 567.9 | 1091.1 | 0.510x [0.508, 0.520] (n=3) | 0.423x [0.421, 0.429] | 0.431x [0.426, 0.436] | 0.406x [0.402, 0.406] | `31e4cc9d1b87` | 3647/441/63 (+132 timeout) | 3604/438/63 (+142 timeout, 3 invalid) | wall ratio above the 0.5x target; 3/3137 shared mutants classified differently; Stryker outcomes differ between rounds |
 | es-toolkit-no-globalthis | 4 | Neoverse-N2 | 4283 / 4250 | 415.0 | 719.3 | 0.577x [0.568, 0.589] (n=3) | 0.480x [0.474, 0.485] | 0.252x [0.243, 0.253] | 0.212x [0.211, 0.212] | `31e4cc9d1b87` | 3647/441/63 (+132 timeout) | 3604/429/63 (+154 timeout) | wall ratio above the 0.5x target; 4/3137 shared mutants classified differently; Oximut outcomes differ between rounds; Stryker outcomes differ between rounds |
@@ -43,6 +44,7 @@ Platform: Linux aarch64.
 | tslog | 4 | 1.5 | 89% | n/a | 19 | 49 | 93 | 1.0 | 77% |
 | ufo | 2 | 2.1 | 88% | 38 | 0 | 35 | 98 | 2.0 | 87% |
 | ufo | 4 | 2.0 | 94% | 38 | 0 | 24 | 73 | 2.0 | 103% |
+| es-toolkit | 2 | 32.8 | 88% | 247 | 132 | 133 | 253 | 33.0 | 99% |
 | es-toolkit | 4 | 32.9 | 91% | 247 | 132 | 103 | 176 | 35.0 | 96% |
 | es-toolkit-no-globalthis | 2 | 33.1 | 89% | 240 | 132 | 133 | 257 | 34.0 | 99% |
 | es-toolkit-no-globalthis | 4 | 33.7 | 91% | 240 | 132 | 97 | 169 | 34.0 | 92% |
@@ -61,6 +63,7 @@ Platform: Linux aarch64.
 | tslog | 4 | 848 | 846 | 658 | 190 | 188 | 658/658 | 68.5% | 68.6% |
 | ufo | 2 | 723 | 706 | 519 | 204 | 187 | 519/519 | 84.0% | 83.6% |
 | ufo | 4 | 723 | 706 | 519 | 204 | 187 | 519/519 | 84.0% | 83.6% |
+| es-toolkit | 2 | 4320 | 4287 | 3167 | 1153 | 1120 | 3164/3167 | 88.3% | 88.3% |
 | es-toolkit | 4 | 4320 | 4287 | 3167 | 1153 | 1120 | 3159/3167 | 88.3% | 88.4% |
 | es-toolkit-no-globalthis | 2 | 4283 | 4250 | 3137 | 1146 | 1113 | 3134/3137 | 88.2% | 88.2% |
 | es-toolkit-no-globalthis | 4 | 4283 | 4250 | 3137 | 1146 | 1113 | 3133/3137 | 88.2% | 88.4% |
@@ -73,6 +76,7 @@ Platform: Linux aarch64.
 - **std-env x4**: wall ratio above the 0.5x target; 18/91 shared mutants classified differently; test selection fell back to the whole suite for 82/99 mutants (outside-test-execution)
 - **tslog x2**: wall ratio above the 0.5x target
 - **tslog x4**: wall ratio above the 0.5x target
+- **es-toolkit x2**: wall ratio above the 0.5x target; 3/3167 shared mutants classified differently; Oximut outcomes differ between rounds; Stryker outcomes differ between rounds
 - **es-toolkit x4**: wall ratio above the 0.5x target; 8/3167 shared mutants classified differently; Oximut outcomes differ between rounds; Stryker outcomes differ between rounds
 - **es-toolkit-no-globalthis x2**: wall ratio above the 0.5x target; 3/3137 shared mutants classified differently; Stryker outcomes differ between rounds
 - **es-toolkit-no-globalthis x4**: wall ratio above the 0.5x target; 4/3137 shared mutants classified differently; Oximut outcomes differ between rounds; Stryker outcomes differ between rounds

@@ -79,7 +79,7 @@ runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 i
 
 | Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| es-toolkit | not run | **0.590** | not run | 0.491 | not run | 0.230 | not run | 0.261 |
+| es-toolkit | **0.528** | **0.590** | 0.434 | 0.491 | 0.511 | 0.230 | 0.536 | 0.261 |
 | es-toolkit-no-globalthis | **0.510** | **0.577** | 0.423 | 0.480 | 0.406 | 0.212 | 0.431 | 0.252 |
 | hookable | 0.278 | 0.292 | 0.251 | 0.252 | 0.666 | 0.509 | **0.943** | 0.697 |
 | pathe | **0.623** | **0.561** | 0.562 | 0.559 | 0.666 | 0.447 | **0.815** | 0.562 |
@@ -87,26 +87,27 @@ runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 i
 | tslog | 0.506 ? | **0.533** | 0.444 | 0.465 | 0.755 | 0.731 | **0.960** | 0.848 ? |
 | ufo | 0.366 | 0.341 | 0.335 | 0.314 | 0.813 ? | 0.562 | **1.041** | 0.753 |
 
-- Wall <= 0.50x: met in 4 of 13 cells; missed: pathe 2w, pathe 4w, std-env 2w, std-env 4w, tslog 4w, es-toolkit 4w, es-toolkit-no-globalthis 2w, es-toolkit-no-globalthis 4w; inconclusive: tslog 2w.
-- CPU <= 0.80x: met in 13 of 13 cells.
-- Memory (Pss) <= 0.80x: met in 11 of 13 cells; inconclusive: std-env 4w, ufo 2w.
-- Memory (summed RSS) <= 0.80x: met in 6 of 13 cells; missed: hookable 2w, pathe 2w, std-env 2w, std-env 4w, tslog 2w, ufo 2w; inconclusive: tslog 4w.
-- Not measured: es-toolkit 2w.
+- Wall <= 0.50x: met in 4 of 14 cells; missed: pathe 2w, pathe 4w, std-env 2w, std-env 4w, tslog 4w, es-toolkit 2w, es-toolkit 4w, es-toolkit-no-globalthis 2w, es-toolkit-no-globalthis 4w; inconclusive: tslog 2w.
+- CPU <= 0.80x: met in 14 of 14 cells.
+- Memory (Pss) <= 0.80x: met in 12 of 14 cells; inconclusive: std-env 4w, ufo 2w.
+- Memory (summed RSS) <= 0.80x: met in 7 of 14 cells; missed: hookable 2w, pathe 2w, std-env 2w, std-env 4w, tslog 2w, ufo 2w; inconclusive: tslog 4w.
 
 ### macOS arm64 (`macos-15`, 3 CPUs)
 
 | Project | Wall 2w | CPU 2w | RSS 2w |
 | --- | --- | --- | --- |
 | hookable | 0.423 ? | 0.314 | **0.953** |
+| pathe | **0.747** | 0.580 | **0.845** |
 | std-env | **0.691** | 0.577 | **0.943** |
 | tslog | **0.634** | 0.506 | **1.237** |
 | ufo | **0.541** | 0.372 | **1.148** |
 
-- Wall <= 0.50x: met in 0 of 4 cells; missed: std-env 2w, tslog 2w, ufo 2w; inconclusive: hookable 2w.
-- CPU <= 0.80x: met in 4 of 4 cells.
-- Memory (summed RSS) <= 0.80x: met in 0 of 4 cells; missed: hookable 2w, std-env 2w, tslog 2w, ufo 2w.
+- Wall <= 0.50x: met in 0 of 5 cells; missed: pathe 2w, std-env 2w, tslog 2w, ufo 2w; inconclusive: hookable 2w.
+- CPU <= 0.80x: met in 5 of 5 cells.
+- Memory (summed RSS) <= 0.80x: met in 0 of 5 cells; missed: hookable 2w, pathe 2w, std-env 2w, tslog 2w, ufo 2w.
 - macOS has no Pss: its memory figure is summed RSS and is not comparable with Linux Pss.
-- Not measured: pathe 2w, es-toolkit 2w, es-toolkit-no-globalthis 2w.
+- Not measured: es-toolkit 2w and es-toolkit-no-globalthis 2w. Oximut hit the 30-minute tool limit in both
+  (in one it had finished all mutants but did not exit); this is under investigation.
 
 ### Linux x64, `colord-scale` (206 identical mutants)
 

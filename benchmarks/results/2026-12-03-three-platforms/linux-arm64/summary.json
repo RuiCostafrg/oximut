@@ -1742,6 +1742,175 @@
   "error": null,
   "flags": [
    "wall ratio above the 0.5x target",
+   "3/3167 shared mutants classified differently",
+   "Oximut outcomes differ between rounds",
+   "Stryker outcomes differ between rounds"
+  ],
+  "kind": "large",
+  "memory_method": "sum-live-smaps_rollup-rss",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 3682,
+    "no-coverage": 63,
+    "survived": 443,
+    "timeout": 132
+   },
+   "cpu_seconds": 1036.595669,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "full_suite_reasons": {
+    "outside-test-execution": 240,
+    "unprobed-file: src/predicate/isBuffer.ts: probe-globalThis-conflict": 7
+   },
+   "harness_cpu_seconds": 354.285394256,
+   "mutants": 4320,
+   "orphaned_cpu_share": 0.0,
+   "orphaned_processes": 0,
+   "outcome_sha256": "730c90541ee0ea450ed696debc30ed9813d2d52be66ae5cdd4c895fa43238ab0",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.00023999999999999998,
+    "inputAndSchedulerPreparation": 184.05823900000001,
+    "instrumentedBaseline": 49457.679201,
+    "mutationExecution": 506333.130443,
+    "mutationPlanning": 201.904542,
+    "originalBaseline": 16477.082416999998,
+    "postBaselineValidation": 0.000464,
+    "teardown": 568.655854
+   },
+   "pss_bytes": 4751191040,
+   "rounds": 3,
+   "rss_bytes": 5051019264,
+   "selection_modes": {
+    "files": 4010,
+    "full": 247,
+    "none": 63
+   },
+   "stable_outcomes": false,
+   "wall_seconds": 573.355005683
+  },
+  "project": "es-toolkit",
+  "ratios": {
+   "cpu": {
+    "high": 0.44302780854296336,
+    "low": 0.4317801219900804,
+    "median": 0.4339788684749929,
+    "paired": [
+     0.4339788684749929,
+     0.4317801219900804,
+     0.44302780854296336
+    ],
+    "rounds": 3
+   },
+   "pss": {
+    "high": 0.5285897751259947,
+    "low": 0.44853576811394874,
+    "median": 0.510794664031577,
+    "paired": [
+     0.5285897751259947,
+     0.44853576811394874,
+     0.510794664031577
+    ],
+    "rounds": 3
+   },
+   "rss": {
+    "high": 0.5513034123843278,
+    "low": 0.47207939718945846,
+    "median": 0.5357226174821156,
+    "paired": [
+     0.5513034123843278,
+     0.47207939718945846,
+     0.5357226174821156
+    ],
+    "rounds": 3
+   },
+   "wall": {
+    "high": 0.537430305840789,
+    "low": 0.522324341191359,
+    "median": 0.5278185173681069,
+    "paired": [
+     0.5278185173681069,
+     0.522324341191359,
+     0.537430305840789
+    ],
+    "rounds": 3
+   }
+  },
+  "repository": "https://github.com/toss/es-toolkit",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [
+    {
+     "identity": "src/string/deburr.ts:52138d5374d0133d4357c32b205ac9332da6af1d25222b597203a26b945893a1",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/string/deburr.ts:b8a0b2d5b72a3d9bb11048d5745c57e96309fb94b59deb596c899146cdd4ff8d",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/string/deburr.ts:d00dc7394795090ec130a6d31834483b3aa813c15e8dd6ed8333956e6f5a6ba2",
+     "oximut": "killed",
+     "stryker": "invalid"
+    }
+   ],
+   "oximut_mutants": 4320,
+   "oximut_only": 1153,
+   "shared": 3167,
+   "shared_agree": 3164,
+   "shared_disagree": 3,
+   "stryker_mutants": 4287,
+   "stryker_only": 1120
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "invalid": 3,
+    "killed": 3639,
+    "no-coverage": 63,
+    "survived": 440,
+    "timeout": 142
+   },
+   "cpu_seconds": 2388.585584,
+   "harness_cpu_seconds": 572.4375261519999,
+   "log": {
+    "initial_run_net_ms": 3868.847134000032,
+    "initial_run_overhead_ms": 29775.152865999968,
+    "initial_run_seconds": 33.0,
+    "mutation_phase_seconds": 1080
+   },
+   "mutants": 4287,
+   "orphaned_cpu_share": 0.0,
+   "orphaned_processes": 0,
+   "outcome_sha256": "2171442f5a06fccbb33fd9380470246e8d7bdc07bad696723fb7f0e83e4ec238",
+   "pss_bytes": 9301567488,
+   "rounds": 3,
+   "rss_bytes": 9428422656,
+   "stable_outcomes": false,
+   "wall_seconds": 1086.6806465890004
+  },
+  "system": "Linux",
+  "usable_cpus": 4,
+  "vitest": {
+   "failures": [],
+   "tests": 1913,
+   "wall_seconds": 32.75584399699983
+  },
+  "workers": 2
+ },
+ {
+  "arch": "aarch64",
+  "commit": "24e7a7b8cb8035fae1ea2e7b507aab96698a38b9",
+  "cpu_model": "Neoverse-N2",
+  "error": null,
+  "flags": [
+   "wall ratio above the 0.5x target",
    "8/3167 shared mutants classified differently",
    "Oximut outcomes differ between rounds",
    "Stryker outcomes differ between rounds"
