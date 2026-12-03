@@ -756,6 +756,10 @@ fn tree_rss(
     }
     Ok(total)
 }
+/// What admission charges for one job: the measured peak and a quarter more.
+fn admission_cost(peak: u64) -> u64 {
+    peak.saturating_add(peak.div_ceil(4))
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Budget {
@@ -909,7 +913,7 @@ impl Budget {
         self.base_budget_bytes = budget;
         self.cgroups = vec![];
         self.measured_worker_peak_bytes = lane_peak;
-        self.admission_worker_cost_bytes = lane_peak + lane_peak.div_ceil(4);
+        self.admission_worker_cost_bytes = admission_cost(lane_peak);
     }
     /// When the next periodic sample falls due: the scheduler's longest wait
     /// for a job event, so sampling keeps its cadence without gating dispatch.
@@ -1150,9 +1154,7 @@ impl Budget {
                 self.measured_worker_peak_bytes = self
                     .measured_worker_peak_bytes
                     .max(bytes.div_ceil(self.lanes_per_worker.max(1)));
-                self.admission_worker_cost_bytes = self
-                    .measured_worker_peak_bytes
-                    .saturating_add(self.measured_worker_peak_bytes.div_ceil(4));
+                self.admission_worker_cost_bytes = admission_cost(self.measured_worker_peak_bytes);
                 self.observed_workers.insert(pid, bytes);
             }
             // Slot trees reuse the aggregate's per-PID snapshot. Never credit a slot's RSS against reservations unless aggregate

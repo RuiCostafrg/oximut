@@ -46,7 +46,8 @@ export const HAS_PROCFS = process.platform === 'linux';
 
 interface LibprocReader {
   cpuTicks(pid: number): number | null;
-  childPids(pid: number): number[];
+  /** Undefined when the list could not be read whole. */
+  childPids(pid: number): number[] | undefined;
 }
 
 let libprocReader: LibprocReader | null | undefined;

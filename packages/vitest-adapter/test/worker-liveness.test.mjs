@@ -15,6 +15,8 @@ import {
   sampleWindowMs,
 } from '../worker-liveness.ts';
 
+const addon = new URL('../native/build/zygote-fork.node', import.meta.url);
+
 // Termux reports 'android'; what matters is the kernel's /proc.
 const linux = existsSync('/proc/self/task');
 
@@ -202,7 +204,15 @@ test('cpuTicks and processTree work on the host platform', async () => {
 // limit. With no PATH there is no `ps` to start, so only a direct reading answers.
 test(
   'process readings start no helper process',
-  { skip: !['linux', 'darwin'].includes(process.platform) && 'Linux or macOS only' },
+  {
+    skip:
+      (!['linux', 'darwin'].includes(process.platform) && 'Linux or macOS only') ||
+      // macOS reads these through the addon. Where CI requires it, a missing build fails.
+      (process.platform === 'darwin' &&
+        !existsSync(addon) &&
+        process.env.OXIMUT_REQUIRE_ZYGOTE_ADDON !== '1' &&
+        'the zygote addon is not built'),
+  },
   async () => {
     const child = spawnNode('setInterval(() => {}, 1000)');
     const path = process.env.PATH;

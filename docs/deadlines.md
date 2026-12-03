@@ -60,7 +60,7 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
                     + 1000 ms of CPU time
   ```
 
-  The adapter reads the lane worker's CPU time (`/proc/<pid>/stat`) from the moment
+  The adapter reads the lane worker's CPU time (`/proc/<pid>/stat` on Linux, libproc on macOS) from the moment
   the worker is asked to run and stops the worker, with its process tree, as soon as
   it has used the budget. The outcome is the same `timeout`, reported as `busy` (the
   worker was on the CPU, so the zygote watchdog does not rerun it). Why a second limit

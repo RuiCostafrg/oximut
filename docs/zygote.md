@@ -297,9 +297,10 @@ errors without the shared controller. They work with or without the zygote:
   the next queued mutant starts there. Nothing waits for the slowest lane.
   A batch of at most `width` lanes, a memory-limited batch and thread isolation
   keep the barrier behaviour. A batch is memory-limited when admission cannot fit
-  `width` lanes. On macOS that is not asked again while the controller of a rolling
-  batch is still alive: it already holds those lanes' memory, and a smaller batch
-  would free none of it.
+  `width` lanes. On macOS, a batch stays rolling without that check while the
+  controller admitted at that width is still alive: part of what admission prices
+  per lane is the controller and its templates, which are already resident. A first
+  admission that fits fewer lanes than the workers still sets a smaller width.
   A Vitest build whose pool factory cannot be found
   runs the lanes in barrier rounds.
 - Every mutant still runs in its own forked process, results are attributed per

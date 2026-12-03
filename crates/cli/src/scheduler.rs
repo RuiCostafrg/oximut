@@ -1116,8 +1116,9 @@ impl<'a> Scheduler<'a> {
             // Fixed at the first batch, so that later batches reuse the same lanes.
             let total = jobs.len();
             let mut width = None;
-            // Whether the previous batch ran rolling, for `controller_holds_width`.
-            let mut rolled = false;
+            // Whether the previous batch was admitted at the full width, even one
+            // that was then cut short: for `controller_holds_width`.
+            let mut width_admitted = false;
             let mut pending: VecDeque<_> = jobs.into();
             let mut sizes = RequestSizes::default();
             let mut failed_batches = 0u32;
@@ -1153,21 +1154,22 @@ impl<'a> Scheduler<'a> {
                 // under memory pressure the batch is smaller than the width and
                 // runs without a barrier-free refill, as ever.
                 //
-                // macOS, except while the controller of a rolling batch is still
-                // alive: it already holds its `width` lanes' processes, so asking
-                // for their headroom again counts that memory twice, and a smaller
-                // batch frees none of it. On a 7 GiB Apple Silicon runner this
+                // macOS, except while the controller admitted at that width is still
+                // alive: a lane's price includes a share of the controller and its
+                // templates, which are already resident, so asking for it again
+                // counts that memory twice. A smaller batch frees none of it and
+                // only runs fewer lane forks. On a 7 GiB Apple Silicon runner this
                 // turned the last 70% of a 4,283-mutant run into one-lane batches,
                 // each resending the resident modules, and it ran 3 times as long.
                 // Dispatch still refuses a batch when not even one job fits, and
                 // sampling still stops a run that exceeds its budget.
                 let controller_holds_width = cfg!(target_os = "macos")
-                    && rolled
+                    && width_admitted
                     && self.lanes_ran
                     && self.slots.iter().any(Option::is_some);
                 let rolling =
                     self.options.rolling_lanes && (limit >= width || controller_holds_width);
-                rolled = rolling;
+                width_admitted = rolling;
                 let capacity_lanes = if rolling {
                     width * ROLLING_MAX_ROUNDS
                 } else {

@@ -405,7 +405,8 @@ static napi_value CpuTicks(napi_env env, napi_callback_info info) {
   return GetInt(env, (int64_t)(nanoseconds / 1e7));
 }
 
-// childPids(pid): the direct children of a process.
+// childPids(pid): the direct children of a process, or undefined when the list
+// cannot be read whole, so that the caller falls back to `ps`.
 static napi_value ChildPids(napi_env env, napi_callback_info info) {
   int pid = GetFdArg(env, info, "childPids");
   if (pid < 0) return NULL;
@@ -414,9 +415,15 @@ static napi_value ChildPids(napi_env env, napi_callback_info info) {
   memset(pids, 0, sizeof(pids));
   napi_value result;
   if (napi_create_array(env, &result) != napi_ok) return NULL;
-  if (pid == 0 || proc_listchildpids(pid, pids, sizeof(pids)) <= 0) return result;
+  if (pid == 0) return result;
+  errno = 0;
+  int listed = proc_listchildpids(pid, pids, sizeof(pids));
+  // A process that is gone, or has no children, lists none.
+  if (listed < 0 || (listed == 0 && errno != 0 && errno != ESRCH)) return NULL;
+  size_t capacity = sizeof(pids) / sizeof(pids[0]);
+  if (pids[capacity - 1] > 0) return NULL;  // may be truncated
   uint32_t length = 0;
-  for (size_t i = 0; i < sizeof(pids) / sizeof(pids[0]); i++) {
+  for (size_t i = 0; i < capacity; i++) {
     if (pids[i] <= 0) continue;
     napi_value child = GetInt(env, pids[i]);
     if (child == NULL) return NULL;
