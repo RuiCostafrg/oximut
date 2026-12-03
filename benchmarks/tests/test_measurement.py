@@ -240,6 +240,10 @@ class CommandTests(unittest.TestCase):
         self.assertGreater(result['peak_aggregate_rss_bytes'], 0)
         self.assertEqual(result['memory_method'], runner.MEMORY_METHOD)
         self.assertEqual(result['peak_aggregate_pss_bytes'] is None, runner.DARWIN)
+        if runner.DARWIN:
+            self.assertGreater(result['peak_aggregate_footprint_bytes'], 10_000_000)  # the child's bytearray
+        else:
+            self.assertIsNone(result['peak_aggregate_footprint_bytes'])
         self.assertEqual(result['memory_errors'], [])
         self.assertGreaterEqual(result['peak_process_count'], 2)
 
