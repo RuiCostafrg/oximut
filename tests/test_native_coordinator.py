@@ -9,6 +9,8 @@ import tempfile
 import time
 import unittest
 
+from process_state import alive
+
 REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO / 'fixtures/m1'
 # A fake controller speaking the reference controller's IPC protocol. The CLI
@@ -242,23 +244,6 @@ process.on('message', (message) => {
 });
 process.once('disconnect', () => process.exit(0));
 """
-
-
-def alive(pid):
-    """Whether `pid` is a live process; a zombie awaiting its reaper is not."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    if sys.platform != 'darwin':
-        try:
-            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] not in ('Z', 'X')
-        except (FileNotFoundError, IndexError):
-            return False
-    # macOS has no /proc: ask ps. An empty state means the process is gone.
-    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)],
-                           text=True, capture_output=True).stdout.strip()
-    return state != '' and state[0] not in ('Z', 'X')
 
 
 def pinned_modes(extra):

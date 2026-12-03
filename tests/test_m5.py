@@ -1,13 +1,17 @@
-"""Linux M5 scheduler stress/failure contract; fake adapters isolate accounting."""
+"""M5 scheduler stress/failure contract; fake adapters isolate accounting."""
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+
+from process_state import USE_PS, state, unreaped
 
 REPO = Path(__file__).resolve().parents[1]
 BIN = REPO / 'target/debug/oximut'
@@ -96,11 +100,38 @@ class ResourceBudget(unittest.TestCase):
     def events(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
-    def assert_reaped(self, events):
+    def assert_reaped(self, events, use_ps=USE_PS):
         pids = {event['pid'] for event in events}
         pids.update(event['child'] for event in events if 'child' in event)
         for pid in pids:
-            self.assertFalse(Path(f'/proc/{pid}').exists(), f'owned PID {pid} leaked')
+            self.assertFalse(unreaped(pid, use_ps), f'owned PID {pid} leaked')
+
+    def test_reaping_check_detects_a_process_left_running(self):
+        # macOS has only ps; elsewhere both /proc and the ps branch are exercised.
+        for use_ps in ([True] if sys.platform == 'darwin' else [False, True]):
+            with self.subTest(use_ps=use_ps):
+                if use_ps and sys.platform != 'darwin' and not shutil.which('ps'):
+                    self.skipTest('ps is not installed, so the macOS branch cannot run here')
+                self.check_reaping_detects_a_leak(use_ps)
+
+    def check_reaping_detects_a_leak(self, use_ps):
+        leaked = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
+                                  start_new_session=True)
+        try:
+            for events in ([{'pid': leaked.pid}], [{'pid': leaked.pid, 'child': leaked.pid}]):
+                with self.assertRaisesRegex(AssertionError, f'owned PID {leaked.pid} leaked'):
+                    self.assert_reaped(events, use_ps)
+            leaked.kill()
+            deadline = time.monotonic() + 10
+            while not (state(leaked.pid, use_ps) or '').startswith('Z'):
+                self.assertLess(time.monotonic(), deadline, 'killed process did not become a zombie')
+                time.sleep(0.01)
+            # An unwaited zombie is a leak under a subreaper, but not on macOS.
+            self.assertEqual(unreaped(leaked.pid, use_ps), not use_ps)
+        finally:
+            leaked.kill()
+            leaked.wait(timeout=10)
+        self.assert_reaped([{'pid': leaked.pid}], use_ps)
 
     def test_parallel_slots_have_stable_results_and_explicit_measurements(self):
         for execution in ('fresh', 'persistent'):

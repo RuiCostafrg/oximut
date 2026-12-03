@@ -12,6 +12,8 @@ from unittest import mock
 from pathlib import Path
 import unittest
 
+from process_state import state
+
 
 SPEC = importlib.util.spec_from_file_location(
     "oximut_launcher", Path(__file__).resolve().parents[1] / "scripts" / "oximut-launcher.py")
@@ -280,18 +282,12 @@ class PhaseSupervision(unittest.TestCase):
             self.assertEqual(processes[0].returncode, -INSTALLER.signal.SIGKILL)
             self.assertTrue(ready.exists(), "fixture must spawn its descendant before timeout")
             self.assertTrue(spawn.call_args.kwargs["start_new_session"])
-            child_stat = Path("/proc") / ready.read_text() / "stat"
+            descendant = int(ready.read_text())
             deadline = time.monotonic() + 3
-            while True:
-                try:
-                    # A dead orphan may remain a zombie until the host reaps it.
-                    state = child_stat.read_text().rsplit(") ", 1)[1].split()[0]
-                except (FileNotFoundError, ProcessLookupError):  # ESRCH while it exits
-                    break
-                if state == "Z":
-                    break
+            # A dead orphan may remain a zombie until the host reaps it.
+            while (current := state(descendant)) is not None and current[0] != "Z":
                 if time.monotonic() >= deadline:
-                    self.fail(f"descendant survived the deadline with state {state}")
+                    self.fail(f"descendant survived the deadline with state {current}")
                 time.sleep(0.05)
 
     def test_interruption_kills_group_and_reaps_before_reraising(self):
