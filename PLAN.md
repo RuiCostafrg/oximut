@@ -204,7 +204,7 @@ not completed evidence. No public package has been released.
 
 ## Next implementation task
 
-The [1.0.0 roadmap](docs/release-roadmap.md) defines the remaining contract,
+The [roadmap](docs/release-roadmap.md) now tracks the current work; before 1.0.0 it defined the remaining contract,
 validation, distribution, and maintenance gates. The cache follow-up implements
 accelerated full hashing, safe all-hit scan consolidation, and automatic
 cost-based outcome-cache bypass without weakening baseline/input validation.
