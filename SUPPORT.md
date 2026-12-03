@@ -28,7 +28,7 @@ will receive a fix. No maintainer availability or obligation is implied.
 The initial supported contract is exact-version based. Changes to supported
 runtime/tool versions or project features require explicit review and evidence
 before they are added to the matrix. See the roadmap's
-[compatibility expansion gates](docs/release-roadmap.md#optional-compatibility-and-performance-expansion).
+[support-claim requirements](docs/release-roadmap.md#support-claims).
 Dependency updates are evaluated for the supported setup; no update cadence is
 promised.
 
