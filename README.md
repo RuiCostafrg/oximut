@@ -70,8 +70,8 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
 - **Less memory on larger suites:** peak summed RSS meets the 0.80x target in 15 of 28 Linux cells, down to
   0.25x (es-toolkit-no-globalthis, Linux arm64, 4 workers), and in every es-toolkit cell.
 - **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
-  macOS (0.42x–0.75x). Summed RSS misses 0.80x on most small suites at 2 workers (up to 1.13x on std-env)
-  and on every measured macOS cell.
+  macOS (0.42x–0.75x). Summed RSS misses 0.80x on most small suites (worst 1.04x on ufo at 2 workers and
+  1.13x on std-env at 4) and on every measured macOS cell.
 
 All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
 

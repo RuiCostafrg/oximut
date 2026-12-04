@@ -79,8 +79,9 @@ equivalent mutation scope. Expressed as Oximut/Stryker ratios, the thresholds ar
 wall time ≤0.50, total CPU time ≤0.80 and peak aggregate summed RSS ≤0.80. A
 target is met only when the whole 95% interval of the ratio is at or below it.
 
-Memory is judged on **summed RSS** on every platform: the peak of the sum of the
-resident set sizes of every process in each tool's tree. It counts a page shared
+Memory is judged on **summed RSS** on every platform: the highest sampled sum of
+the resident set sizes of the live processes in each tool's tree (sampling can
+miss processes shorter than its interval; see the harness docs). It counts a page shared
 by several processes once per process, so it is the stricter figure for Oximut's
 forked workers. Linux Pss (shared pages divided among the processes that map
 them) is reported alongside for reference and is not used to judge the target.
