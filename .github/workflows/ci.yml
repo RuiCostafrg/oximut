@@ -202,6 +202,7 @@ jobs:
             "test_m2*.py"
             "test_native_coordinator.py"
             "test_deadlines.py"
+            "test_hit_limit.py"
           )
           for pattern in "${patterns[@]}"; do
             python3 -m unittest discover -s tests -p "$pattern" -v || status=1

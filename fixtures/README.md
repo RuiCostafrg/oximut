@@ -5,6 +5,9 @@ comparison boundary change are killed, while an uncalled boolean function
 survives. `python3 -m unittest discover -s tests -v` checks the Rust CLI and adapter
 together, including deterministic generation and unchanged fixture sources.
 
+`hit-limit` has a loop that never ends under one mutation, for the lanes' hit
+limit (`tests/test_hit_limit.py`).
+
 These small ESM TypeScript projects exercise the behaviors needed for the M0
 adapter experiment. Run them from the repository root:
 

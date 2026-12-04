@@ -157,6 +157,8 @@ export class SelectionSupport {
     const outside = new Uint8Array(slotOf.size);
     let bitBytes = 0;
     let ready = 0;
+    let counted = 0;
+    const counts = new Map<string, number>();
     try {
       const streams = readdirSync(this.directory as string)
         .sort()
@@ -181,8 +183,13 @@ export class SelectionSupport {
             outside?: number[];
             test?: string | null;
             hits?: number[];
+            counts?: Record<string, number>;
           };
-          if (record.ready) {
+          if (record.counts) {
+            counted++;
+            for (const [id, count] of Object.entries(record.counts))
+              counts.set(id, (counts.get(id) ?? 0) + count);
+          } else if (record.ready) {
             ready++;
           } else if (record.incomplete) {
             reasons.add(record.incomplete);
@@ -251,6 +258,8 @@ export class SelectionSupport {
         return hit;
       }),
       reasons: [...reasons].sort(),
+      // Only whole counts bound a lane's hits: one missing stream leaves all unknown.
+      ...(ready > 0 && counted >= ready ? { hitCounts: Object.fromEntries(counts) } : {}),
     };
   }
 

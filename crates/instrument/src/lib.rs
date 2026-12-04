@@ -2086,7 +2086,7 @@ fn switch_shared(
                 // `if` instead. The mutated branch is the empty one.
                 for &index in &group {
                     let id = edits[index].1;
-                    output.insert(&format!("if ({ACTIVE_MUTANT} === \"{id}\") {{}} else "), a);
+                    output.insert(&format!("if ({}) {{}} else ", selected(id)), a);
                 }
                 output.insert("{ ", a);
                 if probes {
@@ -2105,7 +2105,7 @@ fn switch_shared(
                 // What this alternative replaces is not in its program.
                 let mut gone = nested.clone();
                 gone.push(Skip::Within(edit.span));
-                output.insert(&format!("({ACTIVE_MUTANT} === \"{id}\" ? ("), a);
+                output.insert(&format!("({} ? (", selected(id)), a);
                 render(source, a, b, edits, &gone, Some(edit), probes, output);
                 output.insert(") : (", a);
             }
@@ -2258,6 +2258,17 @@ fn injected_global_conflict(program: &Program<'_>, reserved: Option<&str>) -> bo
 
 const PROBE_HOOK: &str = "__oximut_m3_hit__";
 const ACTIVE_MUTANT_SLOT: &str = "__oximut_active__";
+
+/// Called each time a switch takes its mutated branch, so that a lane can stop a mutant
+/// that runs far more often than its original did (the hit limit, see docs/deadlines.md).
+/// It is only defined in a worker that was given a limit, and the name contains
+/// [`ACTIVE_MUTANT_SLOT`], so a source that mentions it gets no switches at all.
+const COUNT_HIT: &str = "globalThis.__oximut_active__hit?.()";
+
+/// The condition of a switch: whether mutant `id` is the active one, counting that hit.
+fn selected(id: &str) -> String {
+    format!("{ACTIVE_MUTANT} === \"{id}\" && ({COUNT_HIT}, true)")
+}
 
 /// The active mutant, as a switch reads it. Reading `process.env` costs about 190 ns
 /// (3 ns for a global), and a loop evaluates a switched expression on every

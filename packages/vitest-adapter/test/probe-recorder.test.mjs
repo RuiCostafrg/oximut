@@ -109,3 +109,12 @@ test('an incomplete note is written after what was hit before it', () => {
     { incomplete: 'source-reflection' },
   ]);
 });
+
+test('counts report every evaluation of the mutants evaluated very often', () => {
+  const { state, recorder } = harness();
+  state.test = { id: 't1' };
+  for (let hit = 0; hit < 20_000; hit++) recorder.hit(id(0));
+  recorder.hit(id(1));
+  recorder.counts();
+  assert.deepEqual(state.lines.at(-1), { counts: { [id(0)]: 20_000 } });
+});
