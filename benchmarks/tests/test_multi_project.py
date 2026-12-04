@@ -379,6 +379,34 @@ def paired_runs(oximut_walls, stryker_walls, warmup_pair=True, **kwargs):
     return runs
 
 
+class MachineTests(unittest.TestCase):
+    def test_cpu_model_is_read_from_cpuinfo_or_lscpu(self):
+        self.assertEqual(bench.parse_cpu_model('processor\t: 0\nmodel name\t: AMD EPYC 7763\n'), 'AMD EPYC 7763')
+        lscpu = 'Architecture:        aarch64\nModel name:          Neoverse-N2\n'
+        self.assertEqual(bench.parse_cpu_model(lscpu), 'Neoverse-N2')
+        # arm64 /proc/cpuinfo names no model, and lscpu prints "-" for an unknown one.
+        self.assertIsNone(bench.parse_cpu_model('CPU implementer\t: 0x41\nModel name: -\n'))
+
+    def test_a_macos_cell_says_its_memory_is_rss_and_has_no_pss_ratio(self):
+        machine = {'cpu_model': 'Apple M1', 'usable_cpus': 3, 'system': 'Darwin', 'arch': 'arm64',
+                   'memory_method': 'sum-live-libproc-resident-size'}
+        runs = [run('oximut', 1, 4., rss=300, orphaned_process_count=2, peak_aggregate_pss_bytes=None),
+                run('stryker', 1, 8., rss=600, peak_aggregate_pss_bytes=None)]
+        summary = report.summarize_cell(cell(runs, machine=machine))
+        self.assertNotIn('pss', summary['ratios'])
+        self.assertIsNone(summary['oximut']['pss_bytes'])
+        self.assertEqual(summary['oximut']['orphaned_processes'], 2)
+        markdown = report.render_markdown([summary])
+        self.assertIn('Platform: Darwin arm64.', markdown)
+        self.assertIn('summed RSS only', markdown)
+
+    def test_the_share_of_cpu_from_orphans_is_reported_where_it_is_measured(self):
+        runs = [run('oximut', 1, 4., cpu=10., cpu_orphaned_seconds=1.), run('stryker', 1, 8., cpu=20.)]
+        summary = report.summarize_cell(cell(runs))
+        self.assertAlmostEqual(summary['oximut']['orphaned_cpu_share'], .1)
+        self.assertIsNone(summary['stryker']['orphaned_cpu_share'])
+
+
 class ReportTests(unittest.TestCase):
     def test_ratios_are_paired_per_round_and_warmups_do_not_count(self):
         summary = report.summarize_cell(cell(paired_runs([4., 5., 6.], [10., 10., 10.])))
@@ -500,12 +528,29 @@ class ReportTests(unittest.TestCase):
         huge = next(line for line in markdown.splitlines() if line.startswith('| huge'))
         self.assertIn('`ffffffffffff`', huge)
 
+    def test_orphaned_processes_is_none_when_unmeasured_and_the_max_when_measured(self):
+        unmeasured = report.summarize_cell(cell(paired_runs([4.] * 3, [10.] * 3)))
+        self.assertIsNone(unmeasured['oximut']['orphaned_processes'])
+        self.assertIsNone(unmeasured['stryker']['orphaned_processes'])
+        measured = report.summarize_cell(cell([
+            run('oximut', 1, 4., orphaned_process_count=1), run('oximut', 2, 4., orphaned_process_count=3),
+            run('stryker', 1, 8.), run('stryker', 2, 8.)]))
+        self.assertEqual(measured['oximut']['orphaned_processes'], 3)
+        self.assertIsNone(measured['stryker']['orphaned_processes'])
+
     def test_diagnostics_show_suite_time_phase_share_and_per_mutant_cost(self):
         summary = report.summarize_cell(cell(paired_runs([5.] * 3, [10.] * 3)))
         row = report.diagnostics_rows([summary])[0]
         self.assertEqual(row[:3], ['demo', '4', '2.0'])
         self.assertEqual(row[3], '10%')       # 500 ms of mutation phase in a 5 s run
         self.assertEqual(row[6:8], ['500', '1000'])
+
+    def test_whole_suite_reads_zero_when_selection_modes_exists_without_a_full_key(self):
+        missing = report.summarize_cell(cell(paired_runs(
+            [5.] * 3, [10.] * 3, oximut={'selection_modes': {'files': 10}})))
+        self.assertEqual(report.diagnostics_rows([missing])[0][4], '0')
+        absent = report.summarize_cell(cell(paired_runs([5.] * 3, [10.] * 3)))
+        self.assertEqual(report.diagnostics_rows([absent])[0][4], 'n/a')
 
     def test_main_summarizes_a_directory_of_cells(self):
         with tempfile.TemporaryDirectory() as tmp:

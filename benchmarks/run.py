@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Linux-only process-cold Vitest/Stryker measurements; Python standard library."""
+"""Process-cold Vitest/Stryker measurements; Python standard library.
+
+The `run_command` sampler works on Linux (/proc, subreaper) and macOS (libproc,
+benchmarks/darwin_process.py); the fixture campaign in `main` is Linux only.
+"""
 from __future__ import annotations
 
 import argparse
@@ -17,10 +21,19 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import darwin_process  # noqa: E402  (calls into libproc only when used on macOS)
+
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_SIZE = os.sysconf('SC_PAGE_SIZE')
 SCHEMA_VERSION = 1
 LINUX_KERNEL = sys.platform.startswith('linux') or sys.platform == 'android'
+DARWIN = sys.platform == 'darwin'
+MEMORY_METHOD = 'sum-live-libproc-resident-size' if DARWIN else 'sum-live-smaps_rollup-rss'
+# Linux adopts orphans, so every descendant's rusage reaches the harness. macOS has no subreaper:
+# the root's rusage holds what its reaped descendants used, and an orphan's CPU is lost.
+CPU_METHOD = ('wait4-rusage-of-root-and-its-reaped-descendants' if DARWIN
+              else 'wait4-rusage-of-root-and-subreaper-adopted-descendants')
 FIXTURE_TEST_SCOPE = {
     'pure': (7, {'fixtures/pure/test/logic.test.ts'}),
     'stateful': (4, {'fixtures/stateful/test/dependency.test.ts',
@@ -180,6 +193,9 @@ def signal_tree(root: int, tree: dict[int, dict], sig: int) -> None:
     except ProcessLookupError:
         pass
     for pid, stat in tree.items():
+        if DARWIN:
+            darwin_process.kill_if_same(pid, stat['starttime'], sig)
+            continue
         try:
             # Avoid signaling a reused PID between sampling and termination.
             current = parse_proc_stat(Path(f'/proc/{pid}/stat').read_text())
@@ -193,7 +209,9 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
                 timeout: float = 180, sample_interval: float = .02,
                 output_limit: int = 1_048_576, env: dict | None = None) -> dict:
     """Run one workload. The harness owns/reaps all its children while active."""
-    enable_subreaper()
+    if not DARWIN:
+        enable_subreaper()
+    harness_cpu_started = time.process_time()
     started = time.monotonic()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     result = {
@@ -203,13 +221,19 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
         'cpu_user_seconds': 0., 'cpu_system_seconds': 0.,
         'peak_aggregate_rss_bytes': 0, 'peak_aggregate_pss_bytes': 0, 'peak_process_count': 0,
         'observed_process_count': 0, 'samples': 0,
-        'memory_method': 'sum-live-smaps_rollup-rss',
+        'memory_method': MEMORY_METHOD, 'cpu_method': CPU_METHOD,
+        # Linux: CPU the harness got from orphans it adopted, which macOS accounting would miss.
+        # macOS: tree processes seen orphaned (reparented to launchd), whose CPU is not counted.
+        'cpu_orphaned_seconds': None if DARWIN else 0.,
+        'orphaned_process_count': 0 if DARWIN else None,
         'memory_errors': [],
         'max_sample_gap_seconds': 0., 'max_memory_sample_seconds': 0.,
         'output_bytes': 0, 'captured_output_bytes': 0, 'output_truncated': False,
         'log_file': str(log_path), 'spawn_error': None,
     }
     profile_memory = (os.environ if env is None else env).get('OXIMUT_PROFILE_MEMORY') == '1'
+    if DARWIN:
+        result['peak_aggregate_pss_bytes'] = None  # macOS has no Pss
     if profile_memory:
         result['peak_rss_snapshot'] = None
         result['peak_pss_snapshot'] = None
@@ -228,6 +252,7 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
     selector = selectors.DefaultSelector()
     selector.register(proc.stdout, selectors.EVENT_READ)
     known: dict[int, int] = {}
+    orphans: set[tuple[int, int]] = set()
     root_reaped_at = None
     terminating_at = None
     root_done = False
@@ -239,13 +264,18 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
             if previous_sample is not None:
                 result['max_sample_gap_seconds'] = max(result['max_sample_gap_seconds'], now - previous_sample)
             previous_sample = now
-            tree = process_tree(process_snapshot(), proc.pid, known, os.getpid())
+            snapshot = darwin_process.process_snapshot() if DARWIN else process_snapshot()
+            tree = process_tree(snapshot, proc.pid, known, os.getpid())
+            if DARWIN:
+                orphans.update((pid, stat['starttime']) for pid, stat in tree.items()
+                               if stat['ppid'] == 1 and pid != proc.pid)
             live = {pid: stat for pid, stat in tree.items() if stat['state'] != 'Z'}
             result['samples'] += 1
             memory_started = time.monotonic()
             details = [] if profile_memory else None
             extras: dict = {}
-            rss, memory_errors = aggregate_rollup_rss(live, details, extras)
+            rss, memory_errors = (darwin_process.aggregate_resident(live, details) if DARWIN
+                                  else aggregate_rollup_rss(live, details, extras))
             result['max_memory_sample_seconds'] = max(
                 result['max_memory_sample_seconds'], time.monotonic() - memory_started)
             # Bound diagnostics without accepting an incomplete memory sample.
@@ -275,7 +305,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
             # adopted children contribute their own subtree once, with no RSS/CPU sampling sum.
             while True:
                 try:
-                    pid, status, usage = os.wait4(-1, os.WNOHANG)
+                    # macOS adopts nothing, so the root is the only child to wait for.
+                    pid, status, usage = os.wait4(proc.pid if DARWIN else -1, os.WNOHANG)
                 except ChildProcessError:
                     break
                 if pid == 0:
@@ -287,6 +318,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
                     proc.returncode = result['exit_code']
                     root_done = True
                     root_reaped_at = now
+                elif not DARWIN:
+                    result['cpu_orphaned_seconds'] += usage.ru_utime + usage.ru_stime
             if not terminating_at and now - started >= timeout:
                 result['timed_out'] = True
                 terminating_at = now
@@ -326,8 +359,11 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
         wall_seconds=time.monotonic() - started,
         cpu_seconds=result['cpu_user_seconds'] + result['cpu_system_seconds'],
         observed_process_count=len(known),
+        harness_cpu_seconds=time.process_time() - harness_cpu_started,
         output_truncated=result['output_bytes'] > result['captured_output_bytes'],
     )
+    if DARWIN:
+        result['orphaned_process_count'] = len(orphans)
     result['success'] = (result['exit_code'] == 0 and not result['timed_out']
                          and not result['descendant_cleanup_required']
                          and not result['memory_errors']
@@ -457,7 +493,7 @@ def metadata() -> dict:
                                       'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml']]
     tracked += sorted((ROOT / 'fixtures').rglob('*.ts'))
     tracked += sorted((ROOT / 'benchmarks/config').glob('*.mjs'))
-    tracked += [Path(__file__).resolve()]
+    tracked += [Path(__file__).resolve(), Path(__file__).resolve().with_name('darwin_process.py')]
     versions = {'node': capture(['node', '--version']),
                 'npm': capture(['npm', '--version']), 'python': sys.version,
                 'rustc': capture(['rustc', '--version']), 'cargo': capture(['cargo', '--version']),
@@ -471,7 +507,8 @@ def metadata() -> dict:
     machine = {'system': kernel.system, 'release': kernel.release,
                'machine': kernel.machine, 'node': kernel.node,
                'logical_cpu_count': os.cpu_count(),
-               'cpu_affinity': sorted(os.sched_getaffinity(0)),
+               # macOS has no CPU affinity.
+               'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
                'load_average': os.getloadavg()}
     for name, path in {'cpuinfo': '/proc/cpuinfo', 'meminfo': '/proc/meminfo',
                        'cgroup': '/proc/self/cgroup',

@@ -1,3 +1,5 @@
+import ctypes
+import errno
 import importlib.util
 import json
 import os
@@ -99,7 +101,76 @@ class ProcessStatsTests(unittest.TestCase):
         self.assertEqual(set(runner.process_tree(reparented, 10, known, 999)), {12})
 
 
-@unittest.skipUnless(runner.LINUX_KERNEL, 'requires Linux /proc and wait4')
+class DarwinSamplingTests(unittest.TestCase):
+    """The macOS libproc path, with the kernel answers faked so it is checked on every platform."""
+    darwin = runner.darwin_process
+
+    def bsd(self, pid=99, ppid=12, pgrp=34, status=2, start=(7, 5)):
+        info = self.darwin.BsdInfo(pbi_pid=pid, pbi_ppid=ppid, pbi_pgid=pgrp, pbi_status=status,
+                                   pbi_comm=b'node', pbi_start_tvsec=start[0], pbi_start_tvusec=start[1])
+        return info
+
+    def test_structures_have_the_sizes_of_the_c_headers(self):
+        self.assertEqual(ctypes.sizeof(self.darwin.BsdInfo), 136)
+        self.assertEqual(ctypes.sizeof(self.darwin.TaskInfo), 96)
+        self.assertEqual(self.darwin.TaskInfo.pti_resident_size.offset, 8)
+        self.assertEqual(self.darwin.BsdInfo.pbi_pgid.offset, 100)
+        self.assertEqual(self.darwin.BsdInfo.pbi_start_tvsec.offset, 120)
+
+    def test_bsd_info_maps_to_the_fields_the_process_tree_uses(self):
+        stat = self.darwin.stat_of(self.bsd())
+        self.assertEqual(stat, {'pid': 99, 'comm': 'node', 'state': 'R', 'ppid': 12, 'pgrp': 34,
+                                'starttime': 7_000_005})
+        self.assertEqual(self.darwin.stat_of(self.bsd(status=self.darwin.SZOMB))['state'], 'Z')
+        self.assertEqual(set(runner.process_tree({99: stat}, 34, {}, 1000)), {99})
+
+    def test_resident_sizes_are_summed_only_for_the_sampled_identities(self):
+        sizes = {1: 1000, 2: 2000, 3: 4000, 4: None, 5: 3000}
+        stats = {1: {'starttime': 10, 'state': 'R', 'ppid': 0, 'comm': 'a'},
+                 2: {'starttime': 21, 'state': 'R', 'ppid': 1, 'comm': 'b'},  # reused PID
+                 3: {'starttime': 30, 'state': 'Z', 'ppid': 1, 'comm': 'c'},
+                 4: None,  # exited
+                 5: {'starttime': 50, 'state': 'R', 'ppid': 1, 'comm': 'e'}}
+
+        def info(pid, flavor, structure):
+            return None if sizes[pid] is None else structure(pti_resident_size=sizes[pid])
+        tree = {pid: {'starttime': pid * 10} for pid in sizes}
+        details = []
+        with mock.patch.object(self.darwin, 'pid_info', side_effect=info), \
+             mock.patch.object(self.darwin, 'process_stat', side_effect=stats.get):
+            self.assertEqual(self.darwin.aggregate_resident(tree, details), (4000, []))
+        self.assertEqual([(entry['pid'], entry['rss_bytes']) for entry in details],
+                         [(1, 1000), (5, 3000)])
+
+    def test_an_unreadable_live_process_is_an_accounting_error(self):
+        for error in (OSError(5, 'broken'), OSError(errno.EPERM, 'not permitted')):
+            with self.subTest(error=error), \
+                 mock.patch.object(self.darwin, 'pid_info', side_effect=error):
+                total, errors = self.darwin.aggregate_resident({9: {'starttime': 1}})
+            self.assertEqual(total, 0)
+            self.assertIn('9: RSS unavailable', errors[0])
+
+    def test_process_snapshot_skips_a_pid_it_may_not_read(self):
+        permitted = {'pid': 2, 'starttime': 20, 'state': 'R'}
+
+        def stat(pid):
+            if pid == 1:
+                raise OSError(errno.EPERM, 'not permitted')
+            return permitted
+
+        with mock.patch.object(self.darwin, 'list_pids', return_value=[1, 2]), \
+             mock.patch.object(self.darwin, 'process_stat', side_effect=stat):
+            self.assertEqual(self.darwin.process_snapshot(), {2: permitted})
+
+
+def alive(pid):
+    if runner.DARWIN:
+        stat = runner.darwin_process.process_stat(pid)
+        return stat is not None and stat['state'] != 'Z'
+    return Path(f'/proc/{pid}').exists()
+
+
+@unittest.skipUnless(runner.LINUX_KERNEL or runner.DARWIN, 'requires the Linux or macOS process sampler')
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -144,20 +215,21 @@ class CommandTests(unittest.TestCase):
         # killed them, however long a loaded host takes to notice (it took 5.2 s once).
         self.assertLess(time.monotonic() - before, 30)
         descendant = int((self.path / 'output.log').read_text().strip())
-        self.assertFalse(Path(f'/proc/{descendant}').exists(), 'descendant must be reaped')
+        self.assertFalse(alive(descendant), 'descendant must be reaped')
         # Discovery can span scans when the parent exits before the child is seen.
         self.assertGreaterEqual(result['observed_process_count'], 2)
 
     def test_successful_parent_leaving_descendant_is_failed_and_cleaned(self):
-        script = ("import subprocess,sys; "
+        # macOS has no subreaper: a detached child is only found if it is sampled while its parent lives.
+        script = ("import subprocess,sys,time; "
                   "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'], "
-                  "start_new_session=True); print(p.pid,flush=True)")
+                  "start_new_session=True); print(p.pid,flush=True); time.sleep(1)")
         result = self.run_python(script, timeout=3)
         self.assertEqual(result['exit_code'], 0)
         self.assertTrue(result['descendant_cleanup_required'])
         self.assertFalse(result['success'])
         descendant = int((self.path / 'output.log').read_text().strip())
-        self.assertFalse(Path(f'/proc/{descendant}').exists())
+        self.assertFalse(alive(descendant))
 
     # The sampler reads /proc every 10 ms, so a process only counts if it is still alive
     # when a sample runs. A loaded host can starve the sampler for longer than a 50 ms
@@ -183,9 +255,17 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(result['success'])
         self.assertGreater(result['cpu_seconds'], .03)
         self.assertGreater(result['peak_aggregate_rss_bytes'], 0)
-        self.assertEqual(result['memory_method'], 'sum-live-smaps_rollup-rss')
+        self.assertEqual(result['memory_method'], runner.MEMORY_METHOD)
+        self.assertEqual(result['peak_aggregate_pss_bytes'] is None, runner.DARWIN)
         self.assertEqual(result['memory_errors'], [])
         self.assertGreaterEqual(result['peak_process_count'], 2)
+
+    def test_cpu_of_a_reaped_grandchild_is_counted(self):
+        grandchild = "import time\nend=time.process_time()+.3\nwhile time.process_time()<end: pass"
+        child = f'import subprocess,sys; subprocess.run([sys.executable,"-c",{grandchild!r}],check=True)'
+        result = self.run_python(f'import subprocess,sys; subprocess.run([sys.executable,"-c",{child!r}],check=True)')
+        self.assertTrue(result['success'])
+        self.assertGreater(result['cpu_seconds'], .25)
 
     def test_opt_in_peak_snapshot_reconciles_with_the_reported_memory_peak(self):
         """Reconcile recorded process components with the measured aggregate peak."""
@@ -263,6 +343,7 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.validate_artifact('stryker', self.path, True)
 
+    @unittest.skipUnless(runner.LINUX_KERNEL, 'the fixture campaign is Linux only')
     def test_existing_output_directory_cannot_reuse_reports(self):
         # No tools are launched because a pre-existing destination is rejected first.
         with self.assertRaises(FileExistsError):
@@ -286,6 +367,7 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.validate_artifact('stryker', self.path, True, 'pure')
 
+    @unittest.skipUnless(runner.LINUX_KERNEL, 'the fixture campaign is Linux only')
     def test_main_fails_when_measured_mutant_outcomes_disagree(self):
         runs = 0
         def fake_run(command, cwd, log_path, timeout, interval, limit, env):

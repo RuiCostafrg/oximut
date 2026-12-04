@@ -14,14 +14,25 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths:
       - .github/workflows/multi-project-benchmark.yml
+      - benchmarks/darwin_process.py
       - benchmarks/multi_project.py
       - benchmarks/multi_project_report.py
       - benchmarks/multi-project/**
       - benchmarks/parity/corpus.json
       - benchmarks/parity/configs/**
+      - benchmarks/run.py
+      - benchmarks/tests/test_measurement.py
       - benchmarks/tests/test_multi_project.py
   workflow_dispatch:
     inputs:
+      runner:
+        type: choice
+        default: ubuntu-24.04
+        options:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - macos-15
+        description: 'Runner the CLI is built and measured on. macos-15 has 3 CPUs (4 workers is recorded as skipped) and measures memory as summed RSS, not Pss'
       projects:
         type: string
         default: ''
@@ -122,7 +133,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,6 +142,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           toolchain: '1.96.0'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Process-tree measurement tests on the measured platform
+        run: python3 -m unittest discover -s benchmarks/tests -p test_measurement.py -v
       - run: cargo build --locked --release -p oximut-cli
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -142,7 +158,7 @@ jobs:
   cell:
     name: ${{ matrix.project }} x${{ matrix.workers }}
     needs: [plan, build]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 170
     strategy:
       fail-fast: false
@@ -163,7 +179,7 @@ jobs:
         run: |
           python3 scripts/build-zygote-addon.py | tee addon-build.log
           if grep -q '^skipped' addon-build.log; then
-            echo "::error::the zygote addon build was skipped on glibc"
+            echo "::error::the zygote addon build was skipped"
             exit 1
           fi
           test -f packages/vitest-adapter/native/build/zygote-fork.node
@@ -182,8 +198,7 @@ jobs:
           OXIMUT_PROFILE_MEMORY: ${{ needs.plan.outputs.memory_profile }}
         run: |
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
-          echo "cpus: $(nproc)"
-          grep -m1 'model name' /proc/cpuinfo || true
+          python3 -c 'import sys; sys.path.insert(0, "benchmarks"); import multi_project as m; print(m.machine_record())'
           python3 benchmarks/multi_project.py --projects "$PROJECT" --workers "$WORKERS" \
             --scope "$SCOPE" --warmups "$WARMUPS" --rounds "$ROUNDS" --timeout "$TOOL_TIMEOUT" \
             --binary "$RUNNER_TEMP/oximut-binary/oximut" --skip-oversubscribed \
