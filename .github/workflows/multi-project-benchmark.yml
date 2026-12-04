@@ -14,11 +14,14 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths:
       - .github/workflows/multi-project-benchmark.yml
+      - benchmarks/darwin_process.py
       - benchmarks/multi_project.py
       - benchmarks/multi_project_report.py
       - benchmarks/multi-project/**
       - benchmarks/parity/corpus.json
       - benchmarks/parity/configs/**
+      - benchmarks/run.py
+      - benchmarks/tests/test_measurement.py
       - benchmarks/tests/test_multi_project.py
   workflow_dispatch:
     inputs:

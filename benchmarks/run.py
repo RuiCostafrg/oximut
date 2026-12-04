@@ -498,7 +498,7 @@ def metadata() -> dict:
                                       'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml']]
     tracked += sorted((ROOT / 'fixtures').rglob('*.ts'))
     tracked += sorted((ROOT / 'benchmarks/config').glob('*.mjs'))
-    tracked += [Path(__file__).resolve()]
+    tracked += [Path(__file__).resolve(), Path(__file__).resolve().with_name('darwin_process.py')]
     versions = {'node': capture(['node', '--version']),
                 'npm': capture(['npm', '--version']), 'python': sys.version,
                 'rustc': capture(['rustc', '--version']), 'cargo': capture(['cargo', '--version']),

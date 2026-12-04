@@ -82,7 +82,7 @@ const POOL_EXIT = /^\[vitest-pool\]: Worker oximut-lane-(?:forks|threads) emitte
 /**
  * Experimental rolling lanes run one stock Vitest pool per lane slot, all in
  * the same context, so a slot can start its next mutant the moment its previous
- * worker has exited. Vitest 5.1.1 does not export its pool factory; it lives in a
+ * worker has exited. Vitest 5.1.2 does not export its pool factory; it lives in a
  * hashed chunk of the pinned package, found by its source and used only after
  * the version check. Without it the lanes run in barrier rounds instead.
  */
@@ -215,7 +215,7 @@ export class SharedLanes {
   }
 
   async run(batch: Request): Promise<Result> {
-    if (version !== '5.1.1') throw new Error('Shared lanes require Vitest 5.1.1');
+    if (version !== '5.1.2') throw new Error('Shared lanes require Vitest 5.1.2');
     const jobs = batch.lanes!;
     sample('batch_enter', { lanes: jobs.map((job) => job.mutation?.id) });
     const pool = batch.pool === 'threads' ? 'threads' : 'forks';

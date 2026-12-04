@@ -21,9 +21,10 @@ PROC_PIDTBSDINFO = 3
 PROC_PIDTASKINFO = 4
 RUSAGE_INFO_V2 = 2
 SZOMB = 5
-# libproc answers these for a process that is gone, or that it will not describe (another
-# user's, or one mid-exec): there is nothing of ours to charge.
-GONE = (0, errno.ESRCH, errno.EPERM)
+# libproc answers this for a process that is gone: there is nothing of ours to charge.
+# EPERM is different: a tracked process we may not read is an accounting error, not a
+# process that vanished, and discovery skips it through the OSError below.
+GONE = (0, errno.ESRCH)
 
 
 class BsdInfo(ctypes.Structure):
@@ -83,7 +84,7 @@ def libproc():
 
 
 def pid_info(pid: int, flavor: int, structure):
-    """The filled structure, or None for a process that is gone or not ours to read."""
+    """The filled structure, or None for a process that is gone."""
     info = structure()
     size = ctypes.sizeof(info)
     ctypes.set_errno(0)

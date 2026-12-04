@@ -130,14 +130,17 @@ summed RSS (this harness has no Pss figure).
 
 ## Measurement caveats
 
-* **The sampler is not free.** The harness scans the process tree every 20 ms and used 0.29 to 0.68 of one core on linux-x64, 0.36 to 0.63 of one core on linux-arm64, 0.06 to 0.11 of one core on macos-arm64 while
-  a tool ran (both tools, same sampler). On Linux that competes with the measured run for the 4 vCPUs.
-  Its effect on the ratios was not measured.
+* **The harness is not free.** The harness scans the process tree every 20 ms; its harness overhead
+  (`harness_cpu_seconds`: the measuring Python process, including sampling, pipe handling and cleanup)
+  used 0.29 to 0.68 of one core on linux-x64, 0.36 to 0.63 of one core on linux-arm64, 0.06 to 0.11 of
+  one core on macos-arm64 while a tool ran (both tools, same sampler). On Linux that competes with the
+  measured run for the 4 vCPUs. Its effect on the ratios was not measured.
 * **CPU accounting.** CPU is `wait4` rusage of the whole tree. On Linux the harness is a subreaper and
   the CPU that reached it through adopted orphans was 0 in every Oximut and Stryker run recorded with this
   harness (some plain Vitest reference runs, which enter no ratio, had up to 3%). macOS
-  has no subreaper, so an orphan's CPU would be lost; no orphaned tree process was seen in any macOS run,
-  and a detached process that lives and loses its parent between two samples would not be seen.
+  has no subreaper, so an orphan's CPU would be lost; the two timed-out macOS es-toolkit Oximut runs
+  (killed by the harness timeout) recorded `orphaned_process_count` 1, while every completed macOS cell
+  recorded 0. A detached process that lives and loses its parent between two samples would not be seen.
 * **macOS** has 3 CPUs, so 4 workers is recorded as skipped and only 2 workers are measured. Its
   intervals are much wider than Linux ones, and 2 of 3 CPUs busy plus the harness is a tighter machine.
 * **Runners differ.** GitHub assigns different CPU models to different x64 cells; compare ratios within

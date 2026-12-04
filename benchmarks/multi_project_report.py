@@ -109,7 +109,8 @@ def summarize_cell(cell):
                                 if all(run.get('peak_aggregate_footprint_bytes') for run in runs) else None),
             'orphaned_cpu_share': median(run['cpu_orphaned_seconds'] / run['cpu_seconds'] for run in runs
                                          if run.get('cpu_orphaned_seconds') is not None and run['cpu_seconds']),
-            'orphaned_processes': max((run.get('orphaned_process_count') or 0 for run in runs), default=0),
+            'orphaned_processes': max((run['orphaned_process_count'] for run in runs
+                                       if run.get('orphaned_process_count') is not None), default=None),
             'harness_cpu_seconds': median(run.get('harness_cpu_seconds') for run in runs),
             'outcome_sha256': runs[0]['outcome_sha256'],
             'stable_outcomes': len({run['outcome_sha256'] for run in runs}) == 1,
@@ -223,11 +224,13 @@ def diagnostics_rows(summaries):
         execution = phases.get('mutationExecution')
         wall_ms = 1000 * oximut['wall_seconds']
         stryker_log = stryker.get('log') or {}
+        modes = oximut.get('selection_modes')
         rows.append([
             summary['project'], str(summary['workers']),
             seconds(summary['vitest']['wall_seconds']),
             f'{100 * execution / wall_ms:.0f}%' if execution is not None and wall_ms else 'n/a',
-            str((oximut.get('selection_modes') or {}).get('full', 'n/a')), str(oximut['counts'].get('timeout', 0)),
+            str(modes.get('full', 0)) if modes is not None else 'n/a',
+            str(oximut['counts'].get('timeout', 0)),
             f"{wall_ms / oximut['mutants']:.0f}", f"{1000 * stryker['wall_seconds'] / stryker['mutants']:.0f}",
             seconds(stryker_log.get('initial_run_seconds')),
             f"{100 * stryker_log['mutation_phase_seconds'] / summary['stryker']['wall_seconds']:.0f}%"

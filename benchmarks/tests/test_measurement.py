@@ -1,4 +1,5 @@
 import ctypes
+import errno
 import importlib.util
 import json
 import os
@@ -124,11 +125,12 @@ class DarwinSamplingTests(unittest.TestCase):
         self.assertEqual(set(runner.process_tree({99: stat}, 34, {}, 1000)), {99})
 
     def test_resident_sizes_are_summed_only_for_the_sampled_identities(self):
-        sizes = {1: 1000, 2: 2000, 3: 4000, 4: None}
+        sizes = {1: 1000, 2: 2000, 3: 4000, 4: None, 5: 3000}
         stats = {1: {'starttime': 10, 'state': 'R', 'ppid': 0, 'comm': 'a'},
                  2: {'starttime': 21, 'state': 'R', 'ppid': 1, 'comm': 'b'},  # reused PID
                  3: {'starttime': 30, 'state': 'Z', 'ppid': 1, 'comm': 'c'},
-                 4: None}  # exited
+                 4: None,  # exited
+                 5: {'starttime': 50, 'state': 'R', 'ppid': 1, 'comm': 'e'}}
 
         def info(pid, flavor, structure):
             return None if sizes[pid] is None else structure(pti_resident_size=sizes[pid])
@@ -136,14 +138,29 @@ class DarwinSamplingTests(unittest.TestCase):
         details = []
         with mock.patch.object(self.darwin, 'pid_info', side_effect=info), \
              mock.patch.object(self.darwin, 'process_stat', side_effect=stats.get):
-            self.assertEqual(self.darwin.aggregate_resident(tree, details), (1000, []))
-        self.assertEqual([entry['rss_bytes'] for entry in details], [1000])
+            self.assertEqual(self.darwin.aggregate_resident(tree, details), (4000, []))
+        self.assertEqual([(entry['pid'], entry['rss_bytes']) for entry in details],
+                         [(1, 1000), (5, 3000)])
 
     def test_an_unreadable_live_process_is_an_accounting_error(self):
-        with mock.patch.object(self.darwin, 'pid_info', side_effect=OSError(5, 'broken')):
-            total, errors = self.darwin.aggregate_resident({9: {'starttime': 1}})
-        self.assertEqual(total, 0)
-        self.assertIn('9: RSS unavailable', errors[0])
+        for error in (OSError(5, 'broken'), OSError(errno.EPERM, 'not permitted')):
+            with self.subTest(error=error), \
+                 mock.patch.object(self.darwin, 'pid_info', side_effect=error):
+                total, errors = self.darwin.aggregate_resident({9: {'starttime': 1}})
+            self.assertEqual(total, 0)
+            self.assertIn('9: RSS unavailable', errors[0])
+
+    def test_process_snapshot_skips_a_pid_it_may_not_read(self):
+        permitted = {'pid': 2, 'starttime': 20, 'state': 'R'}
+
+        def stat(pid):
+            if pid == 1:
+                raise OSError(errno.EPERM, 'not permitted')
+            return permitted
+
+        with mock.patch.object(self.darwin, 'list_pids', return_value=[1, 2]), \
+             mock.patch.object(self.darwin, 'process_stat', side_effect=stat):
+            self.assertEqual(self.darwin.process_snapshot(), {2: permitted})
 
 
 def alive(pid):
