@@ -83,6 +83,7 @@ if (addonPath) {
       const send = process.send;
       _forkChild(childEnd, 'advanced');
       process.send = send;
+      if (trace) trace.emit('worker', 'channel_ready', { id, mutant: env?.OXIMUT_ACTIVE_MUTANT });
       // Vitest's message listener predates this channel, so hold a reference.
       process.channel.ref();
       if (trace) process.once('message', () => trace.emit('worker', 'first_message', { id }));

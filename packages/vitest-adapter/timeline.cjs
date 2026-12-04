@@ -42,7 +42,8 @@ function emit(role, event, fields) {
   const fd = directory ? descriptor(role) : null;
   if (fd === null) return;
   try {
-    writeSync(fd, `${JSON.stringify({ t, event, role, pid: process.pid, ...fields })}\n`);
+    const cpu = role === 'worker' ? { cpu: process.cpuUsage() } : undefined;
+    writeSync(fd, `${JSON.stringify({ t, event, role, pid: process.pid, ...cpu, ...fields })}\n`);
   } catch {}
 }
 

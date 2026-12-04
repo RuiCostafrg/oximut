@@ -1,0 +1,52 @@
+name: Temporary lane latency diagnostics
+on:
+  push:
+    branches: ['diag/lane-latency']
+    paths: ['diag/**', 'packages/**', '.github/workflows/diag-lane-latency.yml']
+permissions:
+  contents: read
+concurrency:
+  group: diag-lane-latency
+  cancel-in-progress: true
+jobs:
+  trace:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, projects: 'tslog pathe std-env'}
+          - {runner: ubuntu-24.04, projects: 'tslog pathe std-env ufo'}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts
+      - run: python3 scripts/build-zygote-addon.py
+      - run: cargo build --locked --release -p oximut-cli
+      - name: Traced runs
+        env:
+          DIAG_OUT: ${{ runner.temp }}/diag-out
+          DIAG_BINARY: ${{ github.workspace }}/target/release/oximut
+          DIAG_PROJECTS: ${{ matrix.projects }}
+        run: python3 diag/trace.py
+      - name: Pack
+        if: always()
+        run: tar -czf "$RUNNER_TEMP/diag.tar.gz" -C "$RUNNER_TEMP" diag-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diag-${{ matrix.runner }}
+          path: ${{ runner.temp }}/diag.tar.gz
+          retention-days: 5

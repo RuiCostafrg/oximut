@@ -859,6 +859,7 @@ export class SharedLanes {
     tainted.delete(name);
     // A template still being built is waited for; a lane never forks from one
     // that is not ready, and its own deadline has not started yet.
+    trace?.emit('controller', 'lane_taken', { lane: name, mutant: job.mutation!.id });
     const candidate = templates.size
       ? await this.templateCandidate(job, plan.files, project)
       : undefined;
@@ -876,12 +877,19 @@ export class SharedLanes {
     // Vitest only clears the specifications it runs. Results of this slot's
     // previous mutant must not survive for the files of this one.
     ctx.state.clearFiles(project, plan.files);
-    sample('lane_job_begin', { lane: name, mutant: job.mutation!.id, position });
+    sample('lane_job_begin', {
+      lane: name,
+      mutant: job.mutation!.id,
+      position,
+      templated: !!ready,
+      files: plan.files.length,
+    });
     active.add(name);
     try {
       if (plan.selected.length) {
         try {
           await pool.runTests([plan.selected[0]], []);
+          trace?.emit('controller', 'pool_resolved', { mutant: job.mutation!.id });
         } catch (error) {
           // The exit of a worker we know stopped (deadline or crash) explains its
           // pool error. Any other error is unattributed, whatever its source.
