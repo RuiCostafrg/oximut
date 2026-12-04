@@ -53,8 +53,10 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
   trace.emit('controller', event, { ...fields, eluActive: active, eluIdle: idle });
 };
 const WARM_PROJECT = 'oximut-warm';
-// Resident templates kept after their last lane of a batch, for a following batch that needs them.
-const IDLE_TEMPLATES = Number(process.env.DIAG_IDLE_TEMPLATES ?? 2);
+// Resident templates kept after their last lane of a batch, for a following batch that needs
+// them. None on macOS: a template adds 75 to 95 MiB of summed resident memory there, node's own
+// code included, and keeping two saved no measurable time (docs/zygote.md).
+const IDLE_TEMPLATES = process.platform === 'darwin' ? 0 : 2;
 // How far ahead of the lane being taken a template is built, in lanes per slot.
 const LOOKAHEAD_LANES_PER_SLOT = Number(process.env.DIAG_LOOKAHEAD ?? 3);
 // A template is a process of its own: it boots Node and Vitest, collects the test

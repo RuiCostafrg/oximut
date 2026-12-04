@@ -256,8 +256,8 @@ and the timeline trace has a `template_ineligible` event with the details.
 Known deviations: a test file's top-level code runs once in the template and
 again in the child. A template (one per selected file set) is a live process, tens
 of MiB, so a rolling batch retires each one as soon as the last lane that needs it
-has finished and its exit has been reaped; the two most recent stay for a following
-batch that selects the same files. The diagnostics report how many mutants were
+has finished and its exit has been reaped; on Linux the two most recent stay for a following
+batch that selects the same files, on macOS none do. The diagnostics report how many mutants were
 eligible.
 
 ## Memory

@@ -98,15 +98,15 @@ def pid_info(pid: int, flavor: int, structure):
 
 
 def physical_footprint(pid: int) -> int | None:
-    """`ri_phys_footprint` in bytes, or None for a process that is gone or not ours to read."""
+    """`ri_phys_footprint` in bytes, or None when it cannot be read.
+
+    Never an error: the footprint is an additional figure and must not invalidate a run whose
+    summed RSS was measured (libproc refuses processes such as the setuid `ps`).
+    """
     info = RusageInfoV2()
-    ctypes.set_errno(0)
     if libproc().proc_pid_rusage(pid, RUSAGE_INFO_V2, ctypes.byref(info)) == 0:
         return info.ri_phys_footprint
-    code = ctypes.get_errno()
-    if code in GONE:
-        return None
-    raise OSError(code, f'proc_pid_rusage({pid}) failed')
+    return None
 
 
 def stat_of(info: BsdInfo) -> dict:
