@@ -215,6 +215,7 @@ typedef struct {
 static JitRegion jit_regions[JIT_MAX_REGIONS];
 static int jit_count = -1;  // -1: not scanned yet
 static int jit_disabled = 0;
+static int jit_broken = 0;  // this process's mappings could not be restored: no more forks
 static uintptr_t jit_page_addresses[JIT_MAX_PAGES];
 static char* jit_saved = NULL;
 static int jit_pages = 0;
@@ -254,6 +255,7 @@ static long RegionPages(const JitRegion* region) {
   if (mach_vm_region(mach_task_self(), &address, &size, VM_REGION_EXTENDED_INFO,
                      (vm_region_info_t)&info, &count, &object) != KERN_SUCCESS)
     return -1;
+  if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
   if (address != region->start || size != region->size || info.protection != VM_PROT_ALL ||
       info.user_tag != JIT_VM_TAG)
     return -1;
@@ -316,10 +318,12 @@ static int SaveJit(void) {
   return 0;
 }
 
+// Sets every region, so that a failure never leaves the later ones unrestored.
 static int InheritJit(int inherit) {
+  int result = 0;
   for (int r = 0; r < jit_count; r++)
-    if (minherit((void*)jit_regions[r].start, jit_regions[r].size, inherit) != 0) return -1;
-  return 0;
+    if (minherit((void*)jit_regions[r].start, jit_regions[r].size, inherit) != 0) result = -1;
+  return result;
 }
 
 // In the child, before any JavaScript can run: the code range back where it was.
@@ -342,17 +346,24 @@ static int RestoreJit(void) {
 
 // fork() that leaves the JIT code range out and has the child rebuild it before
 // either side goes on. Returns -2 (with nothing forked) when a plain fork() is
-// needed instead.
+// needed instead, and -1 like fork() when no further fork of this process is safe.
 static pid_t JitFork(void) {
+  if (jit_broken) {
+    errno = EFAULT;
+    return -1;
+  }
   if (SaveJit() != 0) return -2;
   int status_pipe[2];
   if (pipe(status_pipe) != 0) return -2;
   if (InheritJit(VM_INHERIT_NONE) != 0) {
-    InheritJit(VM_INHERIT_COPY);
     close(status_pipe[0]);
     close(status_pipe[1]);
     jit_disabled = 1;
-    return -2;
+    if (InheritJit(VM_INHERIT_COPY) == 0) return -2;
+    // A plain fork() could give the child no code range.
+    jit_broken = 1;
+    errno = EFAULT;
+    return -1;
   }
   pid_t pid = fork();
   if (pid == 0) {
@@ -364,7 +375,7 @@ static pid_t JitFork(void) {
     return 0;
   }
   int fork_errno = errno;
-  InheritJit(VM_INHERIT_COPY);
+  if (InheritJit(VM_INHERIT_COPY) != 0) jit_broken = 1;
   close(status_pipe[1]);
   char ok = 0;
   if (pid > 0) {
@@ -410,7 +421,7 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
   last_jit_pages = -1;
 #if defined(__APPLE__) && defined(__aarch64__)
   pid = JitFork();
-  if (pid != -2) last_jit_pages = jit_pages;
+  if (pid >= 0) last_jit_pages = jit_pages;
 #endif
   if (pid == -2) pid = fork();
   if (pid < 0) return ThrowErrno(env, "fork", errno);

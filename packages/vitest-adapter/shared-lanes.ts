@@ -55,7 +55,7 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
 const WARM_PROJECT = 'oximut-warm';
 // Resident templates kept after their last lane of a batch, for a following batch that needs
 // them. None on macOS: a template adds 75 to 95 MiB of summed resident memory there, node's own
-// code included, and keeping two saved no measurable time (docs/zygote.md).
+// code included, and keeping two saved no measurable time (docs/macos-performance.md).
 const IDLE_TEMPLATES = process.platform === 'darwin' ? 0 : 2;
 // How far ahead of the lane being taken a template is built, in lanes per slot.
 const LOOKAHEAD_LANES_PER_SLOT = 3;

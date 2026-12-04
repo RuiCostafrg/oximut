@@ -143,7 +143,7 @@ measured it.
 | Idea | Result on `macos-15` |
 |---|---|
 | `--isolation fresh-thread` | 2 to 3.5x the wall of forks (tslog 205 s against 60 s), and more memory on pathe and tslog |
-| No precollected templates | summed RSS 0.67 to 0.68x, but wall 1.42 to 1.44x |
+| No precollect templates at all (`--no-zygote-precollect`; not the adopted change, which still builds them and only keeps none idle) | summed RSS 0.67 to 0.68x, but wall 1.42 to 1.44x |
 | `OXIMUT_PRECOLLECT_MIN_LANES=24` | summed RSS 0.81 to 0.86x, wall 1.11x |
 | Shorter template lookahead (1 lane per slot) | little more memory than none idle; wall up to 1.07x |
 | Three workers on the 3-CPU runner | faster (pathe 29 s against 37 s), but not the matched two workers of the comparison; `--workers auto` already picks three |

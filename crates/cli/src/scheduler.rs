@@ -1497,8 +1497,11 @@ fn serve(mut channel: UnixStream, options: &Options) -> Result<(), String> {
         channel
             .write_all(&frame(RESPONSE, &bytes))
             .map_err(|e| e.to_string())?;
-        drop((request, payload, bytes));
-        crate::memory::release_freed();
+        // Only a lane batch leaves tens of MiB behind; a single job's frames are small and many.
+        if tag == RUN_LANES {
+            drop((request, payload, response, bytes));
+            crate::memory::release_freed();
+        }
     }
 }
 

@@ -6,8 +6,9 @@ that forked processes share is counted once per process. It is an RSS figure and
 comparable with a Linux Pss figure.
 
 The summed `phys_footprint` (`proc_pid_rusage`, what Activity Monitor shows as Memory) is
-sampled beside it: a process's dirty and compressed anonymous memory without the clean
-file-backed pages it shares, such as the node binary's code. It is reported as an additional
+sampled beside it: a process's dirty and compressed anonymous memory, its IOKit and
+non-volatile purgeable memory and its page tables, without the clean file-backed pages it
+shares, such as the node binary's code. It is reported as an additional
 figure and is not the metric of the memory target. libproc is called directly, as crates/cli/src/processes.rs
 does, because spawning `ps` every sample would load the few cores of a hosted macOS runner.
 """

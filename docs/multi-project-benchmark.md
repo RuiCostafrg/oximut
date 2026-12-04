@@ -106,8 +106,8 @@ Pull requests always use `ubuntu-24.04`.
 
 A macOS memory ratio counts a page shared by forks once per process, so it is not comparable with a Linux
 Pss ratio. The report also gives a macOS footprint ratio: `phys_footprint` is what Activity Monitor calls
-Memory, the dirty and compressed anonymous memory of a process, without the clean file-backed pages it shares
-(node's own code, libraries). It is not Pss either, and it is an additional figure: the memory target is
+Memory. It charges a process its dirty and compressed anonymous memory, IOKit and non-volatile purgeable
+memory and its page tables, and not the clean file-backed pages it shares (node's own code, libraries). It is not Pss either, and it is an additional figure: the memory target is
 unchanged. How much the missing orphan CPU can matter is recorded: Linux runs store
 `cpu_orphaned_seconds` (CPU that reached the harness only because it adopted an orphan) and macOS runs
 `orphaned_process_count` (tree processes seen reparented to launchd). A detached process that starts and

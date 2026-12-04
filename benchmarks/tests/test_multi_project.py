@@ -401,7 +401,7 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(summary['oximut']['orphaned_processes'], 2)
         markdown = report.render_markdown([summary])
         self.assertIn('Platform: Darwin arm64.', markdown)
-        self.assertIn('summed RSS only', markdown)
+        self.assertIn('target is summed RSS', markdown)
 
     def test_the_share_of_cpu_from_orphans_is_reported_where_it_is_measured(self):
         runs = [run('oximut', 1, 4., cpu=10., cpu_orphaned_seconds=1.), run('stryker', 1, 8., cpu=20.)]

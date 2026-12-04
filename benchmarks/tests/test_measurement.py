@@ -116,6 +116,8 @@ class DarwinSamplingTests(unittest.TestCase):
         self.assertEqual(self.darwin.TaskInfo.pti_resident_size.offset, 8)
         self.assertEqual(self.darwin.BsdInfo.pbi_pgid.offset, 100)
         self.assertEqual(self.darwin.BsdInfo.pbi_start_tvsec.offset, 120)
+        self.assertEqual(ctypes.sizeof(self.darwin.RusageInfoV2), 160)
+        self.assertEqual(self.darwin.RusageInfoV2.ri_phys_footprint.offset, 72)
 
     def test_bsd_info_maps_to_the_fields_the_process_tree_uses(self):
         stat = self.darwin.stat_of(self.bsd())

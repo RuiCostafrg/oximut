@@ -235,7 +235,7 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
     if DARWIN:
         result['peak_aggregate_pss_bytes'] = None  # macOS has no Pss
     # macOS only, an additional figure beside summed RSS (see darwin_process.py).
-    result['peak_aggregate_footprint_bytes'] = 0 if DARWIN else None
+    result['peak_aggregate_footprint_bytes'] = None  # stays None until a sample is complete
     if profile_memory:
         result['peak_rss_snapshot'] = None
         result['peak_pss_snapshot'] = None
@@ -290,7 +290,7 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
                         'processes': details,
                     }
             footprint = extras.get('footprint_bytes')
-            if footprint is not None and footprint > result['peak_aggregate_footprint_bytes']:
+            if footprint is not None and footprint > (result['peak_aggregate_footprint_bytes'] or 0):
                 result['peak_aggregate_footprint_bytes'] = footprint
             pss = extras.get('pss_bytes')
             if pss is not None and pss > result['peak_aggregate_pss_bytes']:

@@ -288,7 +288,7 @@ def render_markdown(summaries):
     if platforms:
         out += [f"Platform: {', '.join(platforms)}.", '']
     if any(summary.get('system') == 'Darwin' for summary in summaries):
-        out += ['On macOS memory is summed RSS only (there is no Pss): a page shared by forks counts once per '
+        out += ['On macOS the memory target is summed RSS (there is no Pss): a page shared by forks counts once per '
                 'process, so these memory ratios must not be compared with Linux Pss ratios. The footprint ratio '
                 '(summed phys_footprint, which leaves out shared clean file-backed pages) is an additional '
                 'figure, not the memory target. CPU is the `wait4` '
