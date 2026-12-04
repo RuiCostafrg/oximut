@@ -1,9 +1,8 @@
 {
   "DIAG_BASE_COMMIT": "28b645d",
   "DIAG_PROJECTS": "ufo pathe hookable tslog",
-  "DIAG_ROUNDS": "8",
+  "DIAG_ROUNDS": "12",
   "DIAG_VARIANTS": {
-    "m142": {"binary": "DIAG_BASE_BINARY"},
     "final": {},
     "jitoff": {"env": {"OXIMUT_JIT_FORK": "0"}}
   }
