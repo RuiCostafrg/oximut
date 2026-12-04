@@ -120,13 +120,12 @@ process. Two things made it high:
 
 Footprint: the benchmark harness now also records summed `phys_footprint` (what Activity Monitor
 shows), for both tools. It leaves out clean file-backed pages that processes share, which is most
-of what every forked Node process adds to summed RSS. It is an additional column; the target and
-its metric are unchanged.
+of what every forked Node process adds to summed RSS. It is a reference column only: the memory
+goal is judged on summed RSS on every platform (see [benchmarks.md](benchmarks.md)).
 
-Even with these, summed RSS is above the target on three of the six projects, while by footprint
-every project is under it. Which metric the goal uses on macOS is a maintainer decision; this
-change does not alter it. Footprint is not Pss: a page a fork inherited and touched counts in both
-processes.
+Even with these, summed RSS is above the target on three of the six projects (std-env, tslog,
+ufo), while by footprint every project is under it. Footprint is not Pss: a page a fork inherited
+and touched counts in both processes.
 
 At the peak on macOS (tslog, 2 workers) summed RSS is about: controller 260 to 320 MiB, two lanes
 150 to 300 MiB (the tests' own memory), one or two templates 85 MiB each, the zygote 70 MiB, CLI and
