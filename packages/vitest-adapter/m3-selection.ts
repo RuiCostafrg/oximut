@@ -155,6 +155,11 @@ export class SelectionSupport {
     }
     const bits: (Uint32Array | undefined)[] = new Array(slotOf.size);
     const outside = new Uint8Array(slotOf.size);
+    // The test files whose workers hit a mutant while no test ran; a mutant hit by a
+    // stream that cannot name its file keeps no list, so it runs the full suite.
+    const suiteFiles = new Set(tests.map((test) => test.file));
+    const outsideFiles: (Set<string> | undefined)[] = new Array(slotOf.size);
+    const unnamed = new Uint8Array(slotOf.size);
     let bitBytes = 0;
     let ready = 0;
     try {
@@ -168,6 +173,9 @@ export class SelectionSupport {
         const data = readFileSync(file);
         // Mutant slots of this stream, in the order the process first saw them.
         const table: number[] = [];
+        // The test file this stream's worker ran, if it named one the suite has.
+        let streamFile: string | undefined;
+        let readies = 0;
         for (let start = 0; start < data.length; ) {
           let end = data.indexOf(10, start);
           if (end < 0) end = data.length;
@@ -176,6 +184,7 @@ export class SelectionSupport {
           if (!line) continue;
           const record = JSON.parse(line) as {
             ready?: boolean;
+            file?: string | null;
             incomplete?: string;
             ids?: string[];
             outside?: number[];
@@ -184,6 +193,9 @@ export class SelectionSupport {
           };
           if (record.ready) {
             ready++;
+            // A worker that set up twice ran two files: neither can be named.
+            const named = typeof record.file === 'string' ? resolve(record.file) : undefined;
+            streamFile = ++readies === 1 && named && suiteFiles.has(named) ? named : undefined;
           } else if (record.incomplete) {
             reasons.add(record.incomplete);
           } else if (record.ids) {
@@ -196,7 +208,14 @@ export class SelectionSupport {
             for (const index of record.outside) {
               const slot = table[index];
               if (slot === undefined) reasons.add('missing-or-invalid-probe-records');
-              else if (slot >= 0) outside[slot] = 1;
+              else if (slot >= 0) {
+                outside[slot] = 1;
+                if (streamFile === undefined) unnamed[slot] = 1;
+                else {
+                  const named = outsideFiles[slot] ?? new Set<string>();
+                  outsideFiles[slot] = named.add(streamFile);
+                }
+              }
             }
           } else if (record.hits) {
             const at = typeof record.test === 'string' ? position.get(record.test) : undefined;
@@ -242,6 +261,8 @@ export class SelectionSupport {
           tests: [],
           outsideTest: outside[slot] === 1,
         };
+        const files = outsideFiles[slot];
+        if (files && !unnamed[slot]) hit.outsideFiles = [...files].sort();
         if (!row) return hit;
         if (explicit)
           hit.tests = positions(row, tests.length)

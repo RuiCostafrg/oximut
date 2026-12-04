@@ -1,14 +1,15 @@
 import { openSync, writeSync } from 'node:fs';
 import { threadId } from 'node:worker_threads';
-import { TestRunner } from 'vitest';
+import { expect, TestRunner } from 'vitest';
 import { createRecorder } from './probe-recorder.ts';
 
 // Installed before the user's setup files and test module imports. A hit is attributed
 // to the test that is running (`TestRunner.getCurrentTest()`): hooks, including ones a
 // setup file registers, run inside their test's lifecycle. A hit while no test runs
 // (setup-file or test-file module load, beforeAll, suite bodies) has a null identity, so
-// the mutant is recorded as outside-test execution and runs the full suite. The probe's
-// bookkeeping, which must stay cheap in hot loops, is in `probe-recorder.ts`.
+// the mutant is recorded as outside-test execution and runs the whole of every test file
+// whose stream says so; the stream names its file for that. The probe's bookkeeping,
+// which must stay cheap in hot loops, is in `probe-recorder.ts`.
 const directory = process.env.OXIMUT_M3_COVERAGE;
 if (!directory) throw new Error('Missing Oximut coverage destination');
 // A fresh process/thread owns each stream; no cross-worker append races.
@@ -23,7 +24,8 @@ function write(text: string): void {
   while (written < bytes.length)
     written += writeSync(descriptor, bytes, written, bytes.length - written);
 }
-write(`${JSON.stringify({ ready: true })}\n`);
+// The file this fresh worker runs: Vitest names it before it runs the setup files.
+write(`${JSON.stringify({ ready: true, file: expect.getState().testPath ?? null })}\n`);
 
 const recorder = createRecorder({
   currentTest: () => TestRunner.getCurrentTest(),

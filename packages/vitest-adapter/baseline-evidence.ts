@@ -64,7 +64,8 @@ export function compactHits(coverage: Coverage): Coverage {
         if (last && position === last[1] + 1) last[1] = position;
         else runs.push([position, position]);
       }
-      return { mutantId: hit.mutantId, tests: [], outsideTest: hit.outsideTest, testRanges: runs };
+      const { tests: _, ...rest } = hit;
+      return { ...rest, tests: [], testRanges: runs };
     }),
   };
 }
