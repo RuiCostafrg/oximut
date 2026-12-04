@@ -276,6 +276,10 @@ impl Worker {
             }
         }
         self.pending.drain(..written);
+        if self.pending.is_empty() {
+            // A sent frame can be megabytes: do not keep its buffer for the next one.
+            self.pending = Vec::new();
+        }
         Ok(())
     }
     /// Reads what the worker has sent, at most one frame ahead, and returns
@@ -1226,6 +1230,8 @@ impl<'a> Scheduler<'a> {
                     }
                     return;
                 }
+                // The batch's encoded frames are gone; the run holds the workers' memory now.
+                crate::memory::release_freed();
                 let responses = response.lanes;
                 let mut timed_out = vec![];
                 let mut missing = vec![];
@@ -1491,6 +1497,8 @@ fn serve(mut channel: UnixStream, options: &Options) -> Result<(), String> {
         channel
             .write_all(&frame(RESPONSE, &bytes))
             .map_err(|e| e.to_string())?;
+        drop((request, payload, bytes));
+        crate::memory::release_freed();
     }
 }
 
