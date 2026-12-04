@@ -1,0 +1,23 @@
+{
+ "DIAG_BASE_COMMIT": "5ad0aba",
+ "DIAG_MID_COMMIT": "674fec0",
+ "DIAG_PROJECTS": "ufo hookable tslog pathe std-env",
+ "DIAG_ROUNDS": "8",
+ "DIAG_WORKERS": "2",
+ "DIAG_VARIANTS": {
+  "base": {
+   "binary": "DIAG_BASE_BINARY"
+  },
+  "mid": {
+   "binary": "DIAG_MID_BINARY"
+  },
+  "new": {},
+  "base-trace": {
+   "binary": "DIAG_BASE_BINARY",
+   "trace": true
+  },
+  "new-trace": {
+   "trace": true
+  }
+ }
+}
