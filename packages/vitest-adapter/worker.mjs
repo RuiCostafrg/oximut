@@ -52,7 +52,7 @@ function coveragePayload(map) {
 async function command(name, args) {
   if (name === 'initialize') {
     if (vitest) throw new Error('Already initialized');
-    if (vitestVersion !== '5.1.1') throw new Error(`Unsupported Vitest ${vitestVersion}; M0 requires 5.1.1`);
+    if (vitestVersion !== '5.1.2') throw new Error(`Unsupported Vitest ${vitestVersion}; M0 requires 5.1.2`);
     root = resolve(args.root);
     const reporter = {
       onCoverage(map) { coverage = coveragePayload(map); },
