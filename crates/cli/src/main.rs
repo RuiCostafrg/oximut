@@ -2,6 +2,7 @@
 mod cache;
 mod coordinator;
 mod deadlines;
+mod memory;
 mod modes;
 mod processes;
 mod resources;
@@ -1896,6 +1897,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             precollect_counts.0, precollect_counts.1, precollect_counts.2
         ));
     }
+    // Planning is over and its working set freed, before anything is measured beside it.
+    memory::release_freed();
     scheduler.run_jobs(jobs, &mut results);
     phase_wall_ms.insert(
         "mutationExecution",

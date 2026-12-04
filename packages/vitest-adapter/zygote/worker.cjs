@@ -114,7 +114,13 @@ if (addonPath) {
     addon.closeFd(childEnd);
     children.set(pid, id);
     if (trace)
-      trace.emit('zygote', 'forked', { id, workerPid: pid, mutant: env?.OXIMUT_ACTIVE_MUTANT });
+      trace.emit('zygote', 'forked', {
+        id,
+        workerPid: pid,
+        mutant: env?.OXIMUT_ACTIVE_MUTANT,
+        // macOS: JIT code pages copied instead of the whole code range, -1 otherwise.
+        jitPages: addon.lastJitPages?.(),
+      });
     // Never read here: the child's first messages belong to the controller.
     const socket = new net.Socket({
       fd: parentEnd,

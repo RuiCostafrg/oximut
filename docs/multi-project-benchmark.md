@@ -101,11 +101,14 @@ Pull requests always use `ubuntu-24.04`.
 |---|---|---|
 | Process tree | `/proc`, with the harness as subreaper | libproc (`benchmarks/darwin_process.py`): process group, parent links and identities seen before |
 | CPU | `wait4` rusage of the root and of adopted orphans | `wait4` rusage of the root, which includes every descendant reaped within the tree; CPU of an orphaned process is **not** counted |
-| Memory | peak summed RSS and peak summed Pss (`smaps_rollup`) | peak summed RSS (`pti_resident_size`, as `ps -o rss=`); there is **no Pss** |
+| Memory | peak summed RSS and peak summed Pss (`smaps_rollup`) | peak summed RSS (`pti_resident_size`, as `ps -o rss=`); there is **no Pss**. Peak summed `phys_footprint` (`proc_pid_rusage`) is recorded beside it |
 | 4 workers | run (4 vCPUs) | recorded as skipped (3 CPUs) |
 
 A macOS memory ratio counts a page shared by forks once per process, so it is not comparable with a Linux
-Pss ratio. How much the missing orphan CPU can matter is recorded: Linux runs store
+Pss ratio. The report also gives a macOS footprint ratio: `phys_footprint` is what Activity Monitor calls
+Memory. It charges a process its dirty and compressed anonymous memory, IOKit and non-volatile purgeable
+memory and its page tables, and not the clean file-backed pages it shares (node's own code, libraries). It is not Pss either, and it is a reference figure: the memory target is
+judged on summed RSS. How much the missing orphan CPU can matter is recorded: Linux runs store
 `cpu_orphaned_seconds` (CPU that reached the harness only because it adopted an orphan) and macOS runs
 `orphaned_process_count` (tree processes seen reparented to launchd). A detached process that starts and
 loses its parent between two samples is not seen on macOS at all. `harness_cpu_seconds` records what the
@@ -115,7 +118,7 @@ sampler itself used next to the measured run.
 
 `benchmarks/multi_project_report.py` (the workflow's summary job) writes one table per kind with: project,
 mutants (Oximut / Stryker), workers, CPU model, medians of Oximut and Stryker wall, wall ratio with a 95%
-interval, CPU, RSS and Pss ratios with their intervals, the Oximut outcome sha (`mutation_identity_outcome_sha256`, as in the
+interval, CPU, RSS, Pss and (macOS) footprint ratios with their intervals, the Oximut outcome sha (`mutation_identity_outcome_sha256`, as in the
 parity corpus), and killed / survived / no-coverage counts of both tools. Ratios are Oximut divided by
 Stryker, paired per round; the interval is the deterministic paired percentile bootstrap used by
 `benchmarks/targets.py` (about the min-max range at 3 rounds). Further tables show where the time goes

@@ -234,6 +234,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
     profile_memory = (os.environ if env is None else env).get('OXIMUT_PROFILE_MEMORY') == '1'
     if DARWIN:
         result['peak_aggregate_pss_bytes'] = None  # macOS has no Pss
+    # macOS only, an additional figure beside summed RSS (see darwin_process.py).
+    result['peak_aggregate_footprint_bytes'] = None  # stays None until a sample is complete
     if profile_memory:
         result['peak_rss_snapshot'] = None
         result['peak_pss_snapshot'] = None
@@ -274,7 +276,7 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
             memory_started = time.monotonic()
             details = [] if profile_memory else None
             extras: dict = {}
-            rss, memory_errors = (darwin_process.aggregate_resident(live, details) if DARWIN
+            rss, memory_errors = (darwin_process.aggregate_resident(live, details, extras) if DARWIN
                                   else aggregate_rollup_rss(live, details, extras))
             result['max_memory_sample_seconds'] = max(
                 result['max_memory_sample_seconds'], time.monotonic() - memory_started)
@@ -287,6 +289,9 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
                         'root_pid': proc.pid, 'sampled_wall_seconds': time.monotonic()-started,
                         'processes': details,
                     }
+            footprint = extras.get('footprint_bytes')
+            if footprint is not None and footprint > (result['peak_aggregate_footprint_bytes'] or 0):
+                result['peak_aggregate_footprint_bytes'] = footprint
             pss = extras.get('pss_bytes')
             if pss is not None and pss > result['peak_aggregate_pss_bytes']:
                 result['peak_aggregate_pss_bytes'] = pss

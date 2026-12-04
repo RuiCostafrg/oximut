@@ -6,8 +6,8 @@
 // time (do NOT link with -z defs).
 //
 // Linux needs glibc-specific repairs around fork() (V8's MADV_DONTFORK heap and
-// a sleeping-waiter condvar); macOS needs neither and forks plainly. The
-// Linux-only parts are under `#ifdef __linux__`.
+// a sleeping-waiter condvar), under `#ifdef __linux__`. macOS needs neither, but
+// there fork() is slow because XNU copies V8's JIT code range; see JitFork below.
 #include <node_api.h>
 #include <uv.h>
 
@@ -23,8 +23,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <libkern/OSCacheControl.h>
 #include <libproc.h>
+#include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <sys/resource.h>
 #endif
@@ -185,6 +189,213 @@ static int FindWorkerCondvar(uintptr_t* condvar, int* workers) {
 
 #endif  // __linux__
 
+// Pages of the JIT code range copied into the last child; -1 for a plain fork().
+static int last_jit_pages = -1;
+
+#if defined(__APPLE__) && defined(__aarch64__)
+// V8 keeps its compiled code in a MAP_JIT code range (256 MiB on arm64 macOS,
+// almost all of it untouched). XNU does not copy-on-write MAP_JIT memory: fork()
+// walks the whole range, which made one fork of a Vitest process cost 4 to 9 ms
+// instead of well under 1 ms. So the range is left out of the child
+// (VM_INHERIT_NONE), and the child maps a fresh MAP_JIT region at the same
+// address and copies in only the pages in use, which the parent saved first.
+// Anything unexpected falls back to a plain fork(). `OXIMUT_JIT_FORK=0` turns
+// this off.
+#define JIT_VM_TAG 255          // V8's mmap tag
+#define JIT_MIN_BYTES (1u << 20)
+#define JIT_MAX_REGIONS 4
+#define JIT_CHUNK_PAGES 256     // mincore() costs time in proportion to its span
+#define JIT_MAX_PAGES 2048      // beyond 32 MiB of code a plain fork is as good
+
+typedef struct {
+  mach_vm_address_t start;
+  mach_vm_size_t size;
+  unsigned char* used;  // chunks that held pages last time: looked at first
+} JitRegion;
+static JitRegion jit_regions[JIT_MAX_REGIONS];
+static int jit_count = -1;  // -1: not scanned yet
+static int jit_disabled = 0;
+static int jit_broken = 0;  // this process's mappings could not be restored: no more forks
+static uintptr_t jit_page_addresses[JIT_MAX_PAGES];
+static char* jit_saved = NULL;
+static int jit_pages = 0;
+
+static size_t PageSize(void) { return (size_t)sysconf(_SC_PAGESIZE); }
+
+static void ScanJit(void) {
+  for (int r = 0; r < jit_count; r++) free(jit_regions[r].used);
+  jit_count = 0;
+  mach_vm_address_t address = 0;
+  for (;;) {
+    mach_vm_size_t size = 0;
+    natural_t depth = 0;
+    vm_region_submap_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+    if (mach_vm_region_recurse(mach_task_self(), &address, &size, &depth,
+                               (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS)
+      break;
+    // Only V8's executable code: arm64 macOS allows RWX only as MAP_JIT.
+    if (!info.is_submap && info.user_tag == JIT_VM_TAG && info.protection == VM_PROT_ALL &&
+        size >= JIT_MIN_BYTES && jit_count < JIT_MAX_REGIONS) {
+      unsigned char* used = calloc(size / PageSize() / JIT_CHUNK_PAGES + 1, 1);
+      if (used) jit_regions[jit_count++] = (JitRegion){address, size, used};
+    }
+    address += size;
+  }
+}
+
+// The pages the kernel counts for a region still shaped as when it was scanned,
+// resident or compressed; -1 once it has changed.
+static long RegionPages(const JitRegion* region) {
+  mach_vm_address_t address = region->start;
+  mach_vm_size_t size = 0;
+  vm_region_extended_info_data_t info;
+  mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
+  mach_port_t object = MACH_PORT_NULL;
+  if (mach_vm_region(mach_task_self(), &address, &size, VM_REGION_EXTENDED_INFO,
+                     (vm_region_info_t)&info, &count, &object) != KERN_SUCCESS)
+    return -1;
+  if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+  if (address != region->start || size != region->size || info.protection != VM_PROT_ALL ||
+      info.user_tag != JIT_VM_TAG)
+    return -1;
+  return (long)info.pages_resident + (long)info.pages_swapped_out;
+}
+
+// Records every page of the region holding code: all that the kernel counts, or
+// failure. Chunks that held pages before are looked at first.
+static int FindJitPages(JitRegion* region, long expected) {
+  size_t page = PageSize();
+  size_t pages = region->size / page;
+  size_t chunks = (pages + JIT_CHUNK_PAGES - 1) / JIT_CHUNK_PAGES;
+  long found = 0;
+  char vector[JIT_CHUNK_PAGES];
+  for (int pass = 0; pass < 2 && found < expected; pass++) {
+    for (size_t chunk = 0; chunk < chunks && found < expected; chunk++) {
+      if ((pass == 0) != (region->used[chunk] != 0)) continue;
+      size_t first = chunk * JIT_CHUNK_PAGES;
+      size_t span = pages - first < JIT_CHUNK_PAGES ? pages - first : JIT_CHUNK_PAGES;
+      if (mincore((void*)(region->start + first * page), span * page, vector) != 0) return -1;
+      region->used[chunk] = 0;
+      for (size_t i = 0; i < span; i++) {
+        if (!(vector[i] & (MINCORE_INCORE | MINCORE_MODIFIED | MINCORE_MODIFIED_OTHER |
+                           MINCORE_PAGED_OUT)))
+          continue;
+        if (jit_pages == JIT_MAX_PAGES) return -1;
+        jit_page_addresses[jit_pages++] = region->start + (first + i) * page;
+        region->used[chunk] = 1;
+        found++;
+      }
+    }
+  }
+  return found >= expected ? 0 : -1;
+}
+
+// Saves the pages in use. Returns 0 when the next fork() may leave the range out.
+static int SaveJit(void) {
+  if (jit_disabled) return -1;
+  const char* setting = getenv("OXIMUT_JIT_FORK");
+  if (setting && strcmp(setting, "0") == 0) return -1;
+  if (jit_count < 0) ScanJit();
+  long expected[JIT_MAX_REGIONS];
+  for (int attempt = 0; attempt < 2; attempt++) {
+    int changed = 0;
+    for (int r = 0; r < jit_count; r++)
+      if ((expected[r] = RegionPages(&jit_regions[r])) < 0) changed = 1;
+    if (!changed) break;
+    if (attempt) return -1;
+    ScanJit();
+  }
+  if (jit_count == 0) return -1;
+  jit_pages = 0;
+  for (int r = 0; r < jit_count; r++)
+    if (FindJitPages(&jit_regions[r], expected[r]) != 0) return -1;
+  size_t page = PageSize();
+  if (!jit_saved) jit_saved = malloc((size_t)JIT_MAX_PAGES * page);  // untouched until used
+  if (!jit_saved) return -1;
+  for (int i = 0; i < jit_pages; i++)
+    memcpy(jit_saved + (size_t)i * page, (const void*)jit_page_addresses[i], page);
+  return 0;
+}
+
+// Sets every region, so that a failure never leaves the later ones unrestored.
+static int InheritJit(int inherit) {
+  int result = 0;
+  for (int r = 0; r < jit_count; r++)
+    if (minherit((void*)jit_regions[r].start, jit_regions[r].size, inherit) != 0) result = -1;
+  return result;
+}
+
+// In the child, before any JavaScript can run: the code range back where it was.
+// MAP_JIT excludes MAP_FIXED, so the address is a hint that must be honored.
+static int RestoreJit(void) {
+  for (int r = 0; r < jit_count; r++) {
+    void* wanted = (void*)jit_regions[r].start;
+    if (mmap(wanted, jit_regions[r].size, PROT_READ | PROT_WRITE | PROT_EXEC,
+             MAP_PRIVATE | MAP_ANON | MAP_JIT, VM_MAKE_TAG(JIT_VM_TAG), 0) != wanted)
+      return -1;
+  }
+  size_t page = PageSize();
+  pthread_jit_write_protect_np(0);
+  for (int i = 0; i < jit_pages; i++)
+    memcpy((void*)jit_page_addresses[i], jit_saved + (size_t)i * page, page);
+  pthread_jit_write_protect_np(1);
+  for (int i = 0; i < jit_pages; i++) sys_icache_invalidate((void*)jit_page_addresses[i], page);
+  return 0;
+}
+
+// fork() that leaves the JIT code range out and has the child rebuild it before
+// either side goes on. Returns -2 when a plain fork() is needed instead (no child
+// is left: a child whose restore failed has been reaped), and -1 like fork() when
+// no further fork of this process is safe.
+static pid_t JitFork(void) {
+  if (jit_broken) {
+    errno = EFAULT;
+    return -1;
+  }
+  if (SaveJit() != 0) return -2;
+  int status_pipe[2];
+  if (pipe(status_pipe) != 0) return -2;
+  if (InheritJit(VM_INHERIT_NONE) != 0) {
+    close(status_pipe[0]);
+    close(status_pipe[1]);
+    jit_disabled = 1;
+    if (InheritJit(VM_INHERIT_COPY) == 0) return -2;
+    // A plain fork() could give the child no code range.
+    jit_broken = 1;
+    errno = EFAULT;
+    return -1;
+  }
+  pid_t pid = fork();
+  if (pid == 0) {
+    char ok = RestoreJit() == 0;
+    close(status_pipe[0]);
+    ssize_t written = write(status_pipe[1], &ok, 1);
+    close(status_pipe[1]);
+    if (!ok || written != 1) _exit(126);
+    return 0;
+  }
+  int fork_errno = errno;
+  if (InheritJit(VM_INHERIT_COPY) != 0) jit_broken = 1;
+  close(status_pipe[1]);
+  char ok = 0;
+  if (pid > 0) {
+    while (read(status_pipe[0], &ok, 1) < 0 && errno == EINTR) {
+    }
+  }
+  close(status_pipe[0]);
+  if (pid > 0 && !ok) {
+    // Something else took the address in the child: reap it and never try again.
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+    }
+    jit_disabled = 1;
+    return -2;
+  }
+  errno = fork_errno;
+  return pid;
+}
+#endif  // __APPLE__ && __aarch64__
+
 // fork(): returns the pid (0 in the child), or -2 while a V8 worker is busy.
 // In the child the libuv loop must be reinitialized before any further loop use.
 static napi_value Fork(napi_env env, napi_callback_info info) {
@@ -207,7 +418,13 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
   last_workers = workers;
   if (ReenableForkCopy() < 0) return ThrowErrno(env, "maps", errno);
 #endif
-  pid_t pid = fork();
+  pid_t pid = -2;
+  last_jit_pages = -1;
+#if defined(__APPLE__) && defined(__aarch64__)
+  pid = JitFork();
+  if (pid >= 0) last_jit_pages = jit_pages;
+#endif
+  if (pid == -2) pid = fork();
   if (pid < 0) return ThrowErrno(env, "fork", errno);
   if (pid == 0) {
 #ifdef __linux__
@@ -243,6 +460,12 @@ static napi_value LastCondvar(napi_env env, napi_callback_info info) {
   napi_set_named_property(env, out, "workers", workers);
   napi_set_named_property(env, out, "futexOffset", offset);
   return out;
+}
+
+// Diagnostic: the JIT code pages copied into the last child, -1 for a plain fork().
+static napi_value LastJitPages(napi_env env, napi_callback_info info) {
+  (void)info;
+  return GetInt(env, last_jit_pages);
 }
 
 // socketpair(): -> [fd0, fd1]
@@ -437,6 +660,7 @@ NAPI_MODULE_INIT() {
   napi_property_descriptor props[] = {
       {"fork", NULL, Fork, NULL, NULL, NULL, napi_default_jsproperty, NULL},
       {"lastCondvar", NULL, LastCondvar, NULL, NULL, NULL, napi_default_jsproperty, NULL},
+      {"lastJitPages", NULL, LastJitPages, NULL, NULL, NULL, napi_default_jsproperty, NULL},
       {"socketpair", NULL, Socketpair, NULL, NULL, NULL,
        napi_default_jsproperty, NULL},
       {"closeFd", NULL, CloseFd, NULL, NULL, NULL, napi_default_jsproperty,
