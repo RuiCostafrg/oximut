@@ -42,6 +42,8 @@ def load(directory):
                 events.append(json.loads(line))
             except ValueError:
                 pass
+    for e in events:
+        e['t'] = e.get('h', e['t'])
     events.sort(key=lambda e: e['t'])
     return events
 
@@ -115,4 +117,5 @@ def main(directory):
     print(row('template build', [t for t in templates if t is not None]))
 
 
-main(sys.argv[1])
+if __name__ == "__main__":
+    main(sys.argv[1])

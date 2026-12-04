@@ -138,7 +138,11 @@ class ZygoteChild extends EventEmitter {
     this.#socket = socket;
     const pending = { buffer: Buffer.alloc(0) };
     socket.on('data', (chunk) => {
-      for (const message of decode(pending, chunk)) this.emit('message', message);
+      for (const message of decode(pending, chunk)) {
+        if (trace && message?.__vitest_worker_response__)
+          trace.emit('pool', `recv_${message.type}`, { mutant: this.mutant, workerPid: pid });
+        this.emit('message', message);
+      }
     });
     // Like Node's channel, a failed read is a disconnect, not an error.
     socket.on('error', (error) => {
@@ -221,6 +225,8 @@ class ZygoteChild extends EventEmitter {
   }
 
   send(message, ...rest) {
+    if (trace && message?.__vitest_worker_request__)
+      trace.emit('pool', `send_${message.type}`, { mutant: this.mutant, workerPid: this.pid });
     // A child of a single-file template already holds that file's modules,
     // evaluated once by the template: tell the worker not to reset them before
     // the file (isolate false evaluates only the invalidated test file again).

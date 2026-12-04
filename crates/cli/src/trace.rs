@@ -41,12 +41,24 @@ pub fn now_ms() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
 }
 
+fn monotonic_ms() -> f64 {
+    #[cfg(target_os = "macos")]
+    let clock = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    let clock = libc::CLOCK_MONOTONIC;
+    // SAFETY: `spec` is a valid out-pointer for one timespec.
+    let mut spec: libc::timespec = unsafe { std::mem::zeroed() };
+    unsafe { libc::clock_gettime(clock, &mut spec) };
+    spec.tv_sec as f64 * 1000.0 + spec.tv_nsec as f64 / 1e6
+}
+
 /// Appends one event. `fields` must produce a JSON object and runs only when tracing.
 /// A write error drops the event: tracing never fails a run.
 pub fn event(name: &str, fields: impl FnOnce() -> Value) {
     let Some(sink) = sink() else { return };
     let t = now_ms();
-    let mut line = json!({ "t": t, "event": name, "role": "scheduler", "pid": std::process::id() });
+    let h = monotonic_ms();
+    let mut line = json!({ "t": t, "h": h, "event": name, "role": "scheduler", "pid": std::process::id() });
     if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), fields()) {
         line.extend(fields);
     }

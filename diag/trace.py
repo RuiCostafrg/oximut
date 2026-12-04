@@ -47,3 +47,6 @@ for project in projects:
             subprocess.run([sys.executable, str(ROOT / 'diag' / 'lanes.py'),
                             str(OUT / f'trace-{project["name"]}')], check=False)
             sys.stdout.flush()
+            subprocess.run([sys.executable, str(ROOT / 'diag' / 'jobs.py'),
+                            str(OUT / f'trace-{project["name"]}')], check=False)
+            sys.stdout.flush()

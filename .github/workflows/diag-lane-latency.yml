@@ -2,7 +2,7 @@ name: Temporary lane latency diagnostics
 on:
   push:
     branches: ['diag/lane-latency']
-    paths: ['diag/**', 'packages/**', '.github/workflows/diag-lane-latency.yml']
+    paths: ['diag/**', 'packages/**', 'crates/**', '.github/workflows/diag-lane-latency.yml']
 permissions:
   contents: read
 concurrency:
@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: macos-15, projects: 'tslog pathe std-env'}
-          - {runner: ubuntu-24.04, projects: 'tslog pathe std-env ufo'}
+          - {runner: macos-15, projects: 'tslog std-env'}
+          - {runner: ubuntu-24.04, projects: 'tslog std-env'}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:

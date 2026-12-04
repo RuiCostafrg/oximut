@@ -39,11 +39,13 @@ function descriptor(role) {
 /** Append one event. Tracing must never fail a run, so write errors are dropped. */
 function emit(role, event, fields) {
   const t = performance.timeOrigin + performance.now();
+  // Diagnostic: one system-wide monotonic clock; timeOrigin drifts between processes.
+  const h = Number(process.hrtime.bigint() / 1000n) / 1000;
   const fd = directory ? descriptor(role) : null;
   if (fd === null) return;
   try {
     const cpu = role === 'worker' ? { cpu: process.cpuUsage() } : undefined;
-    writeSync(fd, `${JSON.stringify({ t, event, role, pid: process.pid, ...cpu, ...fields })}\n`);
+    writeSync(fd, `${JSON.stringify({ t, h, event, role, pid: process.pid, ...cpu, ...fields })}\n`);
   } catch {}
 }
 

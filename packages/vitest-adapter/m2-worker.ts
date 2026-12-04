@@ -377,7 +377,9 @@ async function command(name: string, args: Request): Promise<unknown> {
           `Unsupported test environment ${environment} in ${spec.moduleId}; Node is required`,
         );
     }
+    trace?.emit('controller', 'job_run_begin', { mutant: next?.id });
     await vitest.runTestSpecifications(selected, true);
+    trace?.emit('controller', 'job_run_end', { mutant: next?.id });
     await awaitWorkerTermination(vitest, job.deadlineMs - (performance.now() - started));
   } finally {
     stopObserving();
@@ -388,6 +390,7 @@ async function command(name: string, args: Request): Promise<unknown> {
     setActiveMutant(undefined);
     zygote?.bypass([]);
   }
+  trace?.emit('controller', 'job_drained', { mutant: next?.id });
   if (!currentRun) throw new Error('Missing onTestRunEnd event');
   const [modules, unhandled, reason] = currentRun as Parameters<
     NonNullable<Reporter['onTestRunEnd']>
