@@ -35,6 +35,7 @@ class Timebase(ctypes.Structure):
 
 if DARWIN:
     LIB = ctypes.CDLL('/usr/lib/libproc.dylib')
+    LIBC = ctypes.CDLL('/usr/lib/libSystem.dylib')
     LIB.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
     base = Timebase()
     ctypes.CDLL('/usr/lib/libSystem.dylib').mach_timebase_info(ctypes.byref(base))
@@ -59,13 +60,18 @@ def probe(pid):
 
 
 def describe(pid):
-    """(cmdline, is_template)"""
+    """(cmdline, is_template), without starting a process: `ps` per new PID perturbed the run."""
     if DARWIN:
-        full = subprocess.run(['ps', 'eww', '-o', 'command=', '-p', str(pid)],
-                              capture_output=True, text=True, errors='replace').stdout
-        plain = subprocess.run(['ps', 'ww', '-o', 'command=', '-p', str(pid)],
-                               capture_output=True, text=True, errors='replace').stdout.strip()
-        return plain[:2000], ' OXIMUT_ZYGOTE_TEMPLATE=' in full
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(1 << 20)
+        buffer = ctypes.create_string_buffer(1 << 20)
+        if LIBC.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+            return '', False
+        raw = buffer.raw[:size.value]
+        argc = int.from_bytes(raw[:4], 'little')
+        rest = raw[4:].split(b'\0', 1)[1].lstrip(b'\0').split(b'\0')
+        cmdline = b' '.join(rest[:argc]).decode(errors='replace')
+        return cmdline[:2000], any(item.startswith(b'OXIMUT_ZYGOTE_TEMPLATE=') for item in rest[argc:])
     return measurement.read_cmdline(pid), measurement.has_environment(pid, b'OXIMUT_ZYGOTE_TEMPLATE=')
 
 
@@ -116,7 +122,7 @@ def sample_run(command, cwd, env, log_path, vmmap_dir=None):
                 text = subprocess.run(['vmmap', '-summary', str(p['pid'])], capture_output=True,
                                       text=True, errors='replace', timeout=60)
                 (vmmap_dir / f'{role}.txt').write_text(p['cmdline'] + '\n' + text.stdout + text.stderr)
-        time.sleep(.1)
+        time.sleep(.05)
     wall = time.monotonic() - started
     log.close()
     parents = {p['ppid'] for entry in timeline for p in entry['processes']}

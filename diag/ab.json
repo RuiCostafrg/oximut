@@ -1,0 +1,11 @@
+{
+  "DIAG_BASE_COMMIT": "f1fd9cc",
+  "DIAG_PROJECTS": "ufo pathe tslog hookable",
+  "DIAG_ROUNDS": "4",
+  "DIAG_VARIANTS": {
+    "before": {"binary": "DIAG_BASE_BINARY"},
+    "after": {},
+    "jitoff": {"env": {"OXIMUT_JIT_FORK": "0"}},
+    "trace": {"trace": true}
+  }
+}
