@@ -36,7 +36,7 @@ static void Scan(int print) {
     mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
     if (mach_vm_region_recurse(mach_task_self(), &addr, &size, &depth, (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS) break;
     if (!info.is_submap && info.max_protection == VM_PROT_ALL && size >= (1 << 20)) {
-      if (print) printf("region %llx %llu KiB prot %d max %d tag %u resident %u dirty %u share %d\n",
+      if (print) fprintf(stderr, "region %llx %llu KiB prot %d max %d tag %u resident %u dirty %u share %d\n",
           addr, size >> 10, info.protection, info.max_protection, info.user_tag, info.pages_resident, info.pages_dirtied, info.share_mode);
       if ((info.protection & VM_PROT_ALL) == VM_PROT_ALL && nregions < MAX_REGIONS)
         regions[nregions++] = (Region){addr, size, info.protection, info.user_tag};
@@ -60,7 +60,8 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
       char *vec = malloc(count);
       if (mincore((void *)regions[r].start, regions[r].size, vec) != 0) { free(vec); napi_throw_error(env, NULL, "mincore"); return NULL; }
       for (size_t i = 0; i < count; i++)
-        if (vec[i] && npages < MAX_PAGES) { pages[npages].addr = regions[r].start + i * page; pages[npages].region = r; npages++; }
+        if ((vec[i] & (0x1 | 0x20 | 0x4 | 0x10)) && npages < MAX_PAGES) { pages[npages].addr = regions[r].start + i * page; pages[npages].region = r; npages++; }
+      if (remap == 2) { int h[256] = {0}; for (size_t i = 0; i < count; i++) h[(unsigned char)vec[i]]++; for (int v = 0; v < 256; v++) if (h[v]) fprintf(stderr, "mincore 0x%02x x %d\n", v, h[v]); }
       free(vec);
     }
     if (npages == MAX_PAGES) { napi_throw_error(env, NULL, "too many resident JIT pages"); return NULL; }
@@ -68,7 +69,7 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
     for (int i = 0; i < npages; i++) memcpy(saved + (size_t)i * page, (void *)pages[i].addr, page);
     for (int r = 0; r < nregions; r++)
       if (minherit((void *)regions[r].start, regions[r].size, VM_INHERIT_NONE) != 0) { napi_throw_error(env, NULL, "minherit"); return NULL; }
-    if (remap == 2) printf("regions %d resident pages %d (%zu KiB)\n", nregions, npages, (size_t)npages * page >> 10);
+    if (remap == 2) fprintf(stderr, "regions %d resident pages %d (%zu KiB)\n", nregions, npages, (size_t)npages * page >> 10);
   }
 #endif
   pid_t pid = fork();
