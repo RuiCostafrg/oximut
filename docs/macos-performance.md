@@ -1,8 +1,51 @@
 # macOS performance: where time and memory go
 
-Measured on hosted `macos-15` arm64 runners (Apple M1 virtual, 3 CPUs, 7 GiB, 16 KiB pages) against
+Measured on 2026-12-04 on hosted `macos-15` arm64 runners (Apple M1 virtual, 3 CPUs, 7 GiB, 16 KiB pages) against
 `ubuntu-24.04-arm`, with Node 26.3.1. This records what made Oximut slower and heavier on macOS than
 on Linux, what changed, and what was tried and dropped.
+
+## Results against StrykerJS
+
+Multi-project benchmark, matched scope, 2 workers, ratios Oximut / Stryker (median, 95% interval),
+5 paired rounds. "Published" is the 2026-12-03 campaign of the three-platform page (Vitest 5.1.1);
+"`main` + #142" and "this change" ran on 2026-12-04 with Vitest 5.1.2, each cell on its own runner.
+[#142](https://github.com/RuiCostafrg/oximut/pull/142) is included in this change.
+
+| project | wall: published / `main`+#142 / this change | CPU: this change | summed RSS: published / `main`+#142 / this change | footprint: `main`+#142 / this change |
+|---|---|---|---|---|
+| hookable | 0.423 / 0.303 / **0.319** [0.298, 0.353] | 0.263 | 0.953 / 0.944 / **0.779** [0.769, 0.787] | 0.586 / 0.506 |
+| pathe | 0.747 / 0.550 / **0.557** [0.452, 0.744] | 0.491 | 0.845 / 0.837 / **0.740** [0.721, 0.760] | 0.566 / 0.501 |
+| std-env | 0.691 / 0.640 / **0.568** [0.404, 0.607] | 0.505 | 0.943 / 0.920 / **0.929** [0.924, 0.935] | 0.643 / 0.640 |
+| tslog | 0.634 / 0.547 / **0.563** [0.508, 0.657] | 0.473 | 1.237 / 1.216 / **0.944** [0.926, 0.965] | 0.792 / 0.732 |
+| ufo | 0.541 / 0.401 / **0.333** [0.321, 0.415] | 0.297 | 1.148 / 1.175 / **0.942** [0.907, 0.999] | 0.694 / 0.670 |
+| es-toolkit-no-globalthis (1 round) | did not finish / not run / **0.507** | 0.405 | did not finish / not run / **0.733** | not run / 0.445 |
+
+Runs: [`main` + #142](https://github.com/RuiCostafrg/oximut/actions/runs/47267936249),
+[this change](https://github.com/RuiCostafrg/oximut/actions/runs/47276397394),
+[es-toolkit-no-globalthis](https://github.com/RuiCostafrg/oximut/actions/runs/47276403296).
+
+* Goals: CPU <= 0.80x met everywhere. Wall <= 0.50x met on hookable and ufo; pathe's and std-env's
+  intervals straddle it, tslog misses it. Summed RSS <= 0.80x met on hookable, pathe and
+  es-toolkit-no-globalthis; std-env, tslog and ufo miss it.
+* Most of the wall improvement over the published figures comes from #142. Ratios of separate
+  campaigns carry runner variance, so the effect of each change is taken from paired runs on one
+  runner, below.
+* `main` without #142 can no longer be measured on macOS: the harness now counts an unreadable
+  process as an accounting error, and `main` keeps starting `ps`, which is setuid root.
+
+## Paired effect of each change
+
+Same runner, alternating order, Oximut alone, geometric mean of the paired ratios over ufo, pathe,
+hookable and tslog, with identical per-mutant outcomes in every run.
+
+| comparison | rounds per project | wall | CPU | system CPU |
+|---|---|---|---|---|
+| JIT fork on / off (`OXIMUT_JIT_FORK=0`) | 12 | 0.937 [0.912, 0.963] | 0.935 [0.911, 0.960] | 0.757 [0.734, 0.781] |
+| this change / `main`+#142 (all of it) | 8 | 0.996 [0.961, 1.034] | 0.979 [0.947, 1.014] | 0.775 [0.745, 0.808] |
+
+In that second comparison peak summed RSS was 0.78x (ufo), 0.81x (hookable, tslog) and 0.89x
+(pathe) of `main`+#142. Its flat wall next to the JIT fork's gain suggests the two memory changes
+cost a few percent; the paired measurement of the template change below did not resolve one.
 
 ## Wall time
 
@@ -44,11 +87,21 @@ at chunks until it has found them all.
 A synchronous `ps` per CPU-time reading on the controller's event loop, and rolling lanes collapsing
 to one lane when memory admission counted the running controller twice.
 
+Across whole runs that is the 6% of wall in the table above.
+
 ### What is left
 
 The macOS runner is also noisy: involuntary context switches are 20 to 40 times those of the Linux
 arm64 runner, and the same binary on the same runner varies by 20% or more between runs. System CPU
 is a large share (about a fifth of Oximut's CPU), mostly process creation and teardown.
+
+Levers not tried yet, in the order they look worth trying:
+
+1. Fork the next mutant's worker while the current one runs. A lane still waits 6 to 8 ms from its
+   fork request to its run.
+2. Cheaper lane teardown: a worker takes 4 to 6 ms to exit.
+3. Test selection: std-env runs the whole suite for 82 of 99 mutants and pathe for 64, on every
+   platform (`outside-test-execution`).
 
 ## Memory
 
@@ -69,9 +122,20 @@ shows), for both tools. It leaves out clean file-backed pages that processes sha
 of what every forked Node process adds to summed RSS. It is an additional column; the target and
 its metric are unchanged.
 
+Even with these, summed RSS is above the target on three of the six projects, while by footprint
+every project is under it. Which metric the goal uses on macOS is a maintainer decision; this
+change does not alter it. Footprint is not Pss: a page a fork inherited and touched counts in both
+processes.
+
 At the peak on macOS (tslog, 2 workers) summed RSS is about: controller 260 to 320 MiB, two lanes
 150 to 300 MiB (the tests' own memory), one or two templates 85 MiB each, the zygote 70 MiB, CLI and
-scheduler 40 to 80 MiB each. Stryker runs three Node processes.
+scheduler 40 to 80 MiB each. Stryker runs three Node processes. The next candidates are the
+general zygote when every remaining lane has a template (70 MiB, at the price of restarting it) and
+the controller.
+
+Not changed: memory admission counts a running controller twice in shared code, which #142 works
+around on macOS only. A Linux host short of memory could degrade the same way; nothing here
+measured it.
 
 ## Tried and rejected
 
