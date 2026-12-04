@@ -38,7 +38,7 @@ export interface Coverage {
   }[];
   reasons: string[];
   /**
-   * Evaluations of the mutants the baseline evaluated more than 10,000 times, present
+   * Evaluations of the mutants the baseline evaluated more than 1,000 times, present
    * only when every probe stream reported them.
    */
   hitCounts?: Record<string, number>;

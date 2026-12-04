@@ -32,7 +32,7 @@ export interface RecorderOptions {
  * Mutants evaluated no more often than this are not reported: their lane's hit limit is
  * the floor either way (deadlines.rs, `HIT_LIMIT_FLOOR / HIT_LIMIT_FACTOR`).
  */
-export const COUNTS_ABOVE = 10_000;
+export const COUNTS_ABOVE = 1_000;
 
 /** The default bound on one stream's recorded pairs. */
 export const MAX_PAIRS = 32 * 1024 * 1024;

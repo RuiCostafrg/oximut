@@ -48,10 +48,11 @@ pub const DEFAULT_LANE_CPU_CONSTANT_MS: u64 = 1_000;
 /// StrykerJS's (`hitCount * 100`).
 pub const HIT_LIMIT_FACTOR: u64 = 100;
 /// ... and never below this, so that Oximut calls a mutant a timeout for its hits only
-/// where StrykerJS would, and well above it: mutants that fail by recursing until the
-/// stack overflows evaluate their mutation a few thousand times first, while a loop
-/// that never ends passes this limit within milliseconds.
-pub const HIT_LIMIT_FLOOR: u64 = 1_000_000;
+/// where StrykerJS would, and often later: mutants that fail by recursing until the
+/// stack overflows evaluate their mutation up to about 8,000 times first (es-toolkit),
+/// and stay kills here. A higher floor loses the gain: on tslog the loops that never end
+/// do too much per iteration to reach 1,000,000 before their CPU budget.
+pub const HIT_LIMIT_FLOOR: u64 = 100_000;
 /// Warming a spare controller runs no tests.
 pub const WARM_TIMEOUT_MS: u64 = 30_000;
 /// The largest `--timeout-factor`, so that `time * factor` stays representable.
@@ -537,7 +538,7 @@ mod tests {
     fn a_hit_limit_is_a_hundred_times_the_baseline_and_never_below_the_floor() {
         let deadlines = Deadlines::default();
         assert_eq!(deadlines.hit_limit_for_lane(0), Some(HIT_LIMIT_FLOOR));
-        assert_eq!(deadlines.hit_limit_for_lane(10_000), Some(HIT_LIMIT_FLOOR));
+        assert_eq!(deadlines.hit_limit_for_lane(1_000), Some(HIT_LIMIT_FLOOR));
         assert_eq!(deadlines.hit_limit_for_lane(20_000), Some(2_000_000));
         assert_eq!(deadlines.hit_limit_for_lane(u64::MAX), Some(u64::MAX));
         // The user's own deadline is not second-guessed.

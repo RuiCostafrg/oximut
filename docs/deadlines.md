@@ -81,18 +81,18 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   taken its mutated branch too often.
 
   ```text
-  lane hit limit = max(100 * evaluations of the mutant in the baseline, 1000000)
+  lane hit limit = max(100 * evaluations of the mutant in the baseline, 100000)
   ```
 
   The switch of a mutated file counts each time it takes the mutated branch (the inactive
   branches cost nothing extra); a forked lane worker that passes the limit exits at once,
   past any `catch` and exit handler, and the lane is a `timeout` (`Hit limit reached`,
   `busy`). The instrumented baseline counts the evaluations: a mutant it evaluated at most
-  10,000 times has the floor. StrykerJS stops a mutant at 100 times its dry run's hits and
+  1,000 times has the floor. StrykerJS stops a mutant at 100 times its dry run's hits and
   reports a timeout; the floor means Oximut does so only where StrykerJS would, and leaves
   far room for mutants that fail by recursing until the stack overflows, which StrykerJS
-  reports as timeouts but Oximut keeps as kills (on es-toolkit they take at most 8,000
-  evaluations). A mutant gets no limit when its file carries no probes, test selection is
+  reports as timeouts but Oximut keeps as kills (on es-toolkit they take at most about
+  8,000 evaluations). A mutant gets no limit when its file carries no probes, test selection is
   off, coverage is incomplete, a probe stream did not report its counts, the worker is a
   thread, or the deadline is the user's own (`--timeout-ms`, `--timeout-constant-ms`).
 * The result is bounded by 86400000 ms (24 h).

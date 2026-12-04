@@ -184,7 +184,7 @@ pub struct Coverage {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub unprobed: std::collections::BTreeMap<String, String>,
     /// How often the baseline evaluated each mutant it evaluated very often (more than
-    /// 10,000 times; a mutant missing here ran at most that often). Present only when
+    /// 1,000 times; a mutant missing here ran at most that often). Present only when
     /// every probe stream reported its counts. The CLI takes it out to derive hit
     /// limits, so it is never part of a report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
