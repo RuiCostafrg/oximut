@@ -58,8 +58,9 @@ Per workload and per metric (wall, CPU, memory):
 2. **Absolute targets** (`colord-scale`, Oximut/Stryker median ratio): fail above 0.50 for wall
    time and 0.80 for CPU time. Peak memory against Stryker is printed twice, never enforced
    absolutely (only rule 1 applies to it): as summed RSS (which counts a page the forks share once
-   per process, so it overstates Oximut) and as the harness's own Pss of the whole process tree for
-   both tools (the memory the machine actually holds), each with the gap to the 0.80 goal.
+   per process; this is the figure the 0.80 memory goal in [benchmarks.md](benchmarks.md) is judged
+   on) and as the harness's own Pss of the whole process tree for both tools (for reference), each
+   with the gap to the 0.80 goal.
 3. **Outcome identity.** Head and base must produce the same `outcome_sha256` on every workload,
    in every round. A pull request that changes mutant generation or outcomes on purpose uses the
    `perf-gate:outcomes-changed` label (see below).

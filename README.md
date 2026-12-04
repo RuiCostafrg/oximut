@@ -56,7 +56,7 @@ Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.1, on
 runners, 2026-12-03, `main` at `96afdef`. Stryker runs in the matched scope: limited to the operators
 that match Oximut's families, which excludes its `CallExpression` mutants. The tools still generate
 slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (below 1 is better). Targets: wall
-<= 0.50, CPU <= 0.80, memory <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
+<= 0.50, CPU <= 0.80, memory (peak summed RSS) <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
 `2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
 [evidence page](benchmarks/results/2026-12-03-three-platforms/README.md).
 
@@ -67,10 +67,11 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
   Linux arm64 and macOS arm64.
 - **Up to 4x faster (wall-clock time) on small and mid-size suites:** Oximut finishes in 0.25x (hookable)
   and 0.33x (ufo) of Stryker's time on Linux, and colord-scale in 0.33x with identical outcomes for all 206 mutants.
-- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x (es-toolkit-no-globalthis, Linux arm64, 4 workers).
+- **Less memory on larger suites:** peak summed RSS meets the 0.80x target in 15 of 28 Linux cells, down to
+  0.25x (es-toolkit-no-globalthis, Linux arm64, 4 workers), and in every es-toolkit cell.
 - **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
-  macOS (0.42x–0.75x); summed RSS, which counts shared pages once per process, misses 0.80x on most small
-  suites and on every measured macOS cell.
+  macOS (0.42x–0.75x). Summed RSS misses 0.80x on most small suites (worst 1.04x on ufo at 2 workers and
+  1.13x on std-env at 4) and on every measured macOS cell.
 
 All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
 
@@ -85,13 +86,16 @@ All numbers are Oximut divided by Stryker, so lower is better everywhere. Each d
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/pss-dark.svg">
-  <img alt="Peak memory (Pss), Oximut / Stryker, at 2 workers on Linux x64 and arm64" src="benchmarks/results/2026-12-03-three-platforms/charts/pss-light.svg" width="760">
-</picture>
-
-<picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/rss-dark.svg">
   <img alt="Peak memory (summed RSS), Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-03-three-platforms/charts/rss-light.svg" width="760">
+</picture>
+
+Pss (Linux only) splits each shared page among the processes that map it. It is shown for reference;
+the memory target is judged on summed RSS, which counts a page once per process that maps it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/pss-dark.svg">
+  <img alt="Peak memory (Pss), Oximut / Stryker, at 2 workers on Linux x64 and arm64" src="benchmarks/results/2026-12-03-three-platforms/charts/pss-light.svg" width="760">
 </picture>
 
 The charts are generated from the committed summaries by
