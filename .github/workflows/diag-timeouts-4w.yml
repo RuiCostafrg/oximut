@@ -1,0 +1,60 @@
+name: Temporary timeout and 4-worker diagnostics
+on:
+  push:
+    branches: ['diag/timeouts-4w']
+    paths: ['diag/run.py', 'diag/ab.json', '.github/workflows/diag-timeouts-4w.yml']
+permissions:
+  contents: read
+concurrency:
+  group: diag-timeouts-4w
+  cancel-in-progress: true
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts
+      - run: python3 scripts/build-zygote-addon.py
+      - run: cargo build --locked --release -p oximut-cli
+      - name: Read the plan
+        run: python3 -c 'import json,os;d=json.load(open("diag/ab.json"));open(os.environ["GITHUB_ENV"],"a").write("".join(f"{k}={v if isinstance(v,str) else json.dumps(v)}\n" for k,v in d.items()))'
+      - name: Build the base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$DIAG_BASE_COMMIT"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/base/node_modules"
+          cd "$RUNNER_TEMP/base"
+          python3 scripts/build-zygote-addon.py
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-base" cargo build --locked --release -p oximut-cli
+      - name: Runs
+        env:
+          DIAG_OUT: ${{ runner.temp }}/diag-out
+          DIAG_BINARY: ${{ github.workspace }}/target/release/oximut
+          DIAG_BASE_BINARY: ${{ github.workspace }}/target-base/release/oximut
+        run: python3 diag/run.py
+      - name: Pack
+        if: always()
+        run: tar -czf "$RUNNER_TEMP/diag.tar.gz" -C "$RUNNER_TEMP" diag-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diag-timeouts-4w-${{ matrix.runner }}
+          path: ${{ runner.temp }}/diag.tar.gz
+          retention-days: 7
