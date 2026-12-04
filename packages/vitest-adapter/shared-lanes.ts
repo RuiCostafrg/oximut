@@ -152,6 +152,8 @@ export interface TemplatePool {
   templateReady(name: string): boolean;
   dropTemplate(name: string): Promise<void> | void;
   dropTemplates(): void;
+  prefork?(name: string | undefined): void;
+  dropSpare?(): Promise<void>;
 }
 
 /** Fresh-worker batch execution. No assignment survives pool drain. */
@@ -768,6 +770,10 @@ export class SharedLanes {
         while (fatal === undefined && next < jobs.length) {
           const position = order[next++];
           releaseBuilds();
+          if (next < jobs.length) {
+            const upcoming = keys[order[next]];
+            setImmediate(() => this.templatePool?.prefork?.(upcoming));
+          }
           const job = jobs[position];
           try {
             results[position] = await this.runLane(
@@ -807,6 +813,7 @@ export class SharedLanes {
       // No killed worker may outlive the batch: its exit is what the CLI checks. Nor may a
       // template this batch retired.
       await this.drainExits();
+      await this.templatePool?.dropSpare?.();
       await Promise.all([...this.retirements]);
     } finally {
       state.catchError = catchError;

@@ -1175,7 +1175,10 @@ impl<'a> Scheduler<'a> {
                     self.options.rolling_lanes && (limit >= width || controller_holds_width);
                 width_admitted = rolling;
                 let capacity_lanes = if rolling {
-                    width * ROLLING_MAX_ROUNDS
+                    width * std::env::var("OXIMUT_ROLLING_ROUNDS")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(ROLLING_MAX_ROUNDS)
                 } else {
                     limit.min(width)
                 };

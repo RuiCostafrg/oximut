@@ -1,0 +1,10 @@
+{
+  "rounds": 8,
+  "variants": {
+    "base": {},
+    "fastexit": {"OXIMUT_FAST_EXIT": "1"},
+    "rounds128": {"OXIMUT_ROLLING_ROUNDS": "128"},
+    "both": {"OXIMUT_FAST_EXIT": "1", "OXIMUT_ROLLING_ROUNDS": "128"},
+    "both_prefork": {"OXIMUT_FAST_EXIT": "1", "OXIMUT_ROLLING_ROUNDS": "128", "OXIMUT_PREFORK": "1"}
+  }
+}

@@ -11,8 +11,9 @@ CHAIN = [('dispatch', 'scheduler', 'dispatch_begin'), ('sent', 'scheduler', 'dis
          ('first_message', 'worker', 'first_message'), ('recv_started', 'pool', 'recv_started'),
          ('send_run', 'pool', 'send_run'), ('collect_begin', 'worker', 'collect_begin'),
          ('collect_end', 'worker', 'collect_end'), ('execute_end', 'worker', 'execute_end'),
-         ('result', 'pool', 'recv_testfileFinished'), ('send_stop', 'pool', 'send_stop'),
-         ('recv_stopped', 'pool', 'recv_stopped'), ('run_end', 'controller', 'job_run_end'),
+         ('result', 'pool', 'recv_testfileFinished'), ('run_end', 'controller', 'job_run_end'),
+         ('send_stop', 'pool', 'send_stop'),
+         ('recv_stopped', 'pool', 'recv_stopped'),
          ('child_exit', 'pool', 'child_exit'), ('drained', 'controller', 'job_drained'),
          ('reply_sent', 'controller', 'reply_sent'), ('reply', 'scheduler', 'reply')]
 
@@ -21,10 +22,12 @@ def main(directory):
     events = load(directory)
     jobs = defaultdict(dict)
     current = {}  # controller pid -> mutant of the job it is serving
+    pid_mutant = {e.get('workerPid'): e.get('mutant') for e in events
+                  if e['role'] == 'zygote' and e['event'] == 'forked'}
     wanted = {(role, event): name for name, role, event in CHAIN}
     for e in events:
         name = wanted.get((e['role'], e['event']))
-        mutant = e.get('mutant')
+        mutant = e.get('mutant') or (pid_mutant.get(e['pid']) if e['role'] == 'worker' else None)
         if e['role'] == 'controller' and e['event'] == 'request_received':
             current[e['pid']] = mutant
         if e['role'] == 'controller' and e['event'] == 'reply_sent':

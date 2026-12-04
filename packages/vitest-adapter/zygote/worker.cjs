@@ -47,6 +47,13 @@ if (addonPath) {
     }
   };
 
+  const applyEnv = (env) => {
+    for (const key of Object.keys(process.env))
+      if (!Object.hasOwn(env, key)) delete process.env[key];
+    for (const [key, value] of Object.entries(env)) process.env[key] = String(value);
+    globalThis.__oximut_active__ = process.env.OXIMUT_ACTIVE_MUTANT ?? '';
+  };
+
   const becomeChild = (parentEnd, childEnd, env, id) => {
     process.removeListener('message', onZygoteMessage);
     process.removeListener('internalMessage', onInternalMessage);
@@ -87,6 +94,15 @@ if (addonPath) {
       // Vitest's message listener predates this channel, so hold a reference.
       process.channel.ref();
       if (trace) process.once('message', () => trace.emit('worker', 'first_message', { id }));
+      // A pre-forked spare learns its lane here; Vitest ignores the message.
+      if (!env) {
+        const adopt = (message) => {
+          if (!message?.__oximut_adopt__) return;
+          process.removeListener('message', adopt);
+          applyEnv(message.__oximut_adopt__);
+        };
+        process.prependListener('message', adopt);
+      }
       process.on('exit', (code) => addon._exitNow(code | 0));
     });
     process.disconnect();

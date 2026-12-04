@@ -27,6 +27,9 @@ const defaultAddon = path.resolve(__dirname, '../native/build/zygote-fork.node')
 const zygotes = new Map();
 // Experimental precollect: one pre-warmed zygote per selected set of test files (see TemplateHandle).
 const templates = new Map();
+// Diagnostic prototype: at most one spare, forked before its lane is known.
+let spare;
+let lastPlain;
 const counters = { zygotes: 0, forks: 0, exits: 0, zygoteFailures: 0, fallbacks: 0 };
 // Experimental precollect, reported only when it was used.
 const precollect = { templates: 0, templated: 0, ineligible: 0 };
@@ -121,6 +124,10 @@ class ZygoteChild extends EventEmitter {
   #status;
   #ended = false;
   #keepModules;
+  // Runs and collects sent to the worker and not yet answered.
+  #unanswered = 0;
+  #answered = false;
+  #killed = false;
 
   // keepModules: the worker inherits one test file's evaluated modules.
   constructor(launch, keepModules = false) {
@@ -139,6 +146,10 @@ class ZygoteChild extends EventEmitter {
     const pending = { buffer: Buffer.alloc(0) };
     socket.on('data', (chunk) => {
       for (const message of decode(pending, chunk)) {
+        if (message?.__vitest_worker_response__ && message.type === 'testfileFinished') {
+          this.#unanswered--;
+          this.#answered = true;
+        }
         if (trace && message?.__vitest_worker_response__)
           trace.emit('pool', `recv_${message.type}`, { mutant: this.mutant, workerPid: pid });
         this.emit('message', message);
@@ -158,6 +169,19 @@ class ZygoteChild extends EventEmitter {
     this.#queue = [];
     if (this.#pendingDisconnect) socket.end();
     if (this.#pendingSignal) this.kill(this.#pendingSignal);
+  }
+
+  get ended() {
+    return this.exitCode !== null || this.signalCode !== null;
+  }
+
+  // A spare gets its lane: the environment goes first on its channel, before
+  // anything Vitest sends.
+  adopt(launch) {
+    this.#launch = launch;
+    const message = { __oximut_adopt__: launch.options.env };
+    if (this.#socket) this.#socket.write(encode(message));
+    else this.#queue.push(message);
   }
 
   // The zygote failed before this child attached: serve it with a real fork.
@@ -227,6 +251,14 @@ class ZygoteChild extends EventEmitter {
   send(message, ...rest) {
     if (trace && message?.__vitest_worker_request__)
       trace.emit('pool', `send_${message.type}`, { mutant: this.mutant, workerPid: this.pid });
+    if (message?.__vitest_worker_request__) {
+      if (message.type === 'run' || message.type === 'collect') this.#unanswered++;
+      else if (message.type === 'stop' && this.#killAtResult()) {
+        const callback = rest.find((value) => typeof value === 'function');
+        if (callback) process.nextTick(callback, null);
+        return true;
+      }
+    }
     // A child of a single-file template already holds that file's modules,
     // evaluated once by the template: tell the worker not to reset them before
     // the file (isolate false evaluates only the invalidated test file again).
@@ -251,8 +283,23 @@ class ZygoteChild extends EventEmitter {
     return true;
   }
 
+  // Everything the worker was asked to run is answered: its teardown cannot change
+  // a result, so it is killed instead of being asked to stop.
+  #killAtResult() {
+    if (process.env.OXIMUT_FAST_EXIT !== '1') return false;
+    if (this.#real || !this.attached || !this.#answered || this.#unanswered !== 0) return false;
+    if (this.#status || !this.kill('SIGKILL')) return false;
+    this.#killed = true;
+    if (trace) trace.emit('pool', 'kill_at_result', { mutant: this.mutant, workerPid: this.pid });
+    process.nextTick(() =>
+      this.emit('message', { type: 'stopped', __vitest_worker_response__: true }),
+    );
+    return true;
+  }
+
   kill(signal = 'SIGTERM') {
     if (this.#real) return this.#real.kill(signal);
+    if (this.#killed) return false;
     if (this.exitCode !== null || this.signalCode !== null || this.#status) return false;
     if (this.pid === undefined) {
       this.#pendingSignal = signal;
@@ -337,6 +384,7 @@ class TemplateHandle extends EventEmitter {
 function dropTemplate(name) {
   const zygote = templates.get(name);
   if (!zygote) return Promise.resolve();
+  if (spare?.zygote === zygote) return dropSpare().then(() => dropTemplate(name));
   const gone = new Promise((resolve) => {
     if (zygote.process.exitCode !== null || zygote.process.signalCode !== null) resolve();
     else zygote.process.once('exit', () => resolve());
@@ -522,11 +570,24 @@ function zygoteFork(entry, args, options) {
     }
   }
   if (templated) precollect.templated++;
+  const keepModules = templated && JSON.parse(zygote.template).length === 1;
+  if (!templated) lastPlain = { zygote, entry, args, options };
+  if (spare && spare.zygote === zygote) {
+    const { child } = spare;
+    spare = undefined;
+    if (!child.ended && child.connected) {
+      counters.adopted = (counters.adopted ?? 0) + 1;
+      child.adopt({ entry, args, options });
+      if (trace) {
+        child.mutant = options.env.OXIMUT_ACTIVE_MUTANT;
+        child.templated = templated;
+        trace.emit('pool', 'spare_adopted', { mutant: child.mutant, workerPid: child.pid });
+      }
+      return child;
+    }
+  }
   const id = zygote.nextId++;
-  const child = new ZygoteChild(
-    { entry, args, options },
-    templated && JSON.parse(zygote.template).length === 1,
-  );
+  const child = new ZygoteChild({ entry, args, options }, keepModules);
   zygote.children.set(id, child);
   if (trace) {
     child.mutant = options.env.OXIMUT_ACTIVE_MUTANT;
@@ -545,6 +606,36 @@ function zygoteFork(entry, args, options) {
   if (zygote.ready) request(zygote, child, message);
   else zygote.waiting.push({ child, message });
   return child;
+}
+
+// Fork a worker for an upcoming lane: from the template named, or the plain zygote.
+function prefork(name) {
+  if (process.env.OXIMUT_PREFORK !== '1' || !state || state.disabled || !lastPlain) return;
+  let zygote = name === undefined ? undefined : templates.get(name);
+  if (!(zygote?.warm === true && !zygote.failed)) zygote = lastPlain.zygote;
+  if (!zygote || zygote.failed || !zygote.ready) return;
+  if (spare) {
+    if (spare.zygote === zygote && !spare.child.ended) return;
+    dropSpare();
+  }
+  const id = zygote.nextId++;
+  const keepModules = zygote.template !== undefined && JSON.parse(zygote.template).length === 1;
+  const child = new ZygoteChild(lastPlain, keepModules);
+  zygote.children.set(id, child);
+  spare = { zygote, child };
+  if (trace) trace.emit('pool', 'spare_requested', { id });
+  request(zygote, child, { __oximut_zygote__: 'spawn', id, env: undefined });
+}
+
+// Kill the spare; resolves once it has been reaped.
+function dropSpare() {
+  if (!spare) return Promise.resolve();
+  const { child } = spare;
+  spare = undefined;
+  if (child.ended) return Promise.resolve();
+  const gone = new Promise((resolve) => child.once('exit', () => resolve()));
+  child.kill('SIGKILL');
+  return gone;
 }
 
 // A Vitest pool worker for the template of one set of test files: the zygote itself.
@@ -687,5 +778,7 @@ module.exports = {
   takeIneligible,
   dropTemplate,
   dropTemplates,
+  prefork,
+  dropSpare,
   counters,
 };
