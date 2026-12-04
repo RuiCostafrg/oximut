@@ -3,19 +3,17 @@ set -u
 cd "$(dirname "$0")"
 cc -O2 -o cfork cfork.c && ./cfork
 ADDON=$GITHUB_WORKSPACE/packages/vitest-adapter/native/build/zygote-fork.node
-for heap in 0 32 128; do
-  for flags in "" "--single-threaded" "--single-threaded --jitless" "--single-threaded --max-semi-space-size=1" "--single-threaded --no-opt --no-sparkplug --no-maglev" "--single-threaded --no-node-snapshot" "--single-threaded --max-semi-space-size=8"; do
-    echo "heap=$heap flags=[$flags] $(node $flags forkbench.cjs $ADDON $heap)"
+node --v8-options | grep -E "code[-_]range|short[-_]builtin|jitless|maglev|sparkplug|code[-_]pages|write[-_]protect|wasm.*code|reserve" | head -40
+for heap in 0 64; do
+  for flags in "" "--jitless" "--no-short-builtin-calls" "--code-range-size=16" "--code-range-size=64" "--code-range-size=16 --no-short-builtin-calls" \
+      "--max-lazy-code-memory=0" "--no-maglev --no-sparkplug" "--no-opt --no-sparkplug --no-maglev --no-short-builtin-calls" "--no-turbofan" \
+      "--wasm-jitless" "--jitless --expose-wasm"; do
+    echo "heap=$heap flags=[$flags] $(node --single-threaded $flags forkbench.cjs $ADDON $heap 2>&1 | tail -1)"
   done
-  echo "heap=$heap work child: $(node --single-threaded forkbench.cjs $ADDON $heap work)"
-  for env in MallocNanoZone=0 MallocSpaceEfficient=1; do echo "heap=$heap $env: $(env $env node --single-threaded forkbench.cjs $ADDON $heap)"; done
 done
 if [[ "$(uname)" == Darwin ]]; then
-  for spec in "65536 64" "262144 64" "1048576 32" "4194304 16" "16777216 6" "67108864 2"; do
-    LABEL=default ./cfork alloc $spec
-    LABEL=LargeCache0 MallocLargeCache=0 ./cfork alloc $spec
-    LABEL=SpaceEff MallocSpaceEfficient=1 ./cfork alloc $spec
-    LABEL=Aggressive MallocAggressiveMadvise=1 ./cfork alloc $spec
-    LABEL=NanoZone0 MallocNanoZone=0 ./cfork alloc $spec
-  done
+  node --single-threaded -e 'setInterval(()=>{},1000)' & P=$!; sleep 1
+  vmmap $P | grep -iE "jit|Memory Tag 255|rwx/rwx" | head -30; kill $P
+  node --single-threaded --no-short-builtin-calls --code-range-size=16 -e 'setInterval(()=>{},1000)' & P=$!; sleep 1
+  vmmap $P | grep -iE "jit|Memory Tag 255|rwx/rwx" | head -30; kill $P
 fi
