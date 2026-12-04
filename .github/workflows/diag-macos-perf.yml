@@ -2,6 +2,7 @@ name: Temporary macOS perf diagnostics
 on:
   push:
     branches: ['diag/macos-perf']
+    paths: ['diag/run.py', '.github/workflows/diag-macos-perf.yml.trigger']
 permissions:
   contents: read
 jobs:
