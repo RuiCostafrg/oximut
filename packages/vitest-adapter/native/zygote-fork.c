@@ -345,8 +345,9 @@ static int RestoreJit(void) {
 }
 
 // fork() that leaves the JIT code range out and has the child rebuild it before
-// either side goes on. Returns -2 (with nothing forked) when a plain fork() is
-// needed instead, and -1 like fork() when no further fork of this process is safe.
+// either side goes on. Returns -2 when a plain fork() is needed instead (no child
+// is left: a child whose restore failed has been reaped), and -1 like fork() when
+// no further fork of this process is safe.
 static pid_t JitFork(void) {
   if (jit_broken) {
     errno = EFAULT;

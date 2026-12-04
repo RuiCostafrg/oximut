@@ -111,16 +111,19 @@ process. Two things made it high:
 
 * **Freed memory kept resident in the Rust CLI.** libmalloc keeps large freed blocks resident
   (`MALLOC_LARGE_REUSABLE` in `vmmap`): the CLI held 147 MiB resident on tslog with 18 MiB dirty.
-  It now drops a sent frame's buffer and calls `malloc_zone_pressure_relief` after planning, after
-  each lane batch and after each scheduler response; 51 to 57 MiB at the same point.
+  It now drops a sent frame's buffer and calls `malloc_zone_pressure_relief` after planning and
+  after each lane batch's scheduler response (single-job responses are small and skip it). An
+  earlier version that also released after every single-job response measured 51 to 57 MiB at the
+  same point.
 * **Precollected templates.** Each is a live Node process of 75 to 95 MiB resident, mostly node's
   own code and shared libraries. Linux keeps the two most recent idle templates for a following
   batch; on macOS none are kept now. Paired over six rounds on one runner, peak summed RSS went to
   0.83x (ufo) and 0.855x (tslog) with wall ratios of 1.03 and 0.98 (CPU 1.01 and 0.985).
 
 Footprint: the benchmark harness now also records summed `phys_footprint` (what Activity Monitor
-shows), for both tools. It leaves out clean file-backed pages that processes share, which is most
-of what every forked Node process adds to summed RSS. It is a reference column only: the memory
+shows), for both tools. It charges a process its dirty and compressed anonymous memory, IOKit and
+non-volatile purgeable memory and its page tables, and leaves out clean file-backed pages that
+processes share, which is most of what every forked Node process adds to summed RSS. It is a reference column only: the memory
 goal is judged on summed RSS on every platform (see [benchmarks.md](benchmarks.md)).
 
 Even with these, summed RSS is above the target on three of the six projects (std-env, tslog,
