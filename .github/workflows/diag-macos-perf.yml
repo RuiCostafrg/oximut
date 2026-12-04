@@ -2,7 +2,7 @@ name: Temporary macOS perf diagnostics
 on:
   push:
     branches: ['diag/macos-perf']
-    paths: ['diag/run.py', 'diag/ab.json', '.github/workflows/diag-macos-perf.yml']
+    paths: ['diag/run.py', 'diag/ab.json', 'packages/**', '.github/workflows/diag-macos-perf.yml']
 permissions:
   contents: read
 jobs:

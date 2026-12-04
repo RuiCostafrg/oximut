@@ -54,9 +54,9 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
 };
 const WARM_PROJECT = 'oximut-warm';
 // Resident templates kept after their last lane of a batch, for a following batch that needs them.
-const IDLE_TEMPLATES = 2;
+const IDLE_TEMPLATES = Number(process.env.DIAG_IDLE_TEMPLATES ?? 2);
 // How far ahead of the lane being taken a template is built, in lanes per slot.
-const LOOKAHEAD_LANES_PER_SLOT = 3;
+const LOOKAHEAD_LANES_PER_SLOT = Number(process.env.DIAG_LOOKAHEAD ?? 3);
 // A template is a process of its own: it boots Node and Vitest, collects the test
 // file and stays resident for as long as its lanes need it, and a lane forked from it
 // only skips fetching and evaluating the file's imports. For es-toolkit's small files
