@@ -41,7 +41,13 @@ function step() {
   forks.push(now() - a);
   const b = now();
   let status = 0;
-  while (!(status = addon.wait())) {}
+  while (!(status = addon.wait())) {
+    if (now() - b > 3000) {
+      process.kill(pid, 'SIGKILL');
+      status = 'hung';
+      while (!addon.wait()) {}
+    }
+  }
   if (left % 2) lives.push(now() - b);
   statuses[status] = (statuses[status] || 0) + 1;
   // Keep the parent compiling between forks, as a zygote serving requests does.
