@@ -420,3 +420,68 @@ zygoteTest(
     assert.equal(counters.zygoteFailures, 0);
   },
 );
+
+// macOS: fork() leaves V8's MAP_JIT code range out and the child rebuilds it from
+// the pages in use (zygote-fork.c). The child must run code the parent compiled,
+// compile new code in the range and collect garbage; a wrong rebuild crashes it.
+const jitChild = `
+const addon = require(process.argv[1]);
+const compiled = Array.from({ length: 30 }, (_, k) =>
+  new Function('n', 'let s = 0; for (let i = 0; i < n; i++) s += (i * ' + (k + 3) + ') % 7; return s;'));
+for (const f of compiled) for (let i = 0; i < 200; i++) f(2000);
+const expected = compiled.map((f) => f(2000));
+const statuses = [];
+const pages = [];
+let left = 5;
+(function next() {
+  if (!left--) return console.log(JSON.stringify({ statuses, pages }));
+  const pid = addon.fork();
+  if (pid === 0) {
+    if (compiled.some((f, i) => f(2000) !== expected[i])) addon._exitNow(3);
+    for (let k = 0; k < 40; k++) {
+      const g = new Function('n', 'let a = []; for (let i = 0; i < n; i++) a.push({ v: i + ' + k + ' }); return a.length;');
+      for (let i = 0; i < 100; i++) if (g(300) !== 300) addon._exitNow(4);
+    }
+    addon._exitNow(0);
+  }
+  pages.push(addon.lastJitPages());
+  (function wait() {
+    const done = addon.waitpidNohang();
+    if (!done) return setTimeout(wait, 2);
+    statuses.push(done.signal ?? done.code);
+    // Compile more in the parent, so a later fork finds new pages to copy.
+    for (let i = 0; i < 300; i++) new Function('x', 'return x + ' + (left * 1000 + i))(1);
+    next();
+  })();
+})();
+`;
+for (const [setting, skipped] of [
+  [undefined, false],
+  ['0', true],
+]) {
+  zygoteTest(
+    `macOS fork ${skipped ? 'with OXIMUT_JIT_FORK=0 copies' : 'leaves out'} the JIT code range`,
+    { timeout: 60000 },
+    async (t) => {
+      if (process.platform !== 'darwin' || process.arch !== 'arm64')
+        return t.skip('Apple Silicon only');
+      const env = { ...process.env };
+      if (setting === undefined) delete env.OXIMUT_JIT_FORK;
+      else env.OXIMUT_JIT_FORK = setting;
+      const result = spawnSync(
+        process.execPath,
+        ['--single-threaded', '-e', jitChild, builtAddon],
+        { encoding: 'utf8', env, timeout: 30000 },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const { statuses, pages } = JSON.parse(result.stdout);
+      assert.deepEqual(statuses, Array(5).fill(0), result.stderr);
+      if (skipped) assert.deepEqual(pages, Array(5).fill(-1));
+      else
+        assert.ok(
+          pages.every((count) => count > 0),
+          `JIT pages ${pages}`,
+        );
+    },
+  );
+}

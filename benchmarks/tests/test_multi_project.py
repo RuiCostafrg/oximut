@@ -390,10 +390,13 @@ class MachineTests(unittest.TestCase):
     def test_a_macos_cell_says_its_memory_is_rss_and_has_no_pss_ratio(self):
         machine = {'cpu_model': 'Apple M1', 'usable_cpus': 3, 'system': 'Darwin', 'arch': 'arm64',
                    'memory_method': 'sum-live-libproc-resident-size'}
-        runs = [run('oximut', 1, 4., rss=300, orphaned_process_count=2, peak_aggregate_pss_bytes=None),
-                run('stryker', 1, 8., rss=600, peak_aggregate_pss_bytes=None)]
+        runs = [run('oximut', 1, 4., rss=300, orphaned_process_count=2, peak_aggregate_pss_bytes=None,
+                    peak_aggregate_footprint_bytes=100),
+                run('stryker', 1, 8., rss=600, peak_aggregate_pss_bytes=None, peak_aggregate_footprint_bytes=400)]
         summary = report.summarize_cell(cell(runs, machine=machine))
         self.assertNotIn('pss', summary['ratios'])
+        self.assertAlmostEqual(summary['ratios']['footprint']['median'], 0.25)
+        self.assertAlmostEqual(summary['ratios']['rss']['median'], 0.5)
         self.assertIsNone(summary['oximut']['pss_bytes'])
         self.assertEqual(summary['oximut']['orphaned_processes'], 2)
         markdown = report.render_markdown([summary])
