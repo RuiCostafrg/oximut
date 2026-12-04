@@ -276,8 +276,8 @@ impl Worker {
             }
         }
         self.pending.drain(..written);
-        if self.pending.is_empty() {
-            // A sent frame can be megabytes: do not keep its buffer for the next one.
+        if cfg!(target_os = "macos") && self.pending.is_empty() {
+            // A sent frame can be megabytes: free it now, for memory::release_freed to return.
             self.pending = Vec::new();
         }
         Ok(())
