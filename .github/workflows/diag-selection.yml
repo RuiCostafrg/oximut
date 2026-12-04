@@ -1,0 +1,62 @@
+name: Temporary selection A/B
+on:
+  push:
+    branches: ['diag/selection-precision']
+permissions:
+  contents: read
+jobs:
+  ab:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: small
+            workloads: pathe-2w pathe-4w std-env-2w tslog-2w tslog-4w
+          - group: large
+            workloads: es-toolkit-4w
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: '1.96.0'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts
+      - name: Build base (main) and head
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" 5ad0aba
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/base/node_modules"
+          cargo build --locked --release -p oximut-cli
+          cargo build --target-dir "$RUNNER_TEMP/base-target" --manifest-path "$RUNNER_TEMP/base/Cargo.toml" --locked --release -p oximut-cli
+          python3 scripts/build-zygote-addon.py
+          python3 "$RUNNER_TEMP/base/scripts/build-zygote-addon.py"
+          test -f packages/vitest-adapter/native/build/zygote-fork.node
+          test -f "$RUNNER_TEMP/base/packages/vitest-adapter/native/build/zygote-fork.node"
+      - name: Measure
+        run: |
+          python3 benchmarks/perf_gate.py measure --config diag/ab.json --workloads ${{ matrix.workloads }} \
+            --base-binary "$RUNNER_TEMP/base-target/release/oximut" --base-adapter-dir "$RUNNER_TEMP/base/packages/vitest-adapter" --base-commit 5ad0aba \
+            --head-binary target/release/oximut --head-adapter-dir packages/vitest-adapter --head-commit "$GITHUB_SHA" \
+            --work-dir "$RUNNER_TEMP/work" --output "$RUNNER_TEMP/ab"
+      - name: Summarise
+        if: ${{ !cancelled() }}
+        run: python3 diag/summary.py "$RUNNER_TEMP/ab" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: selection-ab-${{ matrix.group }}
+          path: ${{ runner.temp }}/ab/**
+          if-no-files-found: warn
+          retention-days: 7

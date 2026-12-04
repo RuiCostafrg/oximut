@@ -1,0 +1,69 @@
+{
+  "tolerances": {
+    "wall_seconds": 0.05,
+    "cpu_seconds": 0.05,
+    "memory": 0.05
+  },
+  "workloads": {
+    "pathe-2w": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "pathe",
+      "workers": 2,
+      "warmups": 1,
+      "rounds": 8,
+      "min_rounds": 3,
+      "timeout": 600
+    },
+    "pathe-4w": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "pathe",
+      "workers": 4,
+      "warmups": 1,
+      "rounds": 8,
+      "min_rounds": 3,
+      "timeout": 600
+    },
+    "tslog-2w": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "tslog",
+      "workers": 2,
+      "warmups": 1,
+      "rounds": 6,
+      "min_rounds": 3,
+      "timeout": 600
+    },
+    "tslog-4w": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "tslog",
+      "workers": 4,
+      "warmups": 1,
+      "rounds": 6,
+      "min_rounds": 3,
+      "timeout": 600
+    },
+    "std-env-2w": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "std-env",
+      "workers": 2,
+      "warmups": 1,
+      "rounds": 6,
+      "min_rounds": 3,
+      "timeout": 600
+    },
+    "es-toolkit-4w": {
+      "kind": "multi-project",
+      "profile": "pr",
+      "project": "es-toolkit-no-globalthis",
+      "workers": 4,
+      "warmups": 0,
+      "rounds": 3,
+      "min_rounds": 3,
+      "timeout": 1800
+    }
+  }
+}
