@@ -280,6 +280,28 @@ class PreciseSelection(unittest.TestCase):
             self.assertTrue(any('global' in reason.lower() and 'setup' in reason.lower()
                                 for reason in selection['reasons']), mutant)
 
+    def test_outside_test_mutants_run_only_the_files_that_evaluate_them(self):
+        config, source = 'load-scoped.config.ts', 'src/load-scoped.ts'
+        for execution in ('fresh', 'persistent'):
+            with self.subTest(execution=execution):
+                full = self.run_fixture(config, source, False, execution)
+                # Default granularity, so zygote precollect is in play where it exists:
+                # a template that already collected the file would miss these mutants.
+                selected = self.run_fixture(config, source, True, execution, granularity=None)
+                self.assert_equivalent(full, selected)
+                self.assertEqual(self.outcome_map(full), self.outcome_map(selected))
+                outside = [m for m in selected['mutants'] if m['location']['start']['line'] < 10]
+                self.assertTrue(outside)
+                for mutant in outside:
+                    selection = mutant['selection']
+                    self.assertEqual(mutant['outcome'], 'killed', mutant)
+                    self.assertEqual(selection['mode'], 'files', mutant)
+                    self.assertEqual([pathlib.Path(f).name for f in selection['files']],
+                                     ['load-scoped.test.ts'], mutant)
+                    self.assertEqual(selection['selectedTests'], 3, mutant)
+                    self.assertEqual(selection['totalTests'], 4, mutant)
+                    self.assertIn('outside-test-execution-files', selection['reasons'], mutant)
+
     def test_import_time_mutation_forces_full_suite_with_reason(self):
         report = self.run_fixture('import-init.config.ts', 'src/top-level.ts', True)
         full = self.run_fixture('import-init.config.ts', 'src/top-level.ts', False)

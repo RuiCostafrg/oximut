@@ -225,10 +225,10 @@ inherited module, so they keep the ordinary zygote path:
   invoked functions, functions passed as arguments, class field initializers,
   static blocks and computed keys are load time; unknown is load time. The rule
   is syntactic and cannot see a top-level call into a function declared elsewhere;
-- selection must be `files`. A mutant the baseline probes saw evaluated outside
-  any test (module load, collection, including through calls from other modules)
-  already selects the full suite, so a mutant on this path was never load-time
-  in the baseline;
+- selection must be `files`, without the reason `outside-test-execution-files`. A mutant
+  the baseline probes saw evaluated outside any test (module load, collection,
+  including through calls from other modules) selects the full suite or carries that
+  reason, so a mutant on this path was never load-time in the baseline;
 - test or setup files using `vi.mock`, `vi.hoisted`, fake timers, `vi.stubEnv`
   and similar load-time Vitest APIs keep the ordinary path.
 
