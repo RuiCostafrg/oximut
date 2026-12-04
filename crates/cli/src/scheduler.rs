@@ -2,7 +2,7 @@
 //! so detached grandchildren can never be mistaken for a sibling slot's work.
 use super::trace;
 use super::*;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -397,6 +397,50 @@ type Jobs = Vec<(usize, Request)>;
 fn split_unshared(jobs: Jobs) -> (Jobs, Jobs) {
     jobs.into_iter()
         .partition(|(_, job)| job.resident.is_some())
+}
+/// Orders lanes so that the ones one helper process serves run next to each other across the
+/// whole queue, not only inside one batch. With precollect a lane forks from the template of
+/// its selected test files, and the others from the general zygote. The controller retires a
+/// template when its lanes are done and the zygote when no lane needs it, so a file set that
+/// came back in a later batch would boot its helper again.
+///
+/// Per resident module set (a batch never mixes two): first the lanes of the general zygote,
+/// then one file set after another, the smaller ones first (those under the adapter's minimum
+/// for a template use the zygote too). The sort is stable: lanes of one set keep their order.
+fn group_by_helper(jobs: Jobs) -> Jobs {
+    let mut residents: HashMap<usize, usize> = HashMap::new();
+    let mut sets: HashMap<(usize, &[String]), (usize, usize)> = HashMap::new();
+    let keys: Vec<(usize, Option<&[String]>)> = jobs
+        .iter()
+        .map(|(_, job)| {
+            let set = job
+                .resident
+                .as_ref()
+                .map_or(0, |set| Arc::as_ptr(set) as usize);
+            let next = residents.len();
+            let resident = *residents.entry(set).or_insert(next);
+            let files = job
+                .selection
+                .as_ref()
+                .filter(|_| job.precollect == Some(true))
+                .map(|selection| selection.files.as_slice());
+            if let Some(files) = files {
+                let next = sets.len();
+                sets.entry((resident, files)).or_insert((0, next)).0 += 1;
+            }
+            (resident, files)
+        })
+        .collect();
+    let order: Vec<(usize, usize, usize)> = keys
+        .into_iter()
+        .map(|(resident, files)| {
+            let (lanes, first) = files.map_or((0, 0), |files| sets[&(resident, files)]);
+            (resident, lanes, first)
+        })
+        .collect();
+    let mut ordered: Vec<_> = order.into_iter().zip(jobs).collect();
+    ordered.sort_by_key(|(key, _)| *key);
+    ordered.into_iter().map(|(_, job)| job).collect()
 }
 /// Whether a job still fits the request limit once wrapped as a one-lane batch.
 // Leaves room for the batch's own, slightly longer, deadline field.
@@ -1117,6 +1161,11 @@ impl<'a> Scheduler<'a> {
                 }
                 self.budget.lanes_per_worker = 1;
             }
+            let jobs = if self.options.zygote_precollect {
+                group_by_helper(jobs)
+            } else {
+                jobs
+            };
             // Fixed at the first batch, so that later batches reuse the same lanes.
             let total = jobs.len();
             let mut width = None;
@@ -1793,6 +1842,39 @@ mod tests {
         ]);
         assert_eq!(lanes.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 2]);
         assert_eq!(unshared.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn lanes_one_helper_serves_run_next_to_each_other() {
+        let (one, two) = (Arc::new(vec![]), Arc::new(vec![]));
+        let job = |id: usize, resident: &Arc<Vec<Mutation>>, file: &str| {
+            let mut job = request();
+            job.resident = Some(resident.clone());
+            job.precollect = Some(!file.is_empty());
+            job.selection = serde_json::from_value(serde_json::json!({
+                "mode": "files", "files": [if file.is_empty() { "a" } else { file }],
+                "selectedTests": 1, "totalTests": 1, "reasons": []
+            }))
+            .unwrap();
+            (id, job)
+        };
+        let ordered = group_by_helper(vec![
+            job(0, &one, "a"),
+            job(1, &one, "b"),
+            job(2, &one, ""), // load-time: the general zygote
+            job(3, &one, "a"),
+            job(4, &one, "c"),
+            job(5, &one, "b"),
+            job(6, &one, "a"),
+            job(7, &two, "a"),
+            job(8, &two, ""),
+        ]);
+        // Per resident set: the zygote's lanes, then file sets by size (c: 1, b: 2, a: 3),
+        // each in its original order.
+        assert_eq!(
+            ordered.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            [2, 4, 1, 5, 0, 3, 6, 8, 7]
+        );
     }
 
     #[test]

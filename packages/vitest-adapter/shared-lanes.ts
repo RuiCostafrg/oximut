@@ -53,10 +53,6 @@ const sample = (event: string, fields: Record<string, unknown> = {}) => {
   trace.emit('controller', event, { ...fields, eluActive: active, eluIdle: idle });
 };
 const WARM_PROJECT = 'oximut-warm';
-// Resident templates kept after their last lane of a batch, for a following batch that needs
-// them. None on macOS: a template adds 75 to 95 MiB of summed resident memory there, node's own
-// code included, and keeping two saved no measurable time (docs/macos-performance.md).
-const IDLE_TEMPLATES = process.platform === 'darwin' ? 0 : 2;
 // How far ahead of the lane being taken a template is built, in lanes per slot.
 const LOOKAHEAD_LANES_PER_SLOT = 3;
 // A template is a process of its own: it boots Node and Vitest, collects the test
@@ -182,8 +178,6 @@ export class SharedLanes {
   private laneMutants = new Map<string, string>();
   // Template keys (JSON lists of test files) whose zygote exists or could not be built.
   private templates = new Map<string, boolean>();
-  // Templates no lane of the current batch needs any more that are still resident, oldest first.
-  private idleTemplates: string[] = [];
   // How many batches have needed each template key: a retirement that a later batch
   // overtook (the key was needed again while the lanes' exits drained) is cancelled.
   private templateUses = new Map<string, number>();
@@ -713,6 +707,9 @@ export class SharedLanes {
       return (key === undefined ? undefined : first.get(key)) ?? position;
     };
     const order = jobs.map((_, position) => position).sort((a, b) => rank(a) - rank(b) || a - b);
+    // The scheduler runs the lanes of one file set next to each other across batches, so only
+    // the set the batch ends on can continue into the next one: its template stays.
+    const carried = keys[order[order.length - 1]];
     // A template is built when the slots come within `LOOKAHEAD_LANES_PER_SLOT * slots` lanes of
     // the first lane that needs it, not at once: builds are faster than the lanes of a large group,
     // so building everything first leaves every template resident at the same time.
@@ -781,7 +778,7 @@ export class SharedLanes {
               active,
               tainted,
             );
-            this.finishTemplateLane(keys[position], remaining);
+            this.finishTemplateLane(keys[position], remaining, carried);
           } catch (error) {
             // Whatever went wrong, this lane's result is unknown and the slot
             // cannot be trusted; the others finish what they have started.
@@ -1145,42 +1142,43 @@ export class SharedLanes {
   }
 
   private dropTemplates() {
-    this.idleTemplates = [];
     this.templates.clear();
     this.templatePool?.dropTemplates();
   }
 
   /**
    * A lane that forked from template `key` has finished. A template is a live process
-   * (tens of MiB), and the lanes of a batch are known up front: once the last one that
-   * needs it is done, nothing will ever fork from it again in this batch, so it is
-   * retired instead of staying resident until the batch ends. The most recent few stay
-   * (`IDLE_TEMPLATES`) for a following batch that selects the same test files.
+   * (70 to 95 MiB of summed resident memory), and the lanes of a batch are known up front:
+   * once the last one that needs it is done, nothing will fork from it again in this batch,
+   * so it is retired, unless a following batch can continue with it (`carried`).
    */
-  private finishTemplateLane(key: string | undefined, remaining: Map<string, number>) {
+  private finishTemplateLane(
+    key: string | undefined,
+    remaining: Map<string, number>,
+    carried: string | undefined,
+  ) {
     if (!key) return;
     const left = (remaining.get(key) ?? 1) - 1;
     remaining.set(key, left);
-    if (left > 0 || this.templates.get(key) !== true) return;
-    this.idleTemplates.push(key);
-    while (this.idleTemplates.length > IDLE_TEMPLATES)
-      this.retireTemplate(this.idleTemplates.shift()!);
+    if (left > 0 || key === carried || this.templates.get(key) !== true) return;
+    const uses = this.templateUses.get(key);
+    this.retire(async () => {
+      // A batch that began meanwhile needs it again.
+      if (this.templateUses.get(key) !== uses) return;
+      this.templates.delete(key);
+      await this.templatePool?.dropTemplate(key);
+      trace?.emit('controller', 'template_retired', { key });
+    });
   }
 
   /**
-   * Kill a template's zygote once every lane forked from it has exited and been reaped
-   * (a lane killed at its result is still in the zygote's child table until then, and
-   * killing the zygote earlier would abandon it).
+   * Kill a helper once every lane forked from it has exited and been reaped (a lane killed
+   * at its result is still in the helper's child table until then, and killing the helper
+   * earlier would abandon it).
    */
-  private retireTemplate(key: string) {
-    const uses = this.templateUses.get(key);
+  private retire(kill: () => Promise<void> | void) {
     const retired = this.drainExits()
-      .then(async () => {
-        if (this.templateUses.get(key) !== uses) return;
-        this.templates.delete(key);
-        await this.templatePool?.dropTemplate(key);
-        trace?.emit('controller', 'template_retired', { key });
-      })
+      .then(kill)
       .catch(() => {});
     this.retirements.add(retired);
     void retired.then(() => this.retirements.delete(retired));
@@ -1188,8 +1186,6 @@ export class SharedLanes {
 
   /** Drop every template whose key is not in `keep`, killing its zygote. */
   private dropTemplatesExcept(keep: Set<string>) {
-    // A template this batch needs again is not idle any more.
-    this.idleTemplates = this.idleTemplates.filter((key) => !keep.has(key));
     for (const key of [...this.templates.keys()]) {
       if (keep.has(key)) continue;
       this.templates.delete(key);

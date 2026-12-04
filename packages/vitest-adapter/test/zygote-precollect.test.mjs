@@ -712,9 +712,9 @@ zygoteTest(
   { timeout: 240000 },
   async (t) => {
     // Three template keys and one slot: the first batch walks through the templates in order, and
-    // each is needed only until its own lanes have finished. At most the two most recent stay
-    // resident for a following batch, so the oldest is retired when the third finishes and the
-    // second batch, which selects the first file again, has to build that template anew.
+    // each is needed only until its own lanes have finished. Only the last one stays resident for
+    // a following batch, so the second batch, which selects the first file again, has to build
+    // that template anew.
     const result = await scenario(
       t,
       [
