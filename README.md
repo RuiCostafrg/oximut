@@ -53,23 +53,26 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 ## Performance
 
 Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.1, on hosted GitHub
-runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 is better). Targets: wall
+runners, 2026-12-03, `main` at `96afdef`. Stryker runs in the matched scope: limited to the operators
+that match Oximut's families, which excludes its `CallExpression` mutants. The tools still generate
+slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (below 1 is better). Targets: wall
 <= 0.50, CPU <= 0.80, memory <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
 `2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
 [evidence page](benchmarks/results/2026-12-03-three-platforms/README.md).
 
 ### Highlights
 
-- **CPU: 38–79% less than Stryker on every platform.** All 33 measured cells meet the 0.80x target
-  (0.21x–0.62x), on Linux x64, Linux arm64 and macOS arm64.
-- **Up to 4x faster on small and mid-size suites:** hookable 0.25x and ufo 0.33x of Stryker's wall time on
-  Linux, colord-scale 0.33x with identical outcomes for all 206 mutants.
-- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x on es-toolkit.
+- **Much less CPU work on every platform:** Oximut needs 0.21x–0.62x of Stryker's CPU time for the same
+  mutation run (Stryker uses 1.6x–4.8x more CPU). All 33 measured cells meet the 0.80x target, on Linux x64,
+  Linux arm64 and macOS arm64.
+- **Up to 4x faster (wall-clock time) on small and mid-size suites:** Oximut finishes in 0.25x (hookable)
+  and 0.33x (ufo) of Stryker's time on Linux, and colord-scale in 0.33x with identical outcomes for all 206 mutants.
+- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x (es-toolkit-no-globalthis, Linux arm64, 4 workers).
 - **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
   macOS (0.42x–0.75x); summed RSS, which counts shared pages once per process, misses 0.80x on most small
   suites and on every measured macOS cell.
 
-Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
+All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/wall-dark.svg">
@@ -195,7 +198,7 @@ the command is unchanged. macOS on Intel and Windows are not supported. See the
 
 Use Linux, Node **26.3.1**, npm **11.16.0**, Python **3.13**, and Rust **1.96.0**.
 Oxc is pinned to **0.152.0**, compatible with the pinned Rust toolchain. The
-JavaScript lockfile pins Vitest/coverage-v8 **5.1.1** and Stryker **10.1.1**.
+JavaScript lockfile pins Vitest/coverage-v8 **5.1.2** and Stryker **10.1.1**.
 Historical M0/M2 benchmark results used Vitest **4.1.10**; this migration
 does not update recorded measurements. See the [Vitest 5 audit](docs/vitest-5-audit.md).
 
