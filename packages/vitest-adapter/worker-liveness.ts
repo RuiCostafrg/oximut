@@ -1,5 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Why a job timed out, as far as the adapter can tell: `test-timeout` is Vitest's own
@@ -36,10 +39,42 @@ export function sampleWindowMs(deadlineMs: number): number {
 }
 
 /**
- * Linux reads `/proc`; macOS has none, so it asks `ps` (a short synchronous child
- * process per reading, which is why Linux keeps its direct reads). Exported for tests.
+ * Linux reads `/proc`. macOS has none: it asks libproc through the zygote addon, and
+ * only without a built addon asks `ps`. Exported for tests.
  */
 export const HAS_PROCFS = process.platform === 'linux';
+
+interface LibprocReader {
+  cpuTicks(pid: number): number | null;
+  /** Undefined when the list could not be read whole. */
+  childPids(pid: number): number[] | undefined;
+}
+
+let libprocReader: LibprocReader | null | undefined;
+
+/**
+ * The addon's libproc readers (macOS builds only). A lane's CPU time is read several
+ * times per mutant on the controller's event loop, which every lane shares: a
+ * synchronous `ps` there costs milliseconds each time and stalls all of them.
+ */
+function libproc(): LibprocReader | undefined {
+  if (libprocReader === undefined) {
+    libprocReader = null;
+    if (process.platform === 'darwin') {
+      try {
+        const addon = createRequire(import.meta.url)(
+          resolve(
+            process.env.OXIMUT_ZYGOTE_ADDON ||
+              resolve(dirname(fileURLToPath(import.meta.url)), 'native/build/zygote-fork.node'),
+          ),
+        ) as Partial<LibprocReader>;
+        if (typeof addon.cpuTicks === 'function' && typeof addon.childPids === 'function')
+          libprocReader = addon as LibprocReader;
+      } catch {}
+    }
+  }
+  return libprocReader ?? undefined;
+}
 
 /** `ps` output of one command, or undefined when it cannot run or the process is gone. */
 function ps(args: string[]): string | undefined {
@@ -66,6 +101,8 @@ export function parsePsTime(text: string): number | undefined {
 export function cpuTicks(pid: number | undefined): number | undefined {
   if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0) return undefined;
   if (!HAS_PROCFS) {
+    const reader = libproc();
+    if (reader) return reader.cpuTicks(pid) ?? undefined;
     const text = ps(['-o', 'time=', '-p', String(pid)]);
     return text === undefined ? undefined : parsePsTime(text);
   }
@@ -134,11 +171,12 @@ function parentMap(): Map<number, number[]> {
 }
 
 /**
- * Direct children of a process from the kernel's per-task lists (cheap), or
- * undefined when the kernel does not keep them (CONFIG_PROC_CHILDREN is optional).
+ * Direct children of a process from the kernel's per-task lists (Linux) or libproc
+ * (macOS), both cheap, or undefined when neither is available (CONFIG_PROC_CHILDREN
+ * is optional; the addon may not be built).
  */
 function listedChildren(pid: number): number[] | undefined {
-  if (!HAS_PROCFS) return undefined;
+  if (!HAS_PROCFS) return libproc()?.childPids(pid);
   const children: number[] = [];
   try {
     for (const task of readdirSync(`/proc/${pid}/task`))

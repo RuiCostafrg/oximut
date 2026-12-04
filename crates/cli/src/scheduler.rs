@@ -1116,6 +1116,9 @@ impl<'a> Scheduler<'a> {
             // Fixed at the first batch, so that later batches reuse the same lanes.
             let total = jobs.len();
             let mut width = None;
+            // Whether the previous batch was admitted at the full width, even one
+            // that was then cut short: for `controller_holds_width`.
+            let mut width_admitted = false;
             let mut pending: VecDeque<_> = jobs.into();
             let mut sizes = RequestSizes::default();
             let mut failed_batches = 0u32;
@@ -1150,7 +1153,23 @@ impl<'a> Scheduler<'a> {
                 // Rolling needs all `width` lanes' worth of admission headroom;
                 // under memory pressure the batch is smaller than the width and
                 // runs without a barrier-free refill, as ever.
-                let rolling = self.options.rolling_lanes && limit >= width;
+                //
+                // macOS, except while the controller admitted at that width is still
+                // alive: a lane's price includes a share of the controller and its
+                // templates, which are already resident, so asking for it again
+                // counts that memory twice. A smaller batch frees none of it and
+                // only runs fewer lane forks. On a 7 GiB Apple Silicon runner this
+                // turned the last 70% of a 4,283-mutant run into one-lane batches,
+                // each resending the resident modules, and it ran 3 times as long.
+                // Dispatch still refuses a batch when not even one job fits, and
+                // sampling still stops a run that exceeds its budget.
+                let controller_holds_width = cfg!(target_os = "macos")
+                    && width_admitted
+                    && self.lanes_ran
+                    && self.slots.iter().any(Option::is_some);
+                let rolling =
+                    self.options.rolling_lanes && (limit >= width || controller_holds_width);
+                width_admitted = rolling;
                 let capacity_lanes = if rolling {
                     width * ROLLING_MAX_ROUNDS
                 } else {
@@ -2082,6 +2101,84 @@ mod tests {
         assert!(scheduler.spares.is_empty());
         let spare = scheduler.slots[1].as_ref().expect("queued spare started");
         assert_eq!(spare.busy.as_ref().unwrap().0, WARM_JOB);
+    }
+
+    fn unfinished_result() -> MutantResult {
+        let position = serde_json::json!({ "offset": 0, "line": 1, "column": 1 });
+        serde_json::from_value(serde_json::json!({
+            "id": "m", "file": "f", "operator": "o", "original": "", "replacement": "",
+            "location": { "start": position, "end": position }, "outcome": "survived",
+            "tests": { "passed": 0, "failed": 0, "skipped": 0 }, "errors": [],
+            "provenance": { "source": "executed", "reason": "test" }
+        }))
+        .unwrap()
+    }
+
+    /// Set by the fake controller once its first batch arrived.
+    static FIRST_BATCH_SEEN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+    /// Ample memory for the first admission; afterwards room for one more job,
+    /// not for two lanes on top of the controller that already holds them.
+    fn tight_after_the_first_batch() -> Option<u64> {
+        let seen = FIRST_BATCH_SEEN.get().is_some_and(|path| path.exists());
+        Some(if seen { 3 << 29 } else { 100 << 30 })
+    }
+
+    /// The lane count of every batch of a 70-mutant run under that memory.
+    fn batch_sizes_when_memory_tightens() -> Vec<usize> {
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("batches");
+        FIRST_BATCH_SEEN.set(log.clone()).unwrap();
+        let options = options();
+        assert!(options.shared_controller && options.rolling_lanes);
+        let mut scheduler = Scheduler::new(&options).unwrap();
+        // 1 GiB measured per lane, priced at 1.25 GiB.
+        scheduler
+            .budget
+            .simulate_host(tight_after_the_first_batch, 100 << 30, 1 << 30);
+        let mut request = request();
+        request.kind = "mutant".into();
+        request.resident = Some(Arc::new(vec![]));
+        let mut template: serde_json::Value = serde_json::from_slice(&passed(&request)).unwrap();
+        template["resident"] = 0.into();
+        let template = template.to_string();
+        // A batch's own response carries no result, only its lanes'.
+        // Answers every batch with one passed result per lane.
+        let script = "while (m:=recv()) is not None and m[0]!=b'S':\n q=json.loads(m[1]); lanes=q.get('lanes') or []\n open(args[0],'a').write(f'{len(lanes)}\\n')\n a=json.loads(args[1]); a.update({k:q[k] for k in ('runId','jobId','generation')}); a.update(outcome='skipped', tests={'passed':0,'failed':0,'skipped':0})\n a['lanes']=[dict(json.loads(args[1]),jobId=l['jobId'],generation=l['generation']) for l in lanes]\n send(b'A',json.dumps(a).encode())";
+        scheduler.slots = vec![
+            Some(worker(script, &[log.to_str().unwrap(), &template])),
+            None,
+        ];
+        let jobs: Vec<_> = (0..70).map(|index| (index, request.clone())).collect();
+        let mut results: Vec<MutantResult> = (0..70).map(|_| unfinished_result()).collect();
+        scheduler.run_jobs(jobs, &mut results);
+        assert!(
+            results.iter().all(|r| r.errors.is_empty()),
+            "{:?} {:?}",
+            results
+                .iter()
+                .find(|r| !r.errors.is_empty())
+                .map(|r| &r.errors),
+            scheduler.diagnostics
+        );
+        fs::read_to_string(log)
+            .unwrap()
+            .lines()
+            .map(|line| line.parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_live_rolling_controller_keeps_its_width_on_macos_when_memory_is_tight() {
+        let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let expected = if cfg!(target_os = "macos") {
+            // Its two lanes were admitted when it started.
+            vec![64, 6]
+        } else {
+            // Unchanged elsewhere: one lane per batch while memory is short.
+            std::iter::once(64).chain([1; 6]).collect()
+        };
+        assert_eq!(batch_sizes_when_memory_tightens(), expected);
     }
 
     #[test]
