@@ -53,7 +53,9 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 ## Performance
 
 Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.1, on hosted GitHub
-runners, 2026-12-03, `main` at `96afdef`. Ratios are Oximut / Stryker (below 1 is better). Targets: wall
+runners, 2026-12-03, `main` at `96afdef`. Stryker runs in the matched scope: limited to the operators
+that match Oximut's families, which excludes its `CallExpression` mutants. The tools still generate
+slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (below 1 is better). Targets: wall
 <= 0.50, CPU <= 0.80, memory <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
 `2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
 [evidence page](benchmarks/results/2026-12-03-three-platforms/README.md).
