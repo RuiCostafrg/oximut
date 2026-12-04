@@ -276,6 +276,10 @@ impl Worker {
             }
         }
         self.pending.drain(..written);
+        if cfg!(target_os = "macos") && self.pending.is_empty() {
+            // A sent frame can be megabytes: free it now, for memory::release_freed to return.
+            self.pending = Vec::new();
+        }
         Ok(())
     }
     /// Reads what the worker has sent, at most one frame ahead, and returns
@@ -1226,6 +1230,8 @@ impl<'a> Scheduler<'a> {
                     }
                     return;
                 }
+                // The batch's encoded frames are gone; the run holds the workers' memory now.
+                crate::memory::release_freed();
                 let responses = response.lanes;
                 let mut timed_out = vec![];
                 let mut missing = vec![];
@@ -1491,6 +1497,11 @@ fn serve(mut channel: UnixStream, options: &Options) -> Result<(), String> {
         channel
             .write_all(&frame(RESPONSE, &bytes))
             .map_err(|e| e.to_string())?;
+        // Only a lane batch leaves tens of MiB behind; a single job's frames are small and many.
+        if tag == RUN_LANES {
+            drop((request, payload, response, bytes));
+            crate::memory::release_freed();
+        }
     }
 }
 

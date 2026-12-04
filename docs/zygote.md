@@ -15,9 +15,20 @@ templates and rolling lanes are on by default there too, with the same opt-outs.
 The two Linux-specific repairs in `zygote-fork.c` (re-enabling V8's
 `MADV_DONTFORK` heap mappings, and re-initialising the glibc condition variable
 that idle V8 worker threads sleep on) are compiled out on macOS, which has neither
-`/proc` nor that glibc layout: `fork()` is followed only by `uv_loop_fork`, and the
-tests below pass without them. For the same reason the Linux check that no V8 worker
+`/proc` nor that glibc layout: `fork()` is followed only by `uv_loop_fork` (and the
+code range below), and the tests below pass without them. For the same reason the Linux check that no V8 worker
 thread is mid-task (`fork` returning `-2`) does not exist there.
+
+One macOS-specific change makes `fork()` cheap there. V8 keeps compiled code in a
+`MAP_JIT` code range (256 MiB on Apple Silicon, almost all of it untouched), and XNU
+does not copy-on-write `MAP_JIT` memory: `fork()` walks the whole range, which cost 4
+to 9 ms per fork of a Vitest process on a `macos-15` runner, against under 1 ms on
+Linux. The addon therefore leaves the range out of the child
+(`minherit(VM_INHERIT_NONE)`) and the child, before any JavaScript runs, maps a new
+`MAP_JIT` region at the same address and copies in the pages that hold code, which the
+parent saved first. The parent waits for the child to confirm; anything unexpected (a
+region of another shape, more code than 32 MiB, an address that is taken) falls back
+to a plain `fork()`. `OXIMUT_JIT_FORK=0` turns it off.
 
 Evidence: the zygote, precollect and rolling-lane adapter tests and the M1-M5
 acceptance suite run against the macOS addon on a `macos-15` arm64 runner in CI.
@@ -245,8 +256,8 @@ and the timeline trace has a `template_ineligible` event with the details.
 Known deviations: a test file's top-level code runs once in the template and
 again in the child. A template (one per selected file set) is a live process, tens
 of MiB, so a rolling batch retires each one as soon as the last lane that needs it
-has finished and its exit has been reaped; the two most recent stay for a following
-batch that selects the same files. The diagnostics report how many mutants were
+has finished and its exit has been reaped; on Linux the two most recent stay for a following
+batch that selects the same files, on macOS none do. The diagnostics report how many mutants were
 eligible.
 
 ## Memory

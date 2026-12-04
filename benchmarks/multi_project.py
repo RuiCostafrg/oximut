@@ -357,7 +357,7 @@ def machine_record():
 # --- one measured run ----------------------------------------------------------------------
 
 RUN_METRICS = ('wall_seconds', 'cpu_seconds', 'peak_aggregate_rss_bytes', 'peak_aggregate_pss_bytes',
-               'peak_process_count', 'cpu_orphaned_seconds', 'orphaned_process_count', 'harness_cpu_seconds')
+               'peak_aggregate_footprint_bytes', 'peak_process_count', 'cpu_orphaned_seconds', 'orphaned_process_count', 'harness_cpu_seconds')
 
 
 def save_memory_profile(row, directory, label):

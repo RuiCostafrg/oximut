@@ -20,10 +20,11 @@ sys.path.insert(0, str(HERE))
 import targets  # noqa: E402
 
 # rss is the summed RSS (a page shared by forks counts once per process); pss divides every shared page
-# among the processes that map it, so it is the memory the machine actually holds. Both come from the
-# same sampler for both tools.
+# among the processes that map it, so it is the memory the machine actually holds. footprint (macOS only)
+# is the summed phys_footprint, which leaves out the clean file-backed pages processes share; it is
+# reported beside summed RSS and is not the memory target. All come from the same sampler for both tools.
 METRICS = {'wall': 'wall_seconds', 'cpu': 'cpu_seconds', 'rss': 'peak_aggregate_rss_bytes',
-           'pss': 'peak_aggregate_pss_bytes'}
+           'pss': 'peak_aggregate_pss_bytes', 'footprint': 'peak_aggregate_footprint_bytes'}
 KIND_ORDER = ('startup', 'large')
 KIND_TITLES = {
     'startup': 'Start-up dominated: small scopes (parity corpus)',
@@ -104,6 +105,8 @@ def summarize_cell(cell):
             'rss_bytes': median(run['peak_aggregate_rss_bytes'] for run in runs),
             'pss_bytes': (median(run['peak_aggregate_pss_bytes'] for run in runs)
                           if all(run.get('peak_aggregate_pss_bytes') for run in runs) else None),
+            'footprint_bytes': (median(run['peak_aggregate_footprint_bytes'] for run in runs)
+                                if all(run.get('peak_aggregate_footprint_bytes') for run in runs) else None),
             'orphaned_cpu_share': median(run['cpu_orphaned_seconds'] / run['cpu_seconds'] for run in runs
                                          if run.get('cpu_orphaned_seconds') is not None and run['cpu_seconds']),
             'orphaned_processes': max((run['orphaned_process_count'] for run in runs
@@ -181,9 +184,9 @@ def seconds(value):
 def table_row(summary):
     head = [summary['project'], str(summary['workers']), summary['cpu_model']]
     if summary['status'] == 'skipped':
-        return head + ['skipped: oversubscribed'] + [''] * 9 + [summary['error']]
+        return head + ['skipped: oversubscribed'] + [''] * 10 + [summary['error']]
     if summary['status'] != 'ok':
-        return head + ['**failed**'] + [''] * 9 + [str(summary['error'])]
+        return head + ['**failed**'] + [''] * 10 + [str(summary['error'])]
     oximut, stryker, ratios = summary['oximut'], summary['stryker'], summary['ratios']
     return head + [
         f"{oximut['mutants']} / {stryker['mutants']}",
@@ -192,6 +195,7 @@ def table_row(summary):
         fmt_ratio(ratios['cpu']) if 'cpu' in ratios else 'n/a',
         fmt_ratio(ratios['rss']) if 'rss' in ratios else 'n/a',
         fmt_ratio(ratios['pss']) if 'pss' in ratios else 'n/a',
+        fmt_ratio(ratios['footprint']) if 'footprint' in ratios else 'n/a',
         f"`{oximut['outcome_sha256'][:12]}`",
         count_text(oximut['counts']), count_text(stryker['counts']),
         '; '.join(summary['flags']) or '-',
@@ -200,6 +204,7 @@ def table_row(summary):
 
 HEADER = ['Project', 'Workers', 'CPU', 'Mutants Oximut / Stryker', 'Oximut wall s', 'Stryker wall s',
           'Wall ratio [95% CI]', 'CPU ratio [95% CI]', 'RSS ratio [95% CI]', 'Pss ratio [95% CI]',
+          'Footprint ratio [95% CI]',
           'Oximut outcome sha',
           'Oximut K/S/NC', 'Stryker K/S/NC', 'Flags']
 
@@ -283,8 +288,10 @@ def render_markdown(summaries):
     if platforms:
         out += [f"Platform: {', '.join(platforms)}.", '']
     if any(summary.get('system') == 'Darwin' for summary in summaries):
-        out += ['On macOS memory is summed RSS only (there is no Pss): a page shared by forks counts once per '
-                'process, so these memory ratios must not be compared with Linux Pss ratios. CPU is the `wait4` '
+        out += ['On macOS the memory target is summed RSS (there is no Pss): a page shared by forks counts once per '
+                'process, so these memory ratios must not be compared with Linux Pss ratios. The footprint ratio '
+                '(summed phys_footprint, which leaves out shared clean file-backed pages) is an additional '
+                'figure, not the memory target. CPU is the `wait4` '
                 'rusage of the root process and the descendants reaped within its tree; CPU of orphaned processes '
                 'is not counted.', '']
     for kind in KIND_ORDER:

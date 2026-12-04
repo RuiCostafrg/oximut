@@ -3,7 +3,13 @@
 macOS has no /proc and no proportional set size. Memory is the summed resident size
 (`pti_resident_size`, what `ps -o rss=` prints) of every live process of the tree, so a page
 that forked processes share is counted once per process. It is an RSS figure and is never
-comparable with a Linux Pss figure. libproc is called directly, as crates/cli/src/processes.rs
+comparable with a Linux Pss figure.
+
+The summed `phys_footprint` (`proc_pid_rusage`, what Activity Monitor shows as Memory) is
+sampled beside it: a process's dirty and compressed anonymous memory, its IOKit and
+non-volatile purgeable memory and its page tables, without the clean file-backed pages it
+shares, such as the node binary's code. It is reported as an additional
+figure and is not the metric of the memory target. libproc is called directly, as crates/cli/src/processes.rs
 does, because spawning `ps` every sample would load the few cores of a hosted macOS runner.
 """
 from __future__ import annotations
@@ -14,6 +20,7 @@ import os
 
 PROC_PIDTBSDINFO = 3
 PROC_PIDTASKINFO = 4
+RUSAGE_INFO_V2 = 2
 SZOMB = 5
 # libproc answers this for a process that is gone: there is nothing of ours to charge.
 # EPERM is different: a tracked process we may not read is an accounting error, not a
@@ -49,6 +56,16 @@ class TaskInfo(ctypes.Structure):
     ]
 
 
+class RusageInfoV2(ctypes.Structure):
+    """struct rusage_info_v2 (sys/resource.h), 160 bytes."""
+    _fields_ = [('ri_uuid', ctypes.c_uint8 * 16), *[(name, ctypes.c_uint64) for name in (
+        'ri_user_time', 'ri_system_time', 'ri_pkg_idle_wkups', 'ri_interrupt_wkups', 'ri_pageins',
+        'ri_wired_size', 'ri_resident_size', 'ri_phys_footprint', 'ri_proc_start_abstime',
+        'ri_proc_exit_abstime', 'ri_child_user_time', 'ri_child_system_time', 'ri_child_pkg_idle_wkups',
+        'ri_child_interrupt_wkups', 'ri_child_pageins', 'ri_child_elapsed_abstime',
+        'ri_diskio_bytesread', 'ri_diskio_byteswritten')]]
+
+
 _libproc = None
 
 
@@ -61,6 +78,8 @@ def libproc():
         library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
                                          ctypes.c_void_p, ctypes.c_int]
         library.proc_pidinfo.restype = ctypes.c_int
+        library.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        library.proc_pid_rusage.restype = ctypes.c_int
         _libproc = library
     return _libproc
 
@@ -77,6 +96,18 @@ def pid_info(pid: int, flavor: int, structure):
     if got <= 0 and code in GONE:
         return None
     raise OSError(code, f'proc_pidinfo({pid}, {flavor}) returned {got} of {size} bytes')
+
+
+def physical_footprint(pid: int) -> int | None:
+    """`ri_phys_footprint` in bytes, or None when it cannot be read.
+
+    Never an error: the footprint is an additional figure and must not invalidate a run whose
+    summed RSS was measured (libproc refuses processes such as the setuid `ps`).
+    """
+    info = RusageInfoV2()
+    if libproc().proc_pid_rusage(pid, RUSAGE_INFO_V2, ctypes.byref(info)) == 0:
+        return info.ri_phys_footprint
+    return None
 
 
 def stat_of(info: BsdInfo) -> dict:
@@ -117,12 +148,19 @@ def process_snapshot() -> dict[int, dict]:
     return result
 
 
-def aggregate_resident(tree: dict[int, dict], details: list | None = None) -> tuple[int, list[str]]:
-    """Summed resident bytes of the tree's live processes, with the identity checked after each read."""
+def aggregate_resident(tree: dict[int, dict], details: list | None = None,
+                       extras: dict | None = None) -> tuple[int, list[str]]:
+    """Summed resident bytes of the tree's live processes, with the identity checked after each read.
+
+    `extras['footprint_bytes']` receives the summed physical footprint of the same processes, or
+    None when a live one has no reading.
+    """
     total, errors = 0, []
+    footprint, footprint_complete = 0, True
     for pid, expected in tree.items():
         try:
             info = pid_info(pid, PROC_PIDTASKINFO, TaskInfo)
+            physical = physical_footprint(pid) if extras is not None else None
             current = process_stat(pid)
         except OSError as error:
             errors.append(f'{pid}: RSS unavailable: {error}')
@@ -131,9 +169,16 @@ def aggregate_resident(tree: dict[int, dict], details: list | None = None) -> tu
                 or current['state'] == 'Z'):
             continue
         total += info.pti_resident_size
+        if physical is None:
+            footprint_complete = False
+        else:
+            footprint += physical
         if details is not None:
             details.append({'pid': pid, 'ppid': current['ppid'], 'starttime': current['starttime'],
-                            'rss_bytes': info.pti_resident_size, 'comm': current['comm']})
+                            'rss_bytes': info.pti_resident_size, 'comm': current['comm'],
+                            **({} if physical is None else {'footprint_bytes': physical})})
+    if extras is not None:
+        extras['footprint_bytes'] = footprint if footprint_complete else None
     return total, errors
 
 

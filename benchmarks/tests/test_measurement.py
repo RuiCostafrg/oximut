@@ -116,6 +116,8 @@ class DarwinSamplingTests(unittest.TestCase):
         self.assertEqual(self.darwin.TaskInfo.pti_resident_size.offset, 8)
         self.assertEqual(self.darwin.BsdInfo.pbi_pgid.offset, 100)
         self.assertEqual(self.darwin.BsdInfo.pbi_start_tvsec.offset, 120)
+        self.assertEqual(ctypes.sizeof(self.darwin.RusageInfoV2), 160)
+        self.assertEqual(self.darwin.RusageInfoV2.ri_phys_footprint.offset, 72)
 
     def test_bsd_info_maps_to_the_fields_the_process_tree_uses(self):
         stat = self.darwin.stat_of(self.bsd())
@@ -141,6 +143,18 @@ class DarwinSamplingTests(unittest.TestCase):
             self.assertEqual(self.darwin.aggregate_resident(tree, details), (4000, []))
         self.assertEqual([(entry['pid'], entry['rss_bytes']) for entry in details],
                          [(1, 1000), (5, 3000)])
+
+    def test_a_missing_footprint_drops_the_sample_footprint_not_the_run(self):
+        stats = {1: {'starttime': 10, 'state': 'R', 'ppid': 0, 'comm': 'node'},
+                 2: {'starttime': 20, 'state': 'R', 'ppid': 1, 'comm': 'ps'}}
+        tree = {1: {'starttime': 10}, 2: {'starttime': 20}}
+        extras = {}
+        with mock.patch.object(self.darwin, 'pid_info',
+                               side_effect=lambda pid, flavor, structure: structure(pti_resident_size=pid * 100)), \
+             mock.patch.object(self.darwin, 'process_stat', side_effect=stats.get), \
+             mock.patch.object(self.darwin, 'physical_footprint', side_effect=lambda pid: None if pid == 2 else 7):
+            self.assertEqual(self.darwin.aggregate_resident(tree, None, extras), (300, []))
+        self.assertIsNone(extras['footprint_bytes'])
 
     def test_an_unreadable_live_process_is_an_accounting_error(self):
         for error in (OSError(5, 'broken'), OSError(errno.EPERM, 'not permitted')):
@@ -257,6 +271,10 @@ class CommandTests(unittest.TestCase):
         self.assertGreater(result['peak_aggregate_rss_bytes'], 0)
         self.assertEqual(result['memory_method'], runner.MEMORY_METHOD)
         self.assertEqual(result['peak_aggregate_pss_bytes'] is None, runner.DARWIN)
+        if runner.DARWIN:
+            self.assertGreater(result['peak_aggregate_footprint_bytes'], 10_000_000)  # the child's bytearray
+        else:
+            self.assertIsNone(result['peak_aggregate_footprint_bytes'])
         self.assertEqual(result['memory_errors'], [])
         self.assertGreaterEqual(result['peak_process_count'], 2)
 
