@@ -9,7 +9,8 @@ on Linux, what changed, and what was tried and dropped.
 Multi-project benchmark, matched scope, 2 workers, ratios Oximut / Stryker (median, 95% interval),
 5 paired rounds. "Published" is the 2026-12-03 campaign of the three-platform page (Vitest 5.1.1);
 "`main` + #142" and "this change" ran on 2026-12-04 with Vitest 5.1.2, each cell on its own runner.
-[#142](https://github.com/RuiCostafrg/oximut/pull/142) is included in this change.
+[#142](https://github.com/RuiCostafrg/oximut/pull/142), now on `main`, was merged into this change before
+it was measured.
 
 | project | wall: published / `main`+#142 / this change | CPU: this change | summed RSS: published / `main`+#142 / this change | footprint: `main`+#142 / this change |
 |---|---|---|---|---|
@@ -30,8 +31,8 @@ Runs: [`main` + #142](https://github.com/RuiCostafrg/oximut/actions/runs/4726793
 * Most of the wall improvement over the published figures comes from #142. Ratios of separate
   campaigns carry runner variance, so the effect of each change is taken from paired runs on one
   runner, below.
-* `main` without #142 can no longer be measured on macOS: the harness now counts an unreadable
-  process as an accounting error, and `main` keeps starting `ps`, which is setuid root.
+* The code from before #142 can no longer be measured on macOS: the harness now counts an unreadable
+  process as an accounting error, and that code keeps starting `ps`, which is setuid root.
 
 ## Paired effect of each change
 
