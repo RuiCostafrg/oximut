@@ -24,6 +24,10 @@ static int nregions;
 static struct { uintptr_t addr; int region; } pages[MAX_PAGES];
 static int npages;
 static char *saved;
+#include <time.h>
+static double Now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static double tScan, tSave, tInherit, tFork;
+static int cached;
 
 #ifdef __APPLE__
 static void Scan(int print) {
@@ -53,8 +57,10 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
 #ifdef __APPLE__
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   npages = 0;
+  double t0 = Now();
   if (remap) {
-    Scan(remap == 2);
+    if (remap != 3 || !cached) { Scan(remap == 2); cached = 1; }
+    double t1 = Now(); tScan = t1 - t0; t0 = t1;
     for (int r = 0; r < nregions; r++) {
       size_t count = regions[r].size / page;
       char *vec = malloc(count);
@@ -67,14 +73,18 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
     if (npages == MAX_PAGES) { napi_throw_error(env, NULL, "too many resident JIT pages"); return NULL; }
     saved = malloc((size_t)npages * page + 1);
     for (int i = 0; i < npages; i++) memcpy(saved + (size_t)i * page, (void *)pages[i].addr, page);
+    { double t1 = Now(); tSave = t1 - t0; t0 = t1; }
     for (int r = 0; r < nregions; r++)
       if (minherit((void *)regions[r].start, regions[r].size, VM_INHERIT_NONE) != 0) { napi_throw_error(env, NULL, "minherit"); return NULL; }
     if (remap == 2) fprintf(stderr, "regions %d resident pages %d (%zu KiB)\n", nregions, npages, (size_t)npages * page >> 10);
   }
 #endif
+  { double t1 = Now(); tInherit = t1 - t0; t0 = t1; }
   pid_t pid = fork();
+  if (pid != 0) tFork = Now() - t0;
   if (pid == 0) {
 #ifdef __APPLE__
+    double c0 = Now();
     if (remap) {
       for (int r = 0; r < nregions; r++) {
         void *got = mmap((void *)regions[r].start, regions[r].size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
@@ -84,6 +94,7 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
       for (int i = 0; i < npages; i++) memcpy((void *)pages[i].addr, saved + (size_t)i * page, page);
       pthread_jit_write_protect_np(1);
       for (int i = 0; i < npages; i++) sys_icache_invalidate((void *)pages[i].addr, page);
+      if (remap == 2) fprintf(stderr, "child restore %.3f ms\n", Now() - c0);
     }
 #endif
     uv_loop_fork(uv_default_loop());
@@ -92,6 +103,11 @@ static napi_value Fork(napi_env env, napi_callback_info info) {
   if (remap && pid != 0) { free(saved); saved = NULL; }
 #endif
   napi_value out; napi_create_int32(env, pid, &out); return out;
+}
+static napi_value Times(napi_env env, napi_callback_info info) {
+  napi_value out; char buf[128];
+  snprintf(buf, sizeof buf, "%.3f %.3f %.3f %.3f", tScan, tSave, tInherit, tFork);
+  napi_create_string_utf8(env, buf, NAPI_AUTO_LENGTH, &out); return out;
 }
 static napi_value Wait(napi_env env, napi_callback_info info) {
   int status = 0; pid_t pid = waitpid(-1, &status, WNOHANG);
@@ -105,6 +121,7 @@ static napi_value ExitNow(napi_env env, napi_callback_info info) {
 NAPI_MODULE_INIT() {
   napi_property_descriptor props[] = {
     {"fork", NULL, Fork, NULL, NULL, NULL, napi_default_jsproperty, NULL},
+    {"times", NULL, Times, NULL, NULL, NULL, napi_default_jsproperty, NULL},
     {"wait", NULL, Wait, NULL, NULL, NULL, napi_default_jsproperty, NULL},
     {"exit", NULL, ExitNow, NULL, NULL, NULL, napi_default_jsproperty, NULL},
   };

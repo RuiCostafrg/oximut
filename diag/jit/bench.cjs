@@ -24,12 +24,12 @@ function childWork() {
   const re = /(a+)(b+)c/;
   for (let i = 0; i < 1000; i++) if (!re.test('aaabbbc')) addon.exit(5);
 }
-const forks = [], lives = [], statuses = {};
+const forks = [], lives = [], statuses = {}, times = [[], [], [], []];
 let left = 40;
 function step() {
   if (!left--) {
     const med = (v) => v.sort((a, b) => a - b)[v.length >> 1].toFixed(2);
-    console.log(JSON.stringify({ remap, forkMs: med(forks), childMs: med(lives), statuses }));
+    console.log(JSON.stringify({ remap, forkMs: med(forks), childMs: med(lives), scan: med(times[0]), save: med(times[1]), inherit: med(times[2]), fork: med(times[3]), statuses }));
     process.exit(0);
   }
   const a = now();
@@ -39,6 +39,7 @@ function step() {
     addon.exit(0);
   }
   forks.push(now() - a);
+  addon.times().split(' ').forEach((v, i) => times[i].push(Number(v)));
   const b = now();
   let status = 0;
   while (!(status = addon.wait())) {
