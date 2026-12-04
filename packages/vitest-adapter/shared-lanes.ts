@@ -148,6 +148,8 @@ export interface TemplatePool {
   templateReady(name: string): boolean;
   dropTemplate(name: string): Promise<void> | void;
   dropTemplates(): void;
+  /** Kill the general zygote if no worker is left in it; the next mutant that needs it starts one. */
+  dropZygotes(): Promise<void> | void;
 }
 
 /** Fresh-worker batch execution. No assignment survives pool drain. */
@@ -710,6 +712,20 @@ export class SharedLanes {
     // The scheduler runs the lanes of one file set next to each other across batches, so only
     // the set the batch ends on can continue into the next one: its template stays.
     const carried = keys[order[order.length - 1]];
+    // Lanes of this batch that fork from the general zygote and have not finished. When a batch
+    // ends on a template's lanes, the zygote's lanes are over and it goes too.
+    const general = new Set(
+      jobs
+        .map((_, position) => position)
+        .filter((position) => {
+          const key = keys[position];
+          return key === undefined || this.templates.get(key) === false;
+        }),
+    );
+    const retireZygote = () => {
+      if (precollect && general.size === 0 && carried !== undefined)
+        this.retire(() => this.templatePool?.dropZygotes());
+    };
     // A template is built when the slots come within `LOOKAHEAD_LANES_PER_SLOT * slots` lanes of
     // the first lane that needs it, not at once: builds are faster than the lanes of a large group,
     // so building everything first leaves every template resident at the same time.
@@ -778,7 +794,9 @@ export class SharedLanes {
               active,
               tainted,
             );
-            this.finishTemplateLane(keys[position], remaining, carried);
+            const key = keys[position];
+            this.finishTemplateLane(key, remaining, carried);
+            if (general.delete(position)) retireZygote();
           } catch (error) {
             // Whatever went wrong, this lane's result is unknown and the slot
             // cannot be trusted; the others finish what they have started.
@@ -797,6 +815,8 @@ export class SharedLanes {
       }
     };
     try {
+      // A batch with no lane for the zygote retires the one an earlier batch left.
+      retireZygote();
       await Promise.all(Array.from({ length: slots }, (_, index) => slot(index)));
       // Slots have stopped (all lanes taken, or a fatal error): no build waits for them any more.
       releaseBuilds(true);
