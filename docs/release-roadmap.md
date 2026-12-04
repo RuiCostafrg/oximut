@@ -29,9 +29,8 @@ prerequisites and limits.
 - **Verify process cleanup on macOS.** The M5 reaping assertion checks
   `/proc/<pid>`, so it does not exercise macOS cleanup. Add a macOS-equivalent
   check and record its result on the supported macOS release.
-- **Keep Vitest current.** Evaluate the Vitest 5.1.2 upgrade. The adapter
-  rejects any version other than the pinned 5.1.1, so the lifecycle and
-  acceptance checks must pass before the pin moves.
+- **Keep Vitest current.** `main` now pins Vitest 5.1.2; outcome parity matched
+  the 5.1.1 results on every corpus project. It ships in the next release.
 - **Investigate the macOS adapter hang.** A macOS adapter hang has not been
   reproduced. The adapter test run now has an explicit per-test timeout so a
   hanging test fails by name; find and fix the underlying cause.

@@ -78,7 +78,7 @@ The workflow gives each tool command 600 seconds on `colord` and 1200 seconds on
 ## Reproduce
 
 Install from the root lockfile before timing. Required versions are Node 26.3.1,
-Vitest 5.1.1, and Stryker core/vitest-runner 10.1.1. The runner checks them.
+Vitest 5.1.2, and Stryker core/vitest-runner 10.1.1. The runner checks them.
 Use a release Oximut binary and the adapter from the same candidate checkout.
 `--adapter` explicitly overrides the runner entrypoint; its parent package is
 hashed recursively. Without an override, provide `--adapter-source-dir` for the
@@ -215,7 +215,7 @@ the parent requested a build hold.
 by default. Build both binaries **before** invoking it. The baseline is pinned to
 `1a16520b7cf5e81aa3553af3deed3a0b8e69cd44` (main after #62, shared lane transforms; `--before-commit`
 overrides it). Revisions before the Vitest 5 upgrade can't be candidates: their adapter
-rejects Vitest 5 during initialization, and revisions before the 5.1.1 pin reject 5.1.1.
+rejects Vitest 5 during initialization, and revisions before the 5.1.2 pin reject 5.1.2.
 The candidate includes the change under evaluation; pass its full commit SHA. Both use the same
 family declaration (the default five-file scope has no Boolean literals), the same
 41 available source files and all 102 upstream tests. `--workload` selects the mutation scope
