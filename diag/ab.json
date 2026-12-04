@@ -1,10 +1,10 @@
 {
-  "DIAG_BASE_COMMIT": "f1fd9cc",
-  "DIAG_PROJECTS": "ufo tslog",
-  "DIAG_ROUNDS": "6",
+  "DIAG_BASE_COMMIT": "28b645d",
+  "DIAG_PROJECTS": "ufo pathe hookable tslog",
+  "DIAG_ROUNDS": "8",
   "DIAG_VARIANTS": {
-    "after": {},
-    "idle1": {"env": {"DIAG_IDLE_TEMPLATES": "1"}},
-    "idle0": {"env": {"DIAG_IDLE_TEMPLATES": "0"}}
+    "m142": {"binary": "DIAG_BASE_BINARY"},
+    "final": {},
+    "jitoff": {"env": {"OXIMUT_JIT_FORK": "0"}}
   }
 }
