@@ -289,10 +289,10 @@ impl Coverage {
     /// File granularity preserves every test in a hit file: later tests may observe
     /// state changed by an earlier test without executing the mutated expression
     /// themselves. Test granularity runs only the covering tests of each hit file
-    /// (hooks still run for them), as StrykerJS `perTest` does; a file that
-    /// has two tests of one full name (names are the filter), or whose tests all cover
-    /// the mutant, runs whole. Hits outside any test (module load, setup, `beforeAll`) select the
-    /// full suite at either granularity.
+    /// (hooks still run for them), as StrykerJS `perTest` does. Names are the filter,
+    /// so every test of a file that shares its full name with a covering test runs
+    /// too; a file whose tests would all run is run whole. Hits outside any test
+    /// (module load, setup, `beforeAll`) select the full suite at either granularity.
     pub fn select(&self, mutant_id: &str, granularity: Granularity) -> Selection {
         let mut selection = Selection {
             mode: "full".into(),
@@ -366,16 +366,24 @@ impl Coverage {
                 .or_default()
                 .push(index);
         }
-        // Only files that some test hits matter: their size, and for a partly hit file
-        // whether its full names are unique (they are what the adapter filters by).
+        // Only files that some test hits matter: their size, and how many of their tests
+        // bear a covering test's name.
         let mut tests_per_file: std::collections::HashMap<&String, u64> = Default::default();
-        let mut duplicated: std::collections::HashSet<&String> = Default::default();
-        let mut seen: std::collections::HashSet<(&String, &str)> = Default::default();
+        // The full names, which are what the adapter filters by, of each file's covering
+        // tests; every test of the file bearing one of them runs.
+        let names: std::collections::HashSet<(&String, &str)> = covering
+            .iter()
+            .map(|&index| {
+                let test = &self.tests[index];
+                (&test.file, test.name.as_str())
+            })
+            .collect();
+        let mut named_per_file: std::collections::HashMap<&String, u64> = Default::default();
         for test in &self.tests {
             if hit_per_file.contains_key(&test.file) {
                 *tests_per_file.entry(&test.file).or_default() += 1;
-                if !seen.insert((&test.file, test.name.as_str())) {
-                    duplicated.insert(&test.file);
+                if names.contains(&(&test.file, test.name.as_str())) {
+                    *named_per_file.entry(&test.file).or_default() += 1;
                 }
             }
         }
@@ -386,23 +394,20 @@ impl Coverage {
         }
         for (file, indices) in &hit_per_file {
             let total = tests_per_file[file];
-            let whole =
-                granularity == Granularity::File || too_many || indices.len() as u64 == total;
-            if whole {
+            let named = named_per_file[file];
+            if granularity == Granularity::File || too_many || named == total {
                 selection.selected_tests += total;
-            } else if duplicated.contains(file) {
-                selection.selected_tests += total;
-                selection
-                    .reasons
-                    .push(format!("whole-file: {file}: duplicate-test-names"));
             } else {
-                selection.selected_tests += indices.len() as u64;
-                selection.filtered_tests += total - indices.len() as u64;
+                selection.selected_tests += named;
+                selection.filtered_tests += total - named;
+                let mut listed = std::collections::HashSet::new();
                 selection.file_tests.insert(
                     (*file).clone(),
                     indices
                         .iter()
-                        .map(|&index| self.tests[index].name.clone())
+                        .map(|&index| self.tests[index].name.as_str())
+                        .filter(|&name| listed.insert(name))
+                        .map(str::to_string)
                         .collect(),
                 );
             }
@@ -1488,24 +1493,33 @@ mod tests {
     }
 
     #[test]
-    fn a_file_whose_tests_all_cover_the_mutant_runs_whole_and_duplicate_names_say_why() {
+    fn a_file_whose_tests_all_cover_the_mutant_runs_whole_and_duplicate_names_run_together() {
         let mut coverage = coverage();
         coverage.hits[0].tests = vec!["first".into(), "later".into(), "other".into()];
         let all = coverage.select("covered", Granularity::Test);
         assert!(all.file_tests.is_empty());
         assert_eq!((all.selected_tests, all.filtered_tests), (3, 0));
-        // `a` is partially hit but two of its tests share a full name, which is all the
-        // adapter can filter by: it runs whole, and the reason is kept.
+        // `a`'s two tests share a full name, which is all the adapter can filter by: the
+        // covering one brings the other, so the whole file runs.
         coverage.hits[0].tests = vec!["first".into(), "other".into()];
         coverage.tests[1].name = coverage.tests[0].name.clone();
         let selected = coverage.select("covered", Granularity::Test);
         assert!(selected.file_tests.is_empty());
         assert_eq!((selected.selected_tests, selected.filtered_tests), (3, 0));
-        assert!(
-            selected
-                .reasons
-                .contains(&"whole-file: /a.test.ts: duplicate-test-names".to_string())
+        // With a third test of its own name, only the shared name runs, both times.
+        coverage.tests.push(TestIdentity {
+            id: "more".into(),
+            file: "/a.test.ts".into(),
+            name: "another".into(),
+            duration_ms: None,
+        });
+        let named = coverage.select("covered", Granularity::Test);
+        assert_eq!((named.selected_tests, named.filtered_tests), (3, 1));
+        assert_eq!(
+            named.file_tests["/a.test.ts"],
+            [coverage.tests[0].name.clone()]
         );
+        assert_eq!(named.reasons, ["covering-tests-only"]);
     }
 
     #[test]
