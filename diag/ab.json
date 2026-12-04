@@ -1,12 +1,10 @@
 {
   "DIAG_BASE_COMMIT": "f1fd9cc",
   "DIAG_PROJECTS": "ufo tslog",
-  "DIAG_ROUNDS": "4",
+  "DIAG_ROUNDS": "6",
   "DIAG_VARIANTS": {
     "after": {},
-    "idle0": {"env": {"DIAG_IDLE_TEMPLATES": "0"}},
-    "idle0look1": {"env": {"DIAG_IDLE_TEMPLATES": "0", "DIAG_LOOKAHEAD": "1"}},
-    "minlanes24": {"env": {"OXIMUT_PRECOLLECT_MIN_LANES": "24"}},
-    "noprecollect": {"args": ["--no-zygote-precollect"]}
+    "idle1": {"env": {"DIAG_IDLE_TEMPLATES": "1"}},
+    "idle0": {"env": {"DIAG_IDLE_TEMPLATES": "0"}}
   }
 }
