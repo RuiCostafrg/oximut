@@ -28,6 +28,7 @@ import platform
 import re
 import shutil
 import statistics
+import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -311,26 +312,52 @@ def parse_stryker_log(text):
             'mutation_phase_seconds': mutation}
 
 
-def cpu_model():
-    """The runner's CPU model, as the kernel reports it."""
+def parse_cpu_model(text):
+    """The first CPU model named by /proc/cpuinfo or lscpu output, or None."""
+    for line in text.splitlines():
+        key, _, value = line.partition(':')
+        if key.strip() in ('model name', 'Model name', 'Hardware') and value.strip() not in ('', '-'):
+            return value.strip()
+    return None
+
+
+def command_output(command):
     try:
-        for line in Path('/proc/cpuinfo').read_text().splitlines():
-            key, _, value = line.partition(':')
-            if key.strip() in ('model name', 'Model name', 'Hardware') and value.strip():
-                return value.strip()
-    except OSError:
-        pass
-    return platform.processor() or platform.machine() or 'unknown'
+        return subprocess.check_output(command, text=True, stderr=subprocess.DEVNULL, timeout=10).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def cpu_model():
+    """The runner's CPU model, as the machine reports it."""
+    if sys.platform == 'darwin':
+        model = command_output(['sysctl', '-n', 'machdep.cpu.brand_string'])
+    else:
+        try:
+            model = parse_cpu_model(Path('/proc/cpuinfo').read_text())
+        except OSError:
+            model = None
+        # arm64 /proc/cpuinfo has no model name; lscpu decodes the implementer and part numbers.
+        model = model or parse_cpu_model(command_output(['lscpu']))
+    return model or platform.processor() or platform.machine() or 'unknown'
 
 
 def usable_cpus():
-    return len(os.sched_getaffinity(0))
+    if hasattr(os, 'sched_getaffinity'):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count()
+
+
+def machine_record():
+    return {'cpu_model': cpu_model(), 'usable_cpus': usable_cpus(), 'platform': platform.platform(),
+            'system': platform.system(), 'arch': platform.machine(),
+            'memory_method': measurement.MEMORY_METHOD, 'cpu_method': measurement.CPU_METHOD}
 
 
 # --- one measured run ----------------------------------------------------------------------
 
 RUN_METRICS = ('wall_seconds', 'cpu_seconds', 'peak_aggregate_rss_bytes', 'peak_aggregate_pss_bytes',
-               'peak_process_count')
+               'peak_process_count', 'cpu_orphaned_seconds', 'orphaned_process_count', 'harness_cpu_seconds')
 
 
 def save_memory_profile(row, directory, label):
@@ -443,7 +470,7 @@ def run_cell(args, project, checkout):
         'scope': args.scope, 'workers': args.workers, 'warmups': args.warmups, 'rounds': args.rounds,
         'stryker_related': args.stryker_related, 'mutate': files,
         'stryker_excluded_mutations': stryker_excluded(args.scope),
-        'machine': {'cpu_model': cpu_model(), 'usable_cpus': usable_cpus(), 'platform': platform.platform()},
+        'machine': machine_record(),
         'versions': measurement.metadata()['versions'],
         'oximut': {'binary': str(args.binary), 'binary_sha256': measurement.file_hash(args.binary),
                    'arguments': 'defaults (--no-cache only)', 'git_revision': measurement.capture(['git', 'rev-parse', 'HEAD'])},
@@ -522,7 +549,7 @@ def skipped_cell(args, project):
                      'and Stryker would not, so the cell is not a matched comparison',
             'project': {key: project[key] for key in ('name', 'kind', 'repository', 'commit', 'description')},
             'scope': args.scope, 'workers': args.workers, 'warmups': args.warmups, 'rounds': args.rounds,
-            'machine': {'cpu_model': cpu_model(), 'usable_cpus': usable_cpus(), 'platform': platform.platform()},
+            'machine': machine_record(),
             'runs': []}
 
 

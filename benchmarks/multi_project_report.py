@@ -81,6 +81,8 @@ def summarize_cell(cell):
     summary = {'project': project['name'], 'kind': project['kind'], 'commit': project['commit'],
                'repository': project['repository'], 'workers': cell['workers'], 'scope': cell.get('scope'),
                'cpu_model': cell['machine']['cpu_model'], 'usable_cpus': cell['machine']['usable_cpus'],
+               'system': cell['machine'].get('system'), 'arch': cell['machine'].get('arch'),
+               'memory_method': cell['machine'].get('memory_method'),
                'status': cell['status'], 'error': cell.get('error'), 'flags': []}
     if cell['status'] != 'ok':
         return summary
@@ -102,6 +104,11 @@ def summarize_cell(cell):
             'rss_bytes': median(run['peak_aggregate_rss_bytes'] for run in runs),
             'pss_bytes': (median(run['peak_aggregate_pss_bytes'] for run in runs)
                           if all(run.get('peak_aggregate_pss_bytes') for run in runs) else None),
+            'orphaned_cpu_share': median(run['cpu_orphaned_seconds'] / run['cpu_seconds'] for run in runs
+                                         if run.get('cpu_orphaned_seconds') is not None and run['cpu_seconds']),
+            'orphaned_processes': max((run['orphaned_process_count'] for run in runs
+                                       if run.get('orphaned_process_count') is not None), default=None),
+            'harness_cpu_seconds': median(run.get('harness_cpu_seconds') for run in runs),
             'outcome_sha256': runs[0]['outcome_sha256'],
             'stable_outcomes': len({run['outcome_sha256'] for run in runs}) == 1,
             'rounds': len(runs),
@@ -167,10 +174,6 @@ def fmt_ratio(value):
     return f"{value['median']:.3f}x [{value['low']:.3f}, {value['high']:.3f}]"
 
 
-def fmt_plain(value):
-    return f"{value['median']:.3f}x"
-
-
 def seconds(value):
     return f'{value:.1f}' if value is not None else 'n/a'
 
@@ -186,9 +189,9 @@ def table_row(summary):
         f"{oximut['mutants']} / {stryker['mutants']}",
         seconds(oximut['wall_seconds']), seconds(stryker['wall_seconds']),
         f"{fmt_ratio(ratios['wall'])} (n={ratios['wall']['rounds']})" if 'wall' in ratios else 'n/a',
-        fmt_plain(ratios['cpu']) if 'cpu' in ratios else 'n/a',
-        fmt_plain(ratios['rss']) if 'rss' in ratios else 'n/a',
-        fmt_plain(ratios['pss']) if 'pss' in ratios else 'n/a',
+        fmt_ratio(ratios['cpu']) if 'cpu' in ratios else 'n/a',
+        fmt_ratio(ratios['rss']) if 'rss' in ratios else 'n/a',
+        fmt_ratio(ratios['pss']) if 'pss' in ratios else 'n/a',
         f"`{oximut['outcome_sha256'][:12]}`",
         count_text(oximut['counts']), count_text(stryker['counts']),
         '; '.join(summary['flags']) or '-',
@@ -196,7 +199,8 @@ def table_row(summary):
 
 
 HEADER = ['Project', 'Workers', 'CPU', 'Mutants Oximut / Stryker', 'Oximut wall s', 'Stryker wall s',
-          'Wall ratio [95% CI]', 'CPU ratio', 'RSS ratio', 'Pss ratio', 'Oximut outcome sha',
+          'Wall ratio [95% CI]', 'CPU ratio [95% CI]', 'RSS ratio [95% CI]', 'Pss ratio [95% CI]',
+          'Oximut outcome sha',
           'Oximut K/S/NC', 'Stryker K/S/NC', 'Flags']
 
 
@@ -215,11 +219,13 @@ def diagnostics_rows(summaries):
         execution = phases.get('mutationExecution')
         wall_ms = 1000 * oximut['wall_seconds']
         stryker_log = stryker.get('log') or {}
+        modes = oximut.get('selection_modes')
         rows.append([
             summary['project'], str(summary['workers']),
             seconds(summary['vitest']['wall_seconds']),
             f'{100 * execution / wall_ms:.0f}%' if execution is not None and wall_ms else 'n/a',
-            str((oximut.get('selection_modes') or {}).get('full', 'n/a')), str(oximut['counts'].get('timeout', 0)),
+            str(modes.get('full', 0)) if modes is not None else 'n/a',
+            str(oximut['counts'].get('timeout', 0)),
             f"{wall_ms / oximut['mutants']:.0f}", f"{1000 * stryker['wall_seconds'] / stryker['mutants']:.0f}",
             seconds(stryker_log.get('initial_run_seconds')),
             f"{100 * stryker_log['mutation_phase_seconds'] / summary['stryker']['wall_seconds']:.0f}%"
@@ -273,6 +279,14 @@ def render_markdown(summaries):
                 'families (every operator except `CallExpression`, which is not an operator Oximut mirrors); '
                 'the tools still generate '
                 'different mutants, so the mutant counts are shown.', '']
+    platforms = sorted({f"{summary['system']} {summary['arch']}" for summary in summaries if summary.get('system')})
+    if platforms:
+        out += [f"Platform: {', '.join(platforms)}.", '']
+    if any(summary.get('system') == 'Darwin' for summary in summaries):
+        out += ['On macOS memory is summed RSS only (there is no Pss): a page shared by forks counts once per '
+                'process, so these memory ratios must not be compared with Linux Pss ratios. CPU is the `wait4` '
+                'rusage of the root process and the descendants reaped within its tree; CPU of orphaned processes '
+                'is not counted.', '']
     for kind in KIND_ORDER:
         group = [summary for summary in summaries if summary['kind'] == kind]
         if group:

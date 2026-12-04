@@ -50,6 +50,112 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 - Control total process-tree memory and avoid excessive concurrency.
 - Explain every mutant result and every fallback in machine-readable reports.
 
+## Performance
+
+Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.1, on hosted GitHub
+runners, 2026-12-03, `main` at `96afdef`. Stryker runs in the matched scope: limited to the operators
+that match Oximut's families, which excludes its `CallExpression` mutants. The tools still generate
+slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (below 1 is better). Targets: wall
+<= 0.50, CPU <= 0.80, memory <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
+`2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
+[evidence page](benchmarks/results/2026-12-03-three-platforms/README.md).
+
+### Highlights
+
+- **Much less CPU work on every platform:** Oximut needs 0.21x–0.62x of Stryker's CPU time for the same
+  mutation run (Stryker uses 1.6x–4.8x more CPU). All 33 measured cells meet the 0.80x target, on Linux x64,
+  Linux arm64 and macOS arm64.
+- **Up to 4x faster (wall-clock time) on small and mid-size suites:** Oximut finishes in 0.25x (hookable)
+  and 0.33x (ufo) of Stryker's time on Linux, and colord-scale in 0.33x with identical outcomes for all 206 mutants.
+- **Memory (Pss) under the 0.80x target on Linux** in 25 of 28 cells, down to 0.21x (es-toolkit-no-globalthis, Linux arm64, 4 workers).
+- **Not there yet:** wall time misses 2x on larger suites (es-toolkit 0.50x–0.59x, pathe, std-env) and on
+  macOS (0.42x–0.75x); summed RSS, which counts shared pages once per process, misses 0.80x on most small
+  suites and on every measured macOS cell.
+
+All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/wall-dark.svg">
+  <img alt="Wall time, Oximut / Stryker, at 2 workers on Linux x64, Linux arm64 and macOS arm64" src="benchmarks/results/2026-12-03-three-platforms/charts/wall-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/cpu-dark.svg">
+  <img alt="CPU time, Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-03-three-platforms/charts/cpu-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/pss-dark.svg">
+  <img alt="Peak memory (Pss), Oximut / Stryker, at 2 workers on Linux x64 and arm64" src="benchmarks/results/2026-12-03-three-platforms/charts/pss-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-03-three-platforms/charts/rss-dark.svg">
+  <img alt="Peak memory (summed RSS), Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-03-three-platforms/charts/rss-light.svg" width="760">
+</picture>
+
+The charts are generated from the committed summaries by
+[`charts.py`](benchmarks/results/2026-12-03-three-platforms/charts.py); the tables below have every cell,
+including 4 workers.
+
+### Linux x64 (`ubuntu-24.04`, 4 vCPUs)
+
+| Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| es-toolkit | 0.500 ? | **0.578** | 0.394 | 0.495 | 0.444 | 0.280 | 0.468 | 0.316 |
+| es-toolkit-no-globalthis | 0.496 ? | **0.551** | 0.404 | 0.448 | 0.413 | 0.250 | 0.438 | 0.284 |
+| hookable | 0.256 | 0.252 | 0.219 | 0.207 | 0.698 | 0.501 | **0.964** | 0.687 |
+| pathe | **0.525** | 0.501 ? | 0.458 | 0.498 | 0.641 | 0.450 | 0.780 | 0.568 |
+| std-env | 0.515 ? | 0.521 ? | 0.456 | 0.506 | 0.690 | 0.786 ? | **0.931** | **1.122** |
+| tslog | 0.487 ? | **0.544** | 0.431 | 0.474 | 0.718 | 0.704 | **0.916** | **0.830** |
+| ufo | 0.328 | 0.326 | 0.292 | 0.304 | 0.759 | 0.556 | **1.041** | 0.760 |
+
+- Wall <= 0.50x: met in 4 of 14 cells; missed: pathe 2w, tslog 4w, es-toolkit 4w, es-toolkit-no-globalthis 4w; inconclusive: pathe 4w, std-env 2w, std-env 4w, tslog 2w, es-toolkit 2w, es-toolkit-no-globalthis 2w.
+- CPU <= 0.80x: met in 14 of 14 cells.
+- Memory (Pss) <= 0.80x: met in 13 of 14 cells; inconclusive: std-env 4w.
+- Memory (summed RSS) <= 0.80x: met in 8 of 14 cells; missed: hookable 2w, std-env 2w, std-env 4w, tslog 2w, tslog 4w, ufo 2w.
+
+### Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)
+
+| Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| es-toolkit | **0.528** | **0.590** | 0.434 | 0.491 | 0.511 | 0.230 | 0.536 | 0.261 |
+| es-toolkit-no-globalthis | **0.510** | **0.577** | 0.423 | 0.480 | 0.406 | 0.212 | 0.431 | 0.252 |
+| hookable | 0.278 | 0.292 | 0.251 | 0.252 | 0.666 | 0.509 | **0.943** | 0.697 |
+| pathe | **0.623** | **0.561** | 0.562 | 0.559 | 0.666 | 0.447 | **0.815** | 0.562 |
+| std-env | **0.628** | **0.670** | 0.569 | 0.617 | 0.710 | 0.801 ? | **0.946** | **1.131** |
+| tslog | 0.506 ? | **0.533** | 0.444 | 0.465 | 0.755 | 0.731 | **0.960** | 0.848 ? |
+| ufo | 0.366 | 0.341 | 0.335 | 0.314 | 0.813 ? | 0.562 | **1.041** | 0.753 |
+
+- Wall <= 0.50x: met in 4 of 14 cells; missed: pathe 2w, pathe 4w, std-env 2w, std-env 4w, tslog 4w, es-toolkit 2w, es-toolkit 4w, es-toolkit-no-globalthis 2w, es-toolkit-no-globalthis 4w; inconclusive: tslog 2w.
+- CPU <= 0.80x: met in 14 of 14 cells.
+- Memory (Pss) <= 0.80x: met in 12 of 14 cells; inconclusive: std-env 4w, ufo 2w.
+- Memory (summed RSS) <= 0.80x: met in 7 of 14 cells; missed: hookable 2w, pathe 2w, std-env 2w, std-env 4w, tslog 2w, ufo 2w; inconclusive: tslog 4w.
+
+### macOS arm64 (`macos-15`, 3 CPUs)
+
+| Project | Wall 2w | CPU 2w | RSS 2w |
+| --- | --- | --- | --- |
+| hookable | 0.423 ? | 0.314 | **0.953** |
+| pathe | **0.747** | 0.580 | **0.845** |
+| std-env | **0.691** | 0.577 | **0.943** |
+| tslog | **0.634** | 0.506 | **1.237** |
+| ufo | **0.541** | 0.372 | **1.148** |
+
+- Wall <= 0.50x: met in 0 of 5 cells; missed: pathe 2w, std-env 2w, tslog 2w, ufo 2w; inconclusive: hookable 2w.
+- CPU <= 0.80x: met in 5 of 5 cells.
+- Memory (summed RSS) <= 0.80x: met in 0 of 5 cells; missed: hookable 2w, pathe 2w, std-env 2w, tslog 2w, ufo 2w.
+- macOS has no Pss: its memory figure is summed RSS and is not comparable with Linux Pss.
+- Not measured: es-toolkit 2w and es-toolkit-no-globalthis 2w. Oximut hit the 30-minute tool limit in both
+  (in one it had finished all mutants but did not exit); this is under investigation.
+
+### Linux x64, `colord-scale` (206 identical mutants)
+
+| Workers | Wall | CPU | RSS |
+| --- | --- | --- | --- |
+| 2 | 0.325 | 0.290 | 0.812 ? |
+| 4 | 0.326 | 0.283 | 0.639 |
+
 ## Install
 
 On Linux x86-64, Linux arm64 or macOS on Apple silicon, install the prebuilt
@@ -92,7 +198,7 @@ the command is unchanged. macOS on Intel and Windows are not supported. See the
 
 Use Linux, Node **26.3.1**, npm **11.16.0**, Python **3.13**, and Rust **1.96.0**.
 Oxc is pinned to **0.152.0**, compatible with the pinned Rust toolchain. The
-JavaScript lockfile pins Vitest/coverage-v8 **5.1.1** and Stryker **10.1.1**.
+JavaScript lockfile pins Vitest/coverage-v8 **5.1.2** and Stryker **10.1.1**.
 Historical M0/M2 benchmark results used Vitest **4.1.10**; this migration
 does not update recorded measurements. See the [Vitest 5 audit](docs/vitest-5-audit.md).
 
@@ -117,8 +223,8 @@ python3 benchmarks/run.py --repetitions 5 --warmups 1 --output .oximut/baseline-
 
 This measures ordinary Vitest and Stryker on the same fixtures. It does not compare
 an Oximut mutation engine with Stryker. Keep other builds/tests idle while measuring.
-The process-tree checks and measurement harness require Linux `/proc`; the adapter
-is deliberately restricted to the pinned Vitest version for this milestone.
+This baseline harness requires Linux `/proc` (the multi-project harness also measures on
+macOS); the adapter is deliberately restricted to the pinned Vitest version for this milestone.
 
 When running Ubuntu through Android/Termux PRoot, put a Linux Node executable on
 `PATH`. An inherited Android Node can fail to load native bindings from Ubuntu

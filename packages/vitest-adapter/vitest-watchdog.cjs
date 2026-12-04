@@ -1,5 +1,5 @@
 'use strict';
-// Vitest 5.1.1 forks `vitest-watchdog` (dist/workers/watchdog.js) the first time a pool
+// Vitest (since 5.1.1) forks `vitest-watchdog` (dist/workers/watchdog.js) the first time a pool
 // starts a fork worker, and keeps it for as long as a watched worker is alive. Its only
 // job is to SIGKILL workers that the main process cannot reach (it died, or is blocked)
 // by watching the main process's IPC channel.

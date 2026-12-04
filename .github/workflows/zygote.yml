@@ -66,7 +66,7 @@ jobs:
       - name: Adapter zygote tests (addon required)
         run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 node --test packages/vitest-adapter/test/zygote.test.mjs
       - name: Native coordinator tests, including --zygote
-        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest tests.test_native_coordinator -v
+        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest discover -s tests -p test_native_coordinator.py -v
       - name: End-to-end parity with and without --zygote
         run: python3 scripts/zygote-parity.py --binary target/debug/oximut
 

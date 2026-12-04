@@ -4,7 +4,8 @@ Every earlier speed claim comes from one vendored workload (colord, [real-projec
 `.github/workflows/multi-project-benchmark.yml` runs Oximut with its **default flags** against the
 newest StrykerJS (`@stryker-mutator/core` and `@stryker-mutator/vitest-runner` as pinned in
 `package.json`, `coverageAnalysis: perTest`) on several pinned real projects at matched worker counts.
-Results are evidence, never a gate. Triggers: manual dispatch (inputs: `projects`, `workers`, `rounds`,
+Results are evidence, never a gate. Triggers: manual dispatch (inputs: `runner` (`ubuntu-24.04`,
+`ubuntu-24.04-arm` or `macos-15`, see [Platforms](#platforms)), `projects`, `workers`, `rounds`,
 `large_rounds`, `warmups`, `scope`; defaults run every project at 2 and 4 workers, 5 measured rounds for the small
 projects and 3 for the large ones, after 1 warmup), and pull requests
 touching the harness, which run a one-round smoke (ufo and es-toolkit-no-globalthis, 2 workers). The label
@@ -90,11 +91,31 @@ CPU count and Stryker does not, so they would not be matched. GitHub standard ru
 2 and 4 workers run there and 8 is skipped. Each cell records the runner CPU model, since GitHub assigns
 different CPUs to different cells; compare ratios within a row, not wall times across rows.
 
+## Platforms
+
+`runner` chooses where the CLI is built and every cell is measured; the build job first runs
+`benchmarks/tests/test_measurement.py` there, so the process-tree sampler is checked on that platform.
+Pull requests always use `ubuntu-24.04`.
+
+| | Linux (`ubuntu-24.04`, `ubuntu-24.04-arm`) | macOS (`macos-15`, arm64) |
+|---|---|---|
+| Process tree | `/proc`, with the harness as subreaper | libproc (`benchmarks/darwin_process.py`): process group, parent links and identities seen before |
+| CPU | `wait4` rusage of the root and of adopted orphans | `wait4` rusage of the root, which includes every descendant reaped within the tree; CPU of an orphaned process is **not** counted |
+| Memory | peak summed RSS and peak summed Pss (`smaps_rollup`) | peak summed RSS (`pti_resident_size`, as `ps -o rss=`); there is **no Pss** |
+| 4 workers | run (4 vCPUs) | recorded as skipped (3 CPUs) |
+
+A macOS memory ratio counts a page shared by forks once per process, so it is not comparable with a Linux
+Pss ratio. How much the missing orphan CPU can matter is recorded: Linux runs store
+`cpu_orphaned_seconds` (CPU that reached the harness only because it adopted an orphan) and macOS runs
+`orphaned_process_count` (tree processes seen reparented to launchd). A detached process that starts and
+loses its parent between two samples is not seen on macOS at all. `harness_cpu_seconds` records what the
+sampler itself used next to the measured run.
+
 ## Results table
 
 `benchmarks/multi_project_report.py` (the workflow's summary job) writes one table per kind with: project,
 mutants (Oximut / Stryker), workers, CPU model, medians of Oximut and Stryker wall, wall ratio with a 95%
-interval, CPU ratio, RSS ratio, Pss ratio, the Oximut outcome sha (`mutation_identity_outcome_sha256`, as in the
+interval, CPU, RSS and Pss ratios with their intervals, the Oximut outcome sha (`mutation_identity_outcome_sha256`, as in the
 parity corpus), and killed / survived / no-coverage counts of both tools. Ratios are Oximut divided by
 Stryker, paired per round; the interval is the deterministic paired percentile bootstrap used by
 `benchmarks/targets.py` (about the min-max range at 3 rounds). Further tables show where the time goes
