@@ -32,6 +32,7 @@ const zygote =
         takeIneligible(): { template: string; reasons: Record<string, string[]> }[];
         dropTemplate(name: string): void;
         dropTemplates(): void;
+        dropZygotes(): Promise<void>;
       })
     : undefined;
 zygote?.install();

@@ -746,6 +746,49 @@ zygoteTest(
 );
 
 zygoteTest(
+  'rolling lanes carry the last template into the next batch and retire an unneeded zygote',
+  { timeout: 240000 },
+  async (t) => {
+    // One slot. The first batch has a load-time mutant for the general zygote and then two lanes
+    // of one template, which the second batch continues before its own load-time mutant.
+    const result = await scenario(
+      t,
+      [
+        [
+          ['top', false],
+          ['n1', true],
+          ['n2', true],
+        ],
+        [
+          ['n3', true],
+          ['top', false],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1' },
+      '',
+      'baseline',
+      1,
+    );
+    assert.deepEqual(result.outcomes, [
+      ['failed', 'passed', 'passed'],
+      ['passed', 'failed'],
+    ]);
+    // The template is built once. The first batch ends on its lanes, so the general zygote is
+    // gone and only the template stays; the second batch ends on the zygote, started again.
+    assert.equal(result.counters.templates, 1);
+    assert.equal(result.counters.zygotes, 3);
+    assert.deepEqual(
+      result.helpers.map((helpers) => helpers?.length),
+      [1, 1],
+    );
+    assert.equal(result.counters.zygoteFailures, 0);
+    assert.equal(result.counters.fallbacks, 0);
+    assert.deepEqual(result.alive, [[], []]);
+    assert.deepEqual(result.strays, [[], []]);
+  },
+);
+
+zygoteTest(
   'rolling lanes that share a template run one after another, whatever their order in the batch',
   { timeout: 240000 },
   async (t) => {
