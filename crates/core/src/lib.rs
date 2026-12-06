@@ -137,6 +137,11 @@ pub struct Request {
     /// busy (see docs/deadlines.md). Ignored by every other kind of job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_budget_ms: Option<u64>,
+    /// A lane of the shared controller: stop its worker as a timeout once it has taken
+    /// the mutated branch more than this many times, as StrykerJS's hit limit does
+    /// (see docs/deadlines.md). Ignored by every other kind of job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_limit: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -178,6 +183,12 @@ pub struct Coverage {
     /// mutants fall back to the full suite. Set by the CLI, never by an adapter.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub unprobed: std::collections::BTreeMap<String, String>,
+    /// How often the baseline evaluated each mutant it evaluated very often (more than
+    /// 1,000 times; a mutant missing here ran at most that often). Present only when
+    /// every probe stream reported its counts. The CLI takes it out to derive hit
+    /// limits, so it is never part of a report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_counts: Option<std::collections::BTreeMap<String, u64>>,
 }
 
 /// A per-test selection names at most this many covering tests; a mutant covered by
@@ -872,6 +883,7 @@ mod tests {
             bypass_zygote: None,
             precollect: None,
             cpu_budget_ms: None,
+            hit_limit: None,
         };
         let mut response = Response {
             lanes: None,
@@ -929,6 +941,7 @@ mod tests {
             bypass_zygote: None,
             precollect: None,
             cpu_budget_ms: None,
+            hit_limit: None,
         };
         let result = |job: &str, outcome| Response {
             lanes: None,
@@ -1109,6 +1122,7 @@ mod tests {
             ],
             reasons: vec![],
             unprobed: Default::default(),
+            hit_counts: None,
         }
     }
 
@@ -1205,6 +1219,7 @@ mod tests {
             ],
             reasons: vec![],
             unprobed: Default::default(),
+            hit_counts: None,
         }
     }
 

@@ -73,6 +73,10 @@ function minLanesPerTemplate(): number {
 const TEMPLATE_UNSAFE =
   /\b(?:vi|vitest|jest)\s*\.\s*(?:mock|doMock|unmock|doUnmock|hoisted|resetModules|importActual|importMock|stubGlobal|stubEnv|useFakeTimers|setSystemTime|mockObject)\b/;
 const HARD_DEADLINE = 'Job deadline exceeded';
+// A lane that stopped itself at its hit limit: a timeout, like one stopped at a deadline.
+const HIT_LIMIT = 'Hit limit reached';
+// The exit code of such a lane's worker (lane-runner.mjs).
+const HIT_LIMIT_EXIT = 87;
 const LANE_EXITED = 'Lane worker exited before completion';
 // Vitest's unattributed report of a pool worker that exited.
 const POOL_EXIT = /^\[vitest-pool\]: Worker oximut-lane-(?:forks|threads) emitted error\.$/;
@@ -169,6 +173,8 @@ export class SharedLanes {
   private laneDeadlines = new Map<string, number>();
   // Each lane's CPU budget, when its job has one: see `Request.cpuBudgetMs`.
   private laneCpuBudgets = new Map<string, number>();
+  // Lanes whose worker was given a hit limit: see `Request.hitLimit` and lane-runner.mjs.
+  private laneHitLimits = new Set<string>();
   // Rolling batches: lane workers that have not exited yet. One that already gave
   // its result and was killed is `draining`: its slot no longer owns it.
   private liveForks = new Set<{ slot: string; draining: boolean }>();
@@ -235,6 +241,7 @@ export class SharedLanes {
     this.fileTests.clear();
     this.laneDeadlines.clear();
     this.laneCpuBudgets.clear();
+    this.laneHitLimits.clear();
     if (!rolling)
       for (const [index, job] of jobs.entries()) {
         this.laneDeadlines.set(`oximut-lane-${index}`, started + job.deadlineMs);
@@ -342,12 +349,17 @@ export class SharedLanes {
                     note?.('lane_fork_returned');
                     if (worker instanceof ThreadsPoolWorker) this.threads.add(worker);
                     if (this.rolling) this.liveForks.add(live);
-                    worker.on('exit', () => {
+                    worker.on('exit', (code?: unknown) => {
                       note?.('lane_exit');
                       this.liveForks.delete(live);
                       clearTimers();
-                      if (!finished && !stopping && !this.failures.has(name))
-                        this.failures.set(name, LANE_EXITED);
+                      if (finished || stopping || this.failures.has(name)) return;
+                      if (code === HIT_LIMIT_EXIT && this.laneHitLimits.has(name)) {
+                        note?.('lane_hit_limit');
+                        this.failures.set(name, HIT_LIMIT);
+                        // Counted as the mutant's own timeout, not a stalled zygote's.
+                        this.timeoutKinds.set(name, 'busy');
+                      } else this.failures.set(name, LANE_EXITED);
                     });
                   };
                   // Vitest stops an isolated worker the moment it has its result: it asks
@@ -563,7 +575,7 @@ export class SharedLanes {
       // rolling slot takes its mutant when it starts one.
       if (!rolling && jobs[index]) {
         project.config.env = {
-          ...project.config.env,
+          ...this.laneEnv(project.config.env, `oximut-lane-${index}`, jobs[index]),
           OXIMUT_ACTIVE_MUTANT: jobs[index].mutation!.id,
         };
         if (trace) this.laneMutants.set(`oximut-lane-${index}`, jobs[index].mutation!.id);
@@ -626,7 +638,7 @@ export class SharedLanes {
     // Each lane exit we observed explains one such error. Anything else, or any
     // more of them, cannot be attributed and still taints the whole batch.
     const exits = [...this.failures.values()].filter(
-      (failure) => failure === LANE_EXITED || failure === HARD_DEADLINE,
+      (failure) => failure === LANE_EXITED || failure === HARD_DEADLINE || failure === HIT_LIMIT,
     ).length;
     const poolExits = result.unhandledErrors.filter((error) =>
       POOL_EXIT.test(String((error as Error).message)),
@@ -880,7 +892,7 @@ export class SharedLanes {
       ? await this.templateCandidate(job, plan.files, project)
       : undefined;
     const ready = candidate ? await templates.get(candidate) : undefined;
-    const { OXIMUT_ZYGOTE_TEMPLATE: _stale, ...env } = project.config.env ?? {};
+    const { OXIMUT_ZYGOTE_TEMPLATE: _stale, ...env } = this.laneEnv(project.config.env, name, job);
     project.config.env = {
       ...env,
       OXIMUT_ACTIVE_MUTANT: job.mutation!.id,
@@ -905,7 +917,7 @@ export class SharedLanes {
           const failure = this.failures.get(name);
           const errors = error instanceof AggregateError ? error.errors : [error];
           const explained =
-            (failure === LANE_EXITED || failure === HARD_DEADLINE) &&
+            (failure === LANE_EXITED || failure === HARD_DEADLINE || failure === HIT_LIMIT) &&
             errors.length === 1 &&
             POOL_EXIT.test(String((errors[0] as Error)?.message));
           if (!explained) ctx.state.catchError(error, 'Unhandled Error');
@@ -923,6 +935,20 @@ export class SharedLanes {
     }
     sample('lane_job_end', { lane: name, mutant: job.mutation!.id, position });
     return this.laneResult(job, index, ctx.state.getTestModules(), tainted.has(name), 2048);
+  }
+
+  /** A lane project's environment for `job`'s hit limit, without a previous one's. */
+  private laneEnv(
+    previous: Partial<NodeJS.ProcessEnv> | undefined,
+    name: string,
+    job: Omit<Request, 'lanes'>,
+  ): Partial<NodeJS.ProcessEnv> {
+    const { OXIMUT_HIT_LIMIT: _previous, ...env } = previous ?? {};
+    this.laneHitLimits.delete(name);
+    // A worker thread cannot stop itself without stopping the controller.
+    if (job.hitLimit === undefined || this.pool !== 'forks') return env;
+    this.laneHitLimits.add(name);
+    return { ...env, OXIMUT_HIT_LIMIT: String(job.hitLimit) };
   }
 
   /** The `testNames` a lane's run message carries for one file: nothing when it runs whole. */
@@ -989,8 +1015,9 @@ export class SharedLanes {
         String(error.message),
       ),
     );
+    const stopped = failure === HARD_DEADLINE || failure === HIT_LIMIT;
     let outcome: Result['outcome'] =
-      failure === HARD_DEADLINE && !unattributed
+      stopped && !unattributed
         ? 'timeout'
         : untrusted || messages.some((m) => /process\.exit unexpectedly called/.test(m))
           ? 'infrastructure-error'
@@ -1011,11 +1038,7 @@ export class SharedLanes {
     // Why a timeout happened, for the CLI's zygote watchdog: the worker either
     // answered (Vitest's own test timeout) or was stopped at the deadline.
     const timeoutKind =
-      outcome !== 'timeout'
-        ? undefined
-        : failure === HARD_DEADLINE
-          ? this.timeoutKinds.get(name)
-          : 'test-timeout';
+      outcome !== 'timeout' ? undefined : stopped ? this.timeoutKinds.get(name) : 'test-timeout';
     return envelope(job, {
       outcome,
       tests,

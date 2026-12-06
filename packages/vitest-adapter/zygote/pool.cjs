@@ -27,7 +27,15 @@ const defaultAddon = path.resolve(__dirname, '../native/build/zygote-fork.node')
 const zygotes = new Map();
 // Experimental precollect: one pre-warmed zygote per selected set of test files (see TemplateHandle).
 const templates = new Map();
-const counters = { zygotes: 0, forks: 0, exits: 0, zygoteFailures: 0, fallbacks: 0 };
+const counters = {
+  zygotes: 0,
+  forks: 0,
+  exits: 0,
+  zygoteFailures: 0,
+  fallbacks: 0,
+  // Workers killed at their result instead of taking Vitest's stop handshake.
+  fastExits: 0,
+};
 // Experimental precollect, reported only when it was used.
 const precollect = { templates: 0, templated: 0, ineligible: 0 };
 // Templates whose collect was not quiescent (see quiescence.cjs), not yet reported.
@@ -121,6 +129,11 @@ class ZygoteChild extends EventEmitter {
   #status;
   #ended = false;
   #keepModules;
+  // Runs and collects sent to the worker and not yet answered, and whether any file
+  // finished: what decides that a worker has nothing left that could change a result.
+  #unanswered = 0;
+  #answered = false;
+  #killed = false;
 
   // keepModules: the worker inherits one test file's evaluated modules.
   constructor(launch, keepModules = false) {
@@ -138,7 +151,13 @@ class ZygoteChild extends EventEmitter {
     this.#socket = socket;
     const pending = { buffer: Buffer.alloc(0) };
     socket.on('data', (chunk) => {
-      for (const message of decode(pending, chunk)) this.emit('message', message);
+      for (const message of decode(pending, chunk)) {
+        if (message?.__vitest_worker_response__ && message.type === 'testfileFinished') {
+          this.#unanswered--;
+          this.#answered = true;
+        }
+        this.emit('message', message);
+      }
     });
     // Like Node's channel, a failed read is a disconnect, not an error.
     socket.on('error', (error) => {
@@ -221,6 +240,14 @@ class ZygoteChild extends EventEmitter {
   }
 
   send(message, ...rest) {
+    if (message?.__vitest_worker_request__) {
+      if (message.type === 'run' || message.type === 'collect') this.#unanswered++;
+      else if (message.type === 'stop' && this.#killAtResult()) {
+        const callback = rest.find((value) => typeof value === 'function');
+        if (callback) process.nextTick(callback, null);
+        return true;
+      }
+    }
     // A child of a single-file template already holds that file's modules,
     // evaluated once by the template: tell the worker not to reset them before
     // the file (isolate false evaluates only the invalidated test file again).
@@ -245,8 +272,30 @@ class ZygoteChild extends EventEmitter {
     return true;
   }
 
+  // Vitest stops a worker once its file is reported: it asks for the teardown, waits for
+  // the answer, signals, and waits for the exit. Every run and collect the worker was sent
+  // is answered, so none of that can change a result: kill the worker at once and answer
+  // the stop ourselves. The zygote still reaps it and the owner still sees its exit. Forks
+  // that fell back to a real process, unattached children and any run still unanswered keep
+  // the stock stop.
+  // The worker's compile-cache flush (compile-cache.cjs) runs on that stop, so it no longer
+  // runs here, as it never did for shared lane workers killed at their result; a forked
+  // worker only has what it compiled after the fork to write (see docs/lane-latency-2026-12-06.md).
+  #killAtResult() {
+    if (process.env.OXIMUT_ZYGOTE_FAST_EXIT === 'off') return false;
+    if (this.#real || !this.attached || !this.#answered || this.#unanswered !== 0) return false;
+    if (this.#status || !this.kill('SIGKILL')) return false;
+    this.#killed = true;
+    counters.fastExits++;
+    process.nextTick(() =>
+      this.emit('message', { type: 'stopped', __vitest_worker_response__: true }),
+    );
+    return true;
+  }
+
   kill(signal = 'SIGTERM') {
     if (this.#real) return this.#real.kill(signal);
+    if (this.#killed) return false;
     if (this.exitCode !== null || this.signalCode !== null || this.#status) return false;
     if (this.pid === undefined) {
       this.#pendingSignal = signal;
