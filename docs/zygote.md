@@ -71,6 +71,16 @@ naming both is an error.
 | Zygote precollect | auto | `--no-zygote-precollect` | zygote on, test selection on, shared controller (two or more workers) |
 | Rolling lanes | auto | `--no-rolling-lanes` | shared controller (persistent, two or more workers, no `--no-shared-controller`) |
 
+A zygote worker that nothing is left to ask is killed at its result instead of running
+Vitest's stop handshake (teardown request, wait, signal, wait for exit). The one-controller
+per-worker path does this when the worker is a forked, attached zygote child (not a
+fallback real process), at least one test file has finished, and every run and collect it
+was sent is answered; otherwise the stock stop runs. Shared rolling-lane workers have
+always been killed at their result by the lane runner. `OXIMUT_ZYGOTE_FAST_EXIT=off`
+restores the stock stop on the one-controller path only; it does not change the shared
+lanes. The worker's compile-cache flush on stop does not run for a killed worker
+([measurements](lane-latency-2026-12-06.md)).
+
 `--workers` defaults to `auto` (StrykerJS's rule on the CPU limit; see
 [M5](m5.md#worker-count)), so these modes are on by default on any host with at
 least two usable CPUs. `--workers 1` turns the shared controller, precollect and

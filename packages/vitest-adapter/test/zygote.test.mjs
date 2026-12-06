@@ -171,6 +171,8 @@ zygoteTest(
     assert.equal(result.counters.exits, workers);
     assert.equal(result.counters.zygoteFailures, 0);
     assert.equal(result.counters.fallbacks, 0);
+    // Unshared jobs stop their worker with a kill at its result, not Vitest's handshake.
+    assert.ok(result.counters.fastExits > 0 && result.counters.fastExits <= workers);
     // Every reply after the first mutant names the live zygote(s).
     for (const helpers of result.helpers) {
       assert.ok(Array.isArray(helpers) && helpers.length >= 1);
@@ -181,6 +183,20 @@ zygoteTest(
     assert.equal(new Set(result.events.map((event) => event.pid)).size, workers);
     for (const event of result.events) assert.ok(zygotes.has(event.ppid), JSON.stringify(event));
     for (const pid of zygotes) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  },
+);
+
+zygoteTest(
+  'OXIMUT_ZYGOTE_FAST_EXIT=off keeps the stock stop with the same outcomes and exits',
+  { timeout: 240000 },
+  async (t) => {
+    const result = await scenario(t, { OXIMUT_ZYGOTE: '1', OXIMUT_ZYGOTE_FAST_EXIT: 'off' });
+    assert.deepEqual(result.outcomes, expected);
+    assert.equal(result.counters.forks, workers);
+    assert.equal(result.counters.exits, workers);
+    assert.equal(result.counters.fallbacks, 0);
+    // No worker was killed at its result: every stop took Vitest's handshake.
+    assert.equal(result.counters.fastExits, 0);
   },
 );
 
@@ -242,6 +258,7 @@ supportedTest(
       exits: 0,
       zygoteFailures: 0,
       fallbacks: 0,
+      fastExits: 0,
     });
     assert.equal(result.diagnostics.match(/zygote workers unavailable/g).length, 1);
     assert.match(result.diagnostics, /addon not found at \/nonexistent\/zygote-fork\.node/);
