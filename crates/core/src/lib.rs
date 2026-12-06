@@ -380,7 +380,14 @@ impl Coverage {
                 .collect()
         };
         // Only the tests a filter would name count against the request limit.
-        let too_many = granularity == Granularity::Test && covering.len() > MAX_FILTERED_IDS;
+        // A filter names a (file, name) pair once however many tests bear it.
+        let too_many = granularity == Granularity::Test
+            && covering
+                .iter()
+                .map(|&index| (&self.tests[index].file, self.tests[index].name.as_str()))
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                > MAX_FILTERED_IDS;
         if hit.outside_test {
             let outside: std::collections::HashSet<&str> =
                 hit.outside_files.iter().map(String::as_str).collect();

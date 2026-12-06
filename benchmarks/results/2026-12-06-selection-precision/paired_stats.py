@@ -9,8 +9,11 @@ def ci(r):
     return ms[125], ms[4874]
 
 
+files = sorted(glob.glob(root + "/*/workload-*.json"))
+if not files:
+    sys.exit("no workload-*.json files under " + root)
 print("cell n walls cpu rss pss sha_eq")
-for f in sorted(glob.glob(root + "/*/workload-*.json")):
+for f in files:
     d = json.load(open(f))
     rs = [r for r in d["rounds"] if not r["warmup"]]
     out = []

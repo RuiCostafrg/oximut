@@ -228,7 +228,8 @@ inherited module, so they keep the ordinary zygote path:
 - selection must be `files`, without the reason `outside-test-execution-files`. A mutant
   the baseline probes saw evaluated outside any test (module load, collection,
   including through calls from other modules) selects the full suite or carries that
-  reason, so a mutant on this path was never load-time in the baseline;
+  reason (which by itself excludes the precollect path, whatever the static `loadTime`
+  classification said);
 - test or setup files using `vi.mock`, `vi.hoisted`, fake timers, `vi.stubEnv`
   and similar load-time Vitest APIs keep the ordinary path.
 
