@@ -32,8 +32,10 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   (the default) a file that runs only some of its tests counts its fixed cost (its time
   minus the sum of its tests' baseline times) plus the baseline time of the tests that run;
   a file with a test of unknown time counts whole. Tests of one file that share a name all run, so a name
-  counts the sum of their times. A module-load mutant counts the whole of the files that
-  evaluate it. A mutant that selects every test (a module-load mutant every file
+  counts the sum of their times. A mutant evaluated outside any test (setup files, module load, `describe` bodies,
+  `beforeAll`, collection) counts the whole of the files whose baseline worker evaluated it;
+  when a worker could not name its file, attribution is unknown and it gets the sum over the
+  whole suite. A mutant that selects every test (a module-load mutant every file
   evaluates, an incomplete coverage collection, `--no-test-selection`) gets the sum over
   the whole suite.
 * `--timeout-factor` (default **1.5**, at least 1) leaves room for variance and for

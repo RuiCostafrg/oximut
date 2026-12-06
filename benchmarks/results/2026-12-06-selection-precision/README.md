@@ -1,6 +1,6 @@
 # Test-selection precision: paired A/B (2026-12-06)
 
-The raw per-round rows (`workload-*.json` and each round's `report.json`) are the artifacts of run 47367532672, which GitHub keeps for its retention period; `paired_stats.py <downloaded dir>` reproduces the table.
+The raw per-round rows (wall, CPU, RSS, PSS and outcome digest per run) are committed in `raw/`; `python3 paired_stats.py raw` reproduces the table (the bootstrap is seeded).
 
 Run 47367532672 on `diag/selection-precision` (head 1273882, base `main` 5ad0aba), one ubuntu-24.04 runner
 (Xeon 6975P-C, 4 CPUs). Base and head alternate in each round; the first round of each cell is a warmup and is
@@ -28,7 +28,7 @@ dropped. Ratios are head / base per paired round, median with a 95% bootstrap CI
 
 ## Outcome stability on es-toolkit
 
-The per-round outcome digest differs between rounds, and base differs from base (round 0 against rounds 1 and 2): three random-dependent mutants
+The per-round outcome digest differs between rounds, within base alone as well as within head (base round 0 differs from base rounds 1 and 2): three random-dependent mutants
 (`shuffle.ts:16`, `sampleSize.ts:32`, `sampleSize.ts:33`) kill or survive from run to run because their tests use
 `Math.random`. Base killed `sampleSize.ts:33` in two of the three rounds and the head in none, but the head's round-0
 selection for it is identical to the base's (the same two tests); in round 1 the head's baseline coverage run

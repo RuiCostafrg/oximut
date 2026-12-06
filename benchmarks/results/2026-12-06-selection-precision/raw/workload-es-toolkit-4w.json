@@ -1,0 +1,104 @@
+{
+ "rounds": [
+  {
+   "order": [
+    "base",
+    "head"
+   ],
+   "round": 0,
+   "runs": {
+    "base": {
+     "admission_pauses": 0,
+     "cpu_seconds": 1188.806181,
+     "memory_harness_pss_bytes": 3735217152,
+     "memory_pss_bytes": 3694560256,
+     "memory_rss_bytes": 4346298368,
+     "mutants": 4283,
+     "outcome_sha256": "64b821bfea532c6b3191cb1924955145b80b6f9023b412fe30a44be0b1e61ee3",
+     "peak_process_count": 24,
+     "wall_seconds": 451.91245286400004
+    },
+    "head": {
+     "admission_pauses": 0,
+     "cpu_seconds": 877.486644,
+     "memory_harness_pss_bytes": 2124730368,
+     "memory_pss_bytes": 2107338752,
+     "memory_rss_bytes": 2776518656,
+     "mutants": 4283,
+     "outcome_sha256": "64b821bfea532c6b3191cb1924955145b80b6f9023b412fe30a44be0b1e61ee3",
+     "peak_process_count": 24,
+     "wall_seconds": 316.900091375
+    }
+   },
+   "warmup": false
+  },
+  {
+   "order": [
+    "head",
+    "base"
+   ],
+   "round": 1,
+   "runs": {
+    "base": {
+     "admission_pauses": 0,
+     "cpu_seconds": 1182.792708,
+     "memory_harness_pss_bytes": 3202432000,
+     "memory_pss_bytes": 3197590528,
+     "memory_rss_bytes": 3811938304,
+     "mutants": 4283,
+     "outcome_sha256": "31e4cc9d1b87abb813c5e83358523846e87166a0d61b998edff59ee588e901a8",
+     "peak_process_count": 24,
+     "wall_seconds": 442.9392469290001
+    },
+    "head": {
+     "admission_pauses": 0,
+     "cpu_seconds": 873.939404,
+     "memory_harness_pss_bytes": 2283878400,
+     "memory_pss_bytes": 2035253248,
+     "memory_rss_bytes": 2933850112,
+     "mutants": 4283,
+     "outcome_sha256": "0a46cec462b5422e31580bc5245bba7a388a2c7bcdeb9b5ed854f3092cd961f4",
+     "peak_process_count": 24,
+     "wall_seconds": 314.063093761
+    }
+   },
+   "warmup": false
+  },
+  {
+   "order": [
+    "base",
+    "head"
+   ],
+   "round": 2,
+   "runs": {
+    "base": {
+     "admission_pauses": 0,
+     "cpu_seconds": 1192.1126060000001,
+     "memory_harness_pss_bytes": 3722569728,
+     "memory_pss_bytes": 3714955264,
+     "memory_rss_bytes": 4334112768,
+     "mutants": 4283,
+     "outcome_sha256": "31e4cc9d1b87abb813c5e83358523846e87166a0d61b998edff59ee588e901a8",
+     "peak_process_count": 24,
+     "wall_seconds": 452.1200297570001
+    },
+    "head": {
+     "admission_pauses": 0,
+     "cpu_seconds": 875.6525220000001,
+     "memory_harness_pss_bytes": 2330786816,
+     "memory_pss_bytes": 2189833216,
+     "memory_rss_bytes": 2982580224,
+     "mutants": 4283,
+     "outcome_sha256": "64b821bfea532c6b3191cb1924955145b80b6f9023b412fe30a44be0b1e61ee3",
+     "peak_process_count": 24,
+     "wall_seconds": 317.3169632899999
+    }
+   },
+   "warmup": false
+  }
+ ],
+ "rounds_requested": 3,
+ "warmups": 0,
+ "workers": 4,
+ "workload": "es-toolkit-4w"
+}

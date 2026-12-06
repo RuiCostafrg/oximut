@@ -174,8 +174,8 @@ export class SelectionSupport {
         // Mutant slots of this stream's current setup, in the order its recorder first
         // saw them. Every setup installs a fresh recorder whose indices restart at zero.
         let table: number[] = [];
-        // The slots this stream hit outside a test, to be un-named if it proves to have
-        // run a second file.
+        // The slots this stream hit outside a test while it still named one file, to be
+        // un-named if it proves to have run a second file.
         const streamOutside: number[] = [];
         // The test file this stream's worker ran, if it named one the suite has.
         let streamFile: string | undefined;
@@ -217,7 +217,7 @@ export class SelectionSupport {
               if (slot === undefined) reasons.add('missing-or-invalid-probe-records');
               else if (slot >= 0) {
                 outside[slot] = 1;
-                streamOutside.push(slot);
+                if (readies === 1) streamOutside.push(slot);
                 if (streamFile === undefined) unnamed[slot] = 1;
                 else {
                   const named = outsideFiles[slot] ?? new Set<string>();

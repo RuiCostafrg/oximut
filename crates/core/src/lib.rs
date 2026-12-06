@@ -186,8 +186,8 @@ pub struct Coverage {
     pub unprobed: std::collections::BTreeMap<String, String>,
 }
 
-/// A per-test selection names at most this many covering tests; a mutant covered by
-/// more runs whole files instead, so a request stays far below the transport limit.
+/// A per-test selection names at most this many distinct (file, name) pairs; a mutant
+/// covered by more runs whole files instead, so a request stays far below the transport limit.
 const MAX_FILTERED_IDS: usize = 20_000;
 
 /// How finely a mutant's tests are selected from the baseline's hits.
