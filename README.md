@@ -62,7 +62,8 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
 
 ### Highlights
 
-- **2x faster than Stryker or better on 6 of 7 projects:** on Linux, hookable, ufo, pathe, tslog and both
+- **Half of Stryker's wall time or less on 6 of 7 projects** (each tool runs its own, slightly different
+  mutant set; see above): on Linux, hookable, ufo, pathe, tslog and both
   es-toolkit scopes run in 0.22x–0.46x of Stryker's wall time at 2 and 4 workers (es-toolkit, 4,300 mutants:
   0.26x–0.31x). On macOS the same projects run in 0.30x–0.36x, except tslog at 0.44x, whose interval reaches
   0.51x. colord-scale, with identical outcomes for all 206 mutants, runs in 0.28x (2 workers) and 0.25x (4 workers).
@@ -70,10 +71,11 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
   more CPU), meeting the 0.80x target everywhere.
 - **Less memory on Linux:** peak summed RSS meets the 0.80x target in 22 of 28 Linux cells, down to 0.16x
   (es-toolkit, 4 workers).
-- **Not there yet:** std-env misses wall (0.50x–0.67x) and memory (0.92x–1.15x) everywhere; it has one test
+- **Not there yet:** std-env misses summed RSS everywhere (0.92x–1.15x) and wall on Linux arm64 and Linux x64
+  at 4 workers (0.56x–0.58x); its Linux x64 and macOS 2-worker wall intervals straddle 0.50x. It has one test
   file, most of its mutants run at module load and need the whole suite, and Stryker runs no test for 20 of its
   100 mutants. On macOS, summed RSS misses on ufo (0.88x) and es-toolkit-no-globalthis (0.88x), and tslog and
-  es-toolkit straddle 0.80x; Linux ufo at 2 workers is at 0.81x–0.83x.
+  es-toolkit straddle 0.80x. ufo at 2 workers misses it on Linux arm64 (0.83x) and straddles it on Linux x64 (0.81x).
 
 Since the [2026-12-03 campaign](benchmarks/results/2026-12-03-three-platforms/README.md), cells meeting the wall
 target went from 4/14 to 12/14 on each Linux platform and from 0/5 to 5/7 on macOS; summed RSS from 8/14 and 7/14
@@ -122,7 +124,6 @@ including 4 workers.
 
 - Wall <= 0.50x: met in 12 of 14 cells; missed: std-env 4w; inconclusive: std-env 2w.
 - CPU <= 0.80x: met in 14 of 14 cells.
-- Memory (Pss) <= 0.80x: met in 14 of 14 cells.
 - Memory (summed RSS) <= 0.80x: met in 11 of 14 cells; missed: std-env 2w, std-env 4w; inconclusive: ufo 2w.
 
 ### Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)
@@ -133,13 +134,12 @@ including 4 workers.
 | es-toolkit-no-globalthis | 0.278 | 0.286 | 0.241 | 0.249 | 0.454 | 0.136 | 0.469 | 0.169 |
 | hookable | 0.261 | 0.253 | 0.234 | 0.216 | 0.560 | 0.463 | 0.686 | 0.572 |
 | pathe | 0.378 | 0.341 | 0.338 | 0.333 | 0.547 | 0.439 | 0.633 | 0.539 |
-| std-env | **0.567** | **0.577** | 0.548 | 0.571 | 0.689 | 0.792 ? | **0.921** | **1.146** |
+| std-env | **0.567** | **0.577** | 0.548 | 0.571 | 0.689 | 0.792 | **0.921** | **1.146** |
 | tslog | 0.445 | 0.456 | 0.392 | 0.403 | 0.657 | 0.627 | 0.714 | 0.655 |
 | ufo | 0.318 | 0.291 | 0.289 | 0.271 | 0.688 | 0.488 | **0.825** | 0.623 |
 
 - Wall <= 0.50x: met in 12 of 14 cells; missed: std-env 2w, std-env 4w.
 - CPU <= 0.80x: met in 14 of 14 cells.
-- Memory (Pss) <= 0.80x: met in 13 of 14 cells; inconclusive: std-env 4w.
 - Memory (summed RSS) <= 0.80x: met in 11 of 14 cells; missed: std-env 2w, std-env 4w, ufo 2w.
 
 ### macOS arm64 (`macos-15`, 3 CPUs)

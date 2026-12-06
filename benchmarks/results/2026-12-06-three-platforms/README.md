@@ -32,7 +32,8 @@ worker count, with no cache, on its own runner. Method: [multi-project benchmark
 ## Memory metrics
 
 * **Summed RSS** counts a page shared by forked workers once per process. It is the goal's memory metric
-  on every platform, and the only memory figure on macOS.
+  on every platform, and the only memory figure in the macOS tables (the detailed macOS `summary.md` also
+  reports a `phys_footprint` ratio, for reference).
 * **Pss** (Linux only) divides each shared page among the processes that map it. It is shown for
   reference.
 
@@ -57,7 +58,6 @@ worker count, with no cache, on its own runner. Method: [multi-project benchmark
 
 - Wall <= 0.50x: met in 12 of 14 cells; missed: std-env 4w; inconclusive: std-env 2w.
 - CPU <= 0.80x: met in 14 of 14 cells.
-- Memory (Pss) <= 0.80x: met in 14 of 14 cells.
 - Memory (summed RSS) <= 0.80x: met in 11 of 14 cells; missed: std-env 2w, std-env 4w; inconclusive: ufo 2w.
 
 ## Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)
@@ -69,7 +69,7 @@ worker count, with no cache, on its own runner. Method: [multi-project benchmark
 | pathe | 2 | 498 / 484 | 388 (387) | 19.4 / 50.4 | 0.378 [0.372, 0.390] | 0.338 [0.329, 0.349] | 0.547 [0.539, 0.564] | 0.633 [0.625, 0.657] | 5 | Neoverse-N2 |
 | pathe | 4 | 498 / 484 | 388 (387) | 12.7 / 37.0 | 0.341 [0.333, 0.350] | 0.333 [0.325, 0.339] | 0.439 [0.405, 0.503] | 0.539 [0.487, 0.564] | 5 | Neoverse-N2 |
 | std-env | 2 | 99 / 100 | 91 (73) | 5.5 / 9.3 | **0.567 [0.554, 0.603]** | 0.548 [0.519, 0.553] | 0.689 [0.682, 0.705] | **0.921 [0.915, 0.931]** | 5 | Neoverse-N2 |
-| std-env | 4 | 99 / 100 | 91 (73) | 4.5 / 7.7 | **0.577 [0.571, 0.641]** | 0.571 [0.548, 0.599] | 0.792 [0.785, 0.806] ? | **1.146 [1.137, 1.153]** | 5 | Neoverse-N2 |
+| std-env | 4 | 99 / 100 | 91 (73) | 4.5 / 7.7 | **0.577 [0.571, 0.641]** | 0.571 [0.548, 0.599] | 0.792 [0.785, 0.806] | **1.146 [1.137, 1.153]** | 5 | Neoverse-N2 |
 | tslog | 2 | 848 / 846 | 658 (658) | 48.0 / 107.7 | 0.445 [0.426, 0.471] | 0.392 [0.376, 0.412] | 0.657 [0.607, 0.695] | 0.714 [0.665, 0.737] | 5 | Neoverse-N2 |
 | tslog | 4 | 848 / 846 | 658 (658) | 23.5 / 51.5 | 0.456 [0.441, 0.464] | 0.403 [0.398, 0.407] | 0.627 [0.615, 0.655] | 0.655 [0.646, 0.680] | 5 | Neoverse-V3 |
 | ufo | 2 | 723 / 706 | 519 (519) | 19.7 / 61.0 | 0.318 [0.318, 0.323] | 0.289 [0.282, 0.292] | 0.688 [0.672, 0.709] | **0.825 [0.810, 0.840]** | 5 | Neoverse-N2 |
@@ -81,7 +81,6 @@ worker count, with no cache, on its own runner. Method: [multi-project benchmark
 
 - Wall <= 0.50x: met in 12 of 14 cells; missed: std-env 2w, std-env 4w.
 - CPU <= 0.80x: met in 14 of 14 cells.
-- Memory (Pss) <= 0.80x: met in 13 of 14 cells; inconclusive: std-env 4w.
 - Memory (summed RSS) <= 0.80x: met in 11 of 14 cells; missed: std-env 2w, std-env 4w, ufo 2w.
 
 ## macOS arm64 (`macos-15`, 3 CPUs)

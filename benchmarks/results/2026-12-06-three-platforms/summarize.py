@@ -18,7 +18,7 @@ import multi_project_report as report  # noqa: E402
 PLATFORMS = {'linux-x64': 'Linux x64 (`ubuntu-24.04`, 4 vCPUs)',
              'linux-arm64': 'Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)',
              'macos-arm64': 'macOS arm64 (`macos-15`, 3 CPUs)'}
-TARGETS = {'wall': .50, 'cpu': .80, 'pss': .80, 'rss': .80}
+TARGETS = {'wall': .50, 'cpu': .80, 'pss': None, 'rss': .80}  # Pss is reference only
 NAMES = {'wall': 'Wall', 'cpu': 'CPU', 'pss': 'Memory (Pss)', 'rss': 'Memory (summed RSS)'}
 
 
@@ -28,7 +28,7 @@ def collect(cells, platform):
     loaded = report.load_cells(cells)
     summaries = sorted((report.summarize_cell(cell) for cell in loaded), key=report.sort_key)
     (destination / 'summary.json').write_text(json.dumps(summaries, indent=1, sort_keys=True) + '\n')
-    (destination / 'summary.md').write_text(report.render_markdown(summaries) + '\n')
+    (destination / 'summary.md').write_text(report.render_markdown(summaries).rstrip('\n') + '\n')
     # Every run of every cell, without the bulky per-mutant outcome maps and log text.
     rounds = [{**{key: cell.get(key) for key in ('project', 'workers', 'status', 'machine', 'versions', 'oximut')},
                'runs': [{key: value for key, value in run.items() if key not in ('diagnostics', 'log_tail')}
@@ -50,6 +50,8 @@ def shown(summary, metric, interval=True):
     text = f"{ratio['median']:.3f}"
     if interval:
         text += f" [{ratio['low']:.3f}, {ratio['high']:.3f}]"
+    if TARGETS[metric] is None:
+        return text
     state = verdict(ratio, TARGETS[metric])
     return f'**{text}**' if state == 'missed' else f'{text} ?' if state == 'inconclusive' else text
 
@@ -96,6 +98,8 @@ def verdicts(platform):
     summaries = load(platform)
     lines = []
     for metric in ['wall', 'cpu', *memory_metrics(platform)]:
+        if TARGETS[metric] is None:
+            continue
         groups = {'met': [], 'missed': [], 'inconclusive': []}
         for s in summaries:
             groups[verdict(s['ratios'][metric], TARGETS[metric])].append(f"{s['project']} {s['workers']}w")

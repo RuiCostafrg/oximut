@@ -20,7 +20,7 @@ PLATFORMS = [('linux-x64', 'Linux x64'), ('linux-arm64', 'Linux arm64'), ('macos
 METRICS = {
     'wall': ('Wall time', 'Oximut / Stryker wall time at 2 workers (lower is better)', .50, 'target 0.50 (2x faster)'),
     'cpu': ('CPU time', 'Oximut / Stryker CPU time of the process tree at 2 workers (lower is better)', .80, 'target 0.80'),
-    'pss': ('Memory (Pss)', 'Oximut / Stryker peak memory, Pss, at 2 workers; Linux only (macOS has no Pss)', .80, 'target 0.80'),
+    'pss': ('Memory (Pss)', 'Oximut / Stryker peak memory, Pss, at 2 workers; Linux only; reference, not a goal', None, None),
     'rss': ('Memory (summed RSS)', 'Oximut / Stryker peak memory, summed RSS, at 2 workers (counts shared pages once per process)', .80, 'target 0.80'),
 }
 THEMES = {
@@ -57,7 +57,7 @@ def chart(metric, theme, data):
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" viewBox="0 0 {WIDTH} {height}" '
            f'role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, Segoe UI, sans-serif">',
            f'<title id="t">{esc(title)}: Oximut / Stryker</title>',
-           f'<desc id="d">{esc(subtitle)}. Dashed line: {esc(target_label)}.</desc>',
+           f'<desc id="d">{esc(subtitle)}.' + (f' Dashed line: {esc(target_label)}.' if target_label else '') + '</desc>',
            f'<rect width="{WIDTH}" height="{height}" rx="8" fill="{t["surface"]}"/>',
            f'<text x="20" y="30" font-size="17" font-weight="600" fill="{t["ink"]}">{esc(title)}</text>',
            f'<text x="20" y="50" font-size="12" fill="{t["ink2"]}">{esc(subtitle)}</text>']
@@ -68,8 +68,9 @@ def chart(metric, theme, data):
         out.append(f'<circle cx="{lx + 5}" cy="70" r="5" fill="{t["series"][i]}"/>')
         out.append(f'<text x="{lx + 15}" y="74" font-size="12" fill="{t["ink2"]}">{esc(name)}</text>')
         lx += 30 + 8 * len(name)
-    # Target-met region, recessive.
-    out.append(f'<rect x="{LEFT}" y="{TOP - 8}" width="{x(target) - LEFT:.1f}" height="{ROW * len(PROJECTS) + 8}" fill="{t["band"]}"/>')
+    # Target-met region, recessive (none for a reference metric).
+    if target is not None:
+        out.append(f'<rect x="{LEFT}" y="{TOP - 8}" width="{x(target) - LEFT:.1f}" height="{ROW * len(PROJECTS) + 8}" fill="{t["band"]}"/>')
     # Grid and ticks.
     bottom = TOP + ROW * len(PROJECTS)
     for tick in [0, .25, .5, .75, 1.0, 1.25]:
@@ -79,11 +80,13 @@ def chart(metric, theme, data):
                    f'style="font-variant-numeric: tabular-nums">{tick:.2f}</text>')
     out.append(f'<line x1="{x(1):.1f}" y1="{TOP - 8}" x2="{x(1):.1f}" y2="{bottom}" stroke="{t["axis"]}" stroke-width="1"/>')
     out.append(f'<text x="{x(1) + 4:.1f}" y="{TOP - 12}" font-size="11" fill="{t["ink2"]}">parity with Stryker</text>')
-    tx = x(target)
-    out.append(f'<line x1="{tx:.1f}" y1="{TOP - 8}" x2="{tx:.1f}" y2="{bottom}" stroke="{t["ink"]}" stroke-width="1.5" stroke-dasharray="5 4"/>')
-    out.append(f'<text x="{tx - 4:.1f}" y="{TOP - 12}" font-size="11" fill="{t["ink"]}" text-anchor="end">{esc(target_label)}</text>')
+    if target is not None:
+        tx = x(target)
+        out.append(f'<line x1="{tx:.1f}" y1="{TOP - 8}" x2="{tx:.1f}" y2="{bottom}" stroke="{t["ink"]}" stroke-width="1.5" stroke-dasharray="5 4"/>')
+        out.append(f'<text x="{tx - 4:.1f}" y="{TOP - 12}" font-size="11" fill="{t["ink"]}" text-anchor="end">{esc(target_label)}</text>')
+    caption = 'Oximut / Stryker ratio' + (' (shaded: target met)' if target is not None else ' (reference metric, no target)')
     out.append(f'<text x="{LEFT + plot_w / 2:.1f}" y="{bottom + 38}" font-size="11" fill="{t["ink2"]}" text-anchor="middle">'
-               'Oximut / Stryker ratio (shaded: target met)</text>')
+               f'{caption}</text>')
     # Rows.
     offsets = {0: -8, 1: 0, 2: 8}
     for r, project in enumerate(PROJECTS):
