@@ -99,7 +99,8 @@ class PreciseSelection(unittest.TestCase):
         self.assertTrue(outside_hits, coverage)
         for hit in outside_hits:
             mutant = next(item for item in selections if item['id'] == hit['mutantId'])
-            self.assertEqual(mutant['selection']['mode'], 'full', mutant)
+            # Files that evaluated it while no test ran are known, so only they run.
+            self.assertIn(mutant['selection']['mode'], ('files', 'full'), mutant)
             self.assertTrue(any('outside' in reason.lower() for reason in mutant['selection']['reasons']), mutant)
 
         no_coverage = [mutant for mutant in selections if mutant['outcome'] == 'no-coverage']
