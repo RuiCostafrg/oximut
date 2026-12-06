@@ -1917,6 +1917,42 @@ mod tests {
     }
 
     #[test]
+    fn only_files_selections_with_files_can_use_a_template() {
+        let one = Arc::new(vec![]);
+        let job = |id: usize, mode: &str, files: serde_json::Value, deadline_ms: u64| {
+            let mut job = request();
+            job.resident = Some(one.clone());
+            job.precollect = Some(true);
+            job.deadline_ms = deadline_ms;
+            job.selection = serde_json::from_value(serde_json::json!({
+                "mode": mode, "files": files, "selectedTests": 1, "totalTests": 1, "reasons": []
+            }))
+            .unwrap();
+            (id, job)
+        };
+        let mut jobs = Vec::new();
+        // Enough lanes for a template, but not eligible for one: they stay with the zygote's lanes,
+        // costliest first, ahead of the file set that does use a template.
+        for id in 0..6 {
+            jobs.push(job(id, "full", serde_json::json!(["a"]), 100));
+            jobs.push(job(10 + id, "files", serde_json::json!([]), 200));
+            jobs.push(job(20 + id, "files", serde_json::json!(["b"]), 50));
+        }
+        let ids = group_by_helper(jobs)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                10, 11, 12, 13, 14, 15, // empty files, 200
+                0, 1, 2, 3, 4, 5, // full mode, 100
+                20, 21, 22, 23, 24, 25, // the template set
+            ]
+        );
+    }
+
+    #[test]
     fn lanes_are_priced_as_they_travel_in_a_batch() {
         let code = "export const n = 1;\n".repeat(5000);
         let module = |name: &str| Mutation {

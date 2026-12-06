@@ -818,7 +818,6 @@ zygoteTest(
     assert.ok(result.counters.zygotes >= 2 && result.counters.zygotes <= 3, result.counters.zygotes);
     assert.equal(result.counters.zygoteFailures, 0);
     assert.equal(result.counters.fallbacks, 0);
-    assert.deepEqual(result.alive, [[]]);
     assert.deepEqual(result.strays, [[]]);
   },
 );

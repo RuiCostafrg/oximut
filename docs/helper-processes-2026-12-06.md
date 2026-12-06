@@ -40,8 +40,9 @@ it, where a lane needs it unless its template is known to be ready (a lane witho
 template is still building, failed or was rejected, counts as needing it; the check also runs when a
 build resolves). A batch that ends on zygote lanes leaves it for the next batch; `close()` drops every
 zygote that has no worker. A batch without precollect drops the template carried over from the one before.
-The barrier path (a batch of no more lanes than slots, or threads) keeps the zygote as before: there is no
-queue order there, and the last small batch is followed by `close()`.
+The barrier path (a batch of no more lanes than slots, or threads) skips the rolling retirement rule and keeps
+the zygote as before: all its lanes start together, so nothing inside the batch says when the zygote stops
+being needed, and the last small batch is followed by `close()`.
 
 ## Paired results (same runner, alternating rounds, 8 rounds, median ratio new/main, 95% bootstrap CI)
 
