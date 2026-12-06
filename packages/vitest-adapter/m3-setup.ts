@@ -1,6 +1,6 @@
 import { openSync, writeSync } from 'node:fs';
 import { threadId } from 'node:worker_threads';
-import { expect, TestRunner } from 'vitest';
+import { afterAll, expect, TestRunner } from 'vitest';
 import { createRecorder } from './probe-recorder.ts';
 
 // Installed before the user's setup files and test module imports. A hit is attributed
@@ -36,6 +36,9 @@ Object.defineProperty(globalThis, '__oximut_m3_hit__', {
   configurable: true,
   value: recorder.hit,
 });
+
+// Evaluation counts for the lanes' hit limits, once the file's tests have run.
+afterAll(() => recorder.counts());
 
 // Reading a function's source can observe a mutation without evaluating its
 // expression. Hit absence cannot establish no-coverage after that observation.

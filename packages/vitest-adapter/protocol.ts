@@ -39,6 +39,11 @@ export interface Coverage {
     testRanges?: [number, number][];
   }[];
   reasons: string[];
+  /**
+   * Evaluations of the mutants the baseline evaluated more than 1,000 times, present
+   * only when every probe stream reported them.
+   */
+  hitCounts?: Record<string, number>;
 }
 
 export interface Request {
@@ -57,6 +62,12 @@ export interface Request {
    * still allows. Optional; ignored for every other kind of job.
    */
   cpuBudgetMs?: number;
+  /**
+   * Lanes of the shared controller: stop the lane's worker as a timeout once it has
+   * taken the mutated branch more than this many times. Optional; ignored for every
+   * other kind of job.
+   */
+  hitLimit?: number;
   /** Per-baseline file concurrency; mutants always use one worker. */
   workers?: number;
   mutation: null | { id: string; file: string; code: string; map: Record<string, unknown> };

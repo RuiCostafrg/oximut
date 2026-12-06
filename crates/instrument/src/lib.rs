@@ -1990,6 +1990,7 @@ fn switch_shared(
         generated.diagnostics.push("mutation switching fallback: nested expression expansion exceeds size budget; using fresh static mutants".into());
         return Ok((generated, Switch::Static));
     }
+    let loops = loop_spans(&parsed.program);
     struct Output {
         code: String,
         origins: Vec<usize>,
@@ -2025,6 +2026,7 @@ fn switch_shared(
         start: usize,
         end: usize,
         edits: &[(&Edit, &str)],
+        loops: &[(usize, usize)],
         skip: &[Skip],
         replacement: Option<&Edit>,
         probes: bool,
@@ -2085,8 +2087,8 @@ fn switch_shared(
                 // A run of statements cannot sit in a ternary: guard it with an
                 // `if` instead. The mutated branch is the empty one.
                 for &index in &group {
-                    let id = edits[index].1;
-                    output.insert(&format!("if ({ACTIVE_MUTANT} === \"{id}\") {{}} else "), a);
+                    let (edit, id) = edits[index];
+                    output.insert(&format!("if ({}) {{}} else ", selected(id, edit, loops)), a);
                 }
                 output.insert("{ ", a);
                 if probes {
@@ -2095,7 +2097,7 @@ fn switch_shared(
                         output.insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"); "), a);
                     }
                 }
-                render(source, a, b, edits, &nested, None, probes, output);
+                render(source, a, b, edits, loops, &nested, None, probes, output);
                 output.insert(" }", b);
                 cursor = b;
                 continue;
@@ -2105,8 +2107,18 @@ fn switch_shared(
                 // What this alternative replaces is not in its program.
                 let mut gone = nested.clone();
                 gone.push(Skip::Within(edit.span));
-                output.insert(&format!("({ACTIVE_MUTANT} === \"{id}\" ? ("), a);
-                render(source, a, b, edits, &gone, Some(edit), probes, output);
+                output.insert(&format!("({} ? (", selected(id, edit, loops)), a);
+                render(
+                    source,
+                    a,
+                    b,
+                    edits,
+                    loops,
+                    &gone,
+                    Some(edit),
+                    probes,
+                    output,
+                );
                 output.insert(") : (", a);
             }
             // The probes precede the original operands, exactly as in
@@ -2118,7 +2130,7 @@ fn switch_shared(
                 }
                 output.insert("(", a);
             }
-            render(source, a, b, edits, &nested, None, probes, output);
+            render(source, a, b, edits, loops, &nested, None, probes, output);
             if probes {
                 output.insert(")", b);
             }
@@ -2136,6 +2148,7 @@ fn switch_shared(
             0,
             source.len(),
             &edits,
+            &loops,
             &[],
             None,
             probes,
@@ -2258,6 +2271,59 @@ fn injected_global_conflict(program: &Program<'_>, reserved: Option<&str>) -> bo
 
 const PROBE_HOOK: &str = "__oximut_m3_hit__";
 const ACTIVE_MUTANT_SLOT: &str = "__oximut_active__";
+
+/// Called each time a switch takes its mutated branch, so that a lane can stop a mutant
+/// that runs far more often than its original did (the hit limit, see docs/deadlines.md).
+/// It is only defined in a worker that was given a limit, and the name contains
+/// [`ACTIVE_MUTANT_SLOT`], so a source that mentions it gets no switches at all.
+const COUNT_HIT: &str = "globalThis.__oximut_active__hit?.()";
+
+/// The condition of a switch: whether mutant `id` is the active one, counting that hit
+/// when `edit` lies inside a loop (see [`loop_spans`]).
+fn selected(id: &str, edit: &Edit, loops: &[(usize, usize)]) -> String {
+    let (start, end) = (edit.expression.start as usize, edit.expression.end as usize);
+    if loops.iter().any(|&(from, to)| from <= start && end <= to) {
+        format!("{ACTIVE_MUTANT} === \"{id}\" && ({COUNT_HIT}, true)")
+    } else {
+        format!("{ACTIVE_MUTANT} === \"{id}\"")
+    }
+}
+
+/// The spans of the loops of a program. Only a mutant inside a loop can make its test run
+/// forever by taking its mutated branch again and again, so only its switch counts its
+/// hits (for the hit limit); every other switch stays as short as before, which keeps
+/// the transformed modules, and the memory that holds them, from growing by a quarter.
+/// A mutant that loops through a callback or a call is left to the deadline and the CPU
+/// budget, as before.
+fn loop_spans(program: &Program<'_>) -> Vec<(usize, usize)> {
+    #[derive(Default)]
+    struct Loops(Vec<(usize, usize)>);
+    impl<'a> Visit<'a> for Loops {
+        fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+            walk::walk_for_statement(self, it);
+        }
+        fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+            walk::walk_for_in_statement(self, it);
+        }
+        fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+            walk::walk_for_of_statement(self, it);
+        }
+        fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+            walk::walk_while_statement(self, it);
+        }
+        fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+            walk::walk_do_while_statement(self, it);
+        }
+    }
+    let mut loops = Loops::default();
+    loops.visit_program(program);
+    loops.0
+}
 
 /// The active mutant, as a switch reads it. Reading `process.env` costs about 190 ns
 /// (3 ns for a global), and a loop evaluates a switched expression on every
@@ -4083,6 +4149,24 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
                 execute(&switched.code, &switched.id)
             );
         }
+    }
+
+    #[test]
+    fn only_the_switches_inside_a_loop_count_their_hits() {
+        let source = "export const f = (n: number) => n < 3 ? 1 : 2;\nexport const g = (n: number) => { let i = 0; while (i < n) { i += 1; } for (let j = 0; j < n; j++) { i -= 1; } return i; };\n";
+        let path = Path::new("/project/src/a.ts");
+        let shared = super::generate_switched("src/a.ts", path, source, &Families::new()).unwrap();
+        let code = shared.mutants[0].code.to_string();
+        // A switch is one `=== "id"` test of the active mutant; some of them carry the counter.
+        let switches = code.matches("OXIMUT_ACTIVE_MUTANT").count();
+        let counting = code.matches("__oximut_active__hit").count();
+        assert!(counting > 0, "a mutant in a loop counts its hits");
+        assert!(counting < switches, "a mutant outside a loop does not");
+        let before_loop = &code[..code.find("while").unwrap()];
+        assert!(
+            !before_loop.contains("__oximut_active__hit"),
+            "{before_loop}"
+        );
     }
 
     #[test]

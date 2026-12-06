@@ -81,6 +81,26 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   explicit `--timeout-ms` or `--timeout-constant-ms` turns it off: the deadline you
   chose is the only one. The report's `deadlineMs` stays the wall-clock deadline, so
   a `timeout` that is far below it was stopped by the budget.
+* A rolling lane also has a **hit limit**, as StrykerJS has: it is stopped once it has
+  taken its mutated branch too often.
+
+  ```text
+  lane hit limit = max(100 * evaluations of the mutant in the baseline, 100000)
+  ```
+
+  The switch of a mutant that sits inside a loop (`for`, `for in`, `for of`, `while`,
+  `do while`) counts each time it takes the mutated branch; every other switch is
+  unchanged, so the transformed modules do not grow (a mutant that loops through a callback
+  or a call is left to its deadline and CPU budget). A forked lane worker that passes the limit exits at once,
+  past any `catch` and exit handler, and the lane is a `timeout` (`Hit limit reached`,
+  `busy`). The instrumented baseline counts the evaluations: a mutant it evaluated at most
+  1,000 times has the floor. StrykerJS stops a mutant at 100 times its dry run's hits and
+  reports a timeout; the floor means Oximut does so only where StrykerJS would, and leaves
+  far room for mutants that fail by recursing until the stack overflows, which StrykerJS
+  reports as timeouts but Oximut keeps as kills (on es-toolkit they take at most about
+  8,000 evaluations). A mutant gets no limit when its file is not a shared switched module (static fallback modules carry no counter), carries no probes, test selection is
+  off, coverage is incomplete, a probe stream did not report its counts, the worker is a
+  thread, or the deadline is the user's own (`--timeout-ms`, `--timeout-constant-ms`).
 * The result is bounded by 86400000 ms (24 h).
 
 An adapter that reports no per-file times (a custom adapter) gets the baseline job's wall
