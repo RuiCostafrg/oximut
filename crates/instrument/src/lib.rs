@@ -2267,7 +2267,7 @@ const COUNT_HIT: &str = "globalThis.__oximut_active__hit?.()";
 
 /// The condition of a switch: whether mutant `id` is the active one, counting that hit.
 fn selected(id: &str) -> String {
-    format!("{ACTIVE_MUTANT} === \"{id}\" && ({COUNT_HIT}, true)")
+    format!("{ACTIVE_MUTANT} === \"{id}\"")
 }
 
 /// The active mutant, as a switch reads it. Reading `process.env` costs about 190 ns
