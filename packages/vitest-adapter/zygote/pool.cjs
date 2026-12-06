@@ -717,6 +717,26 @@ function takeIneligible() {
   return taken;
 }
 
+/**
+ * Kill every general zygote that has no worker and no pending spawn, resolving once it has
+ * exited. The next mutant that needs one starts it again, like the first.
+ */
+function dropZygotes() {
+  const gone = [];
+  for (const [key, zygote] of zygotes) {
+    if (zygote.failed || zygote.children.size || zygote.waiting.length) continue;
+    zygotes.delete(key);
+    zygote.failed = true;
+    clearTimeout(zygote.readyTimer);
+    if (zygote.process.exitCode === null && zygote.process.signalCode === null)
+      gone.push(new Promise((resolve) => zygote.process.once('exit', () => resolve())));
+    try {
+      zygote.process.kill('SIGKILL');
+    } catch {}
+  }
+  return Promise.all(gone).then(() => {});
+}
+
 /** Forget every template (their modules are stale), killing the zygotes. */
 function dropTemplates() {
   for (const name of [...templates.keys()]) dropTemplate(name);
@@ -730,5 +750,6 @@ module.exports = {
   takeIneligible,
   dropTemplate,
   dropTemplates,
+  dropZygotes,
   counters,
 };

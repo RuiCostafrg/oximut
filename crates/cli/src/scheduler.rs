@@ -2,7 +2,7 @@
 //! so detached grandchildren can never be mistaken for a sibling slot's work.
 use super::trace;
 use super::*;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -394,9 +394,81 @@ struct ZygoteWatchdog {
 /// Splits jobs into those that can be lanes of a shared controller (they carry the
 /// resident module of their file) and those that cannot (see [`Scheduler::run_jobs`]).
 type Jobs = Vec<(usize, Request)>;
+/// Lanes a file set needs before the adapter builds a template for it (the adapter reads the same
+/// variable: an integer of at least 1, else 6).
+fn min_template_lanes() -> usize {
+    std::env::var("OXIMUT_PRECOLLECT_MIN_LANES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value >= 1)
+        .unwrap_or(6)
+}
 fn split_unshared(jobs: Jobs) -> (Jobs, Jobs) {
     jobs.into_iter()
         .partition(|(_, job)| job.resident.is_some())
+}
+/// Orders lanes so that the ones one helper process serves run next to each other across the
+/// whole queue, not only inside one batch. With precollect a lane forks from the template of
+/// its selected test files, and the others from the general zygote. The controller retires a
+/// template when its lanes are done and the zygote when no lane needs it, so a file set that
+/// came back in a later batch would boot its helper again.
+///
+/// Per resident module set (a batch never mixes two): first the lanes of the general zygote and of
+/// the file sets too small for a template (under the adapter's minimum, `OXIMUT_PRECOLLECT_MIN_LANES`
+/// or 6, counted over the queue where the adapter counts per batch), then one file set after another.
+/// Only a lane whose selection is in `files` mode can use a template. The threshold is a heuristic
+/// that decides the order and nothing else: a lane that ends up on the other helper still gets the
+/// same outcome. Within each class the
+/// costliest come first (the lane's own deadline for the zygote's lanes, the largest deadline of a
+/// set for a set), so the lanes that end a batch are the cheap ones and no slot waits for one long
+/// lane while the others are idle. The sort is stable: lanes of one set keep their order, and a
+/// set's lanes stay together.
+fn group_by_helper(jobs: Jobs) -> Jobs {
+    let min_template_lanes = min_template_lanes();
+    let mut residents: HashMap<usize, usize> = HashMap::new();
+    // (resident, files) -> (lanes, first position, largest deadline)
+    let mut sets: HashMap<(usize, &[String]), (usize, usize, u64)> = HashMap::new();
+    let keys: Vec<(usize, Option<&[String]>)> = jobs
+        .iter()
+        .map(|(_, job)| {
+            let set = job
+                .resident
+                .as_ref()
+                .map_or(0, |set| Arc::as_ptr(set) as usize);
+            let next = residents.len();
+            let resident = *residents.entry(set).or_insert(next);
+            let files = job
+                .selection
+                .as_ref()
+                .filter(|selection| job.precollect == Some(true) && selection.mode == "files")
+                .map(|selection| selection.files.as_slice())
+                .filter(|files| !files.is_empty());
+            if let Some(files) = files {
+                let next = sets.len();
+                let entry = sets.entry((resident, files)).or_insert((0, next, 0));
+                entry.0 += 1;
+                entry.2 = entry.2.max(job.deadline_ms);
+            }
+            (resident, files)
+        })
+        .collect();
+    let order: Vec<(usize, usize, std::cmp::Reverse<u64>, usize)> = keys
+        .into_iter()
+        .zip(jobs.iter())
+        .enumerate()
+        .map(|(position, ((resident, files), (_, job)))| {
+            match files.map(|files| sets[&(resident, files)]) {
+                Some((lanes, first, cost)) if lanes >= min_template_lanes => {
+                    (resident, 1, std::cmp::Reverse(cost), first)
+                }
+                Some((_, first, cost)) => (resident, 0, std::cmp::Reverse(cost), first),
+                None => (resident, 0, std::cmp::Reverse(job.deadline_ms), position),
+            }
+        })
+        .collect();
+    let mut ordered: Vec<_> = order.into_iter().zip(jobs).collect();
+    ordered.sort_by_key(|(key, _)| *key);
+    ordered.into_iter().map(|(_, job)| job).collect()
 }
 /// Whether a job still fits the request limit once wrapped as a one-lane batch.
 // Leaves room for the batch's own, slightly longer, deadline field.
@@ -1117,6 +1189,11 @@ impl<'a> Scheduler<'a> {
                 }
                 self.budget.lanes_per_worker = 1;
             }
+            let jobs = if self.options.zygote_precollect {
+                group_by_helper(jobs)
+            } else {
+                jobs
+            };
             // Fixed at the first batch, so that later batches reuse the same lanes.
             let total = jobs.len();
             let mut width = None;
@@ -1793,6 +1870,86 @@ mod tests {
         ]);
         assert_eq!(lanes.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 2]);
         assert_eq!(unshared.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn lanes_one_helper_serves_run_next_to_each_other() {
+        let (one, two) = (Arc::new(vec![]), Arc::new(vec![]));
+        let job = |id: usize, resident: &Arc<Vec<Mutation>>, file: &str, deadline_ms: u64| {
+            let mut job = request();
+            job.resident = Some(resident.clone());
+            job.precollect = Some(!file.is_empty());
+            job.deadline_ms = deadline_ms;
+            job.selection = serde_json::from_value(serde_json::json!({
+                "mode": "files", "files": [if file.is_empty() { "a" } else { file }],
+                "selectedTests": 1, "totalTests": 1, "reasons": []
+            }))
+            .unwrap();
+            (id, job)
+        };
+        let mut jobs = vec![
+            job(0, &one, "", 100), // load-time: the general zygote
+            job(1, &one, "c", 3000),
+            job(2, &one, "", 9000),
+            job(3, &one, "c", 3000),
+            job(4, &two, "", 100),
+            job(5, &two, "a", 100),
+        ];
+        // `a` (cheap) and `b` (costly) have lanes enough for a template and interleave in the queue.
+        for id in 0..6 {
+            jobs.push(job(10 + 2 * id, &one, "a", 1000));
+            jobs.push(job(11 + 2 * id, &one, "b", 5000));
+        }
+        let ordered = group_by_helper(jobs);
+        // Per resident set: the zygote's lanes and the set too small for a template, costliest
+        // first, then the file sets with enough lanes, costliest first; each in its own order.
+        let ids = ordered.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                2, 1, 3, 0, // 9000, the set `c` (3000), 100
+                11, 13, 15, 17, 19, 21, // `b`
+                10, 12, 14, 16, 18, 20, // `a`
+                5,
+                4, // the other resident set: the set `a` (one lane, 100), then the zygote lane (100)
+            ]
+        );
+    }
+
+    #[test]
+    fn only_files_selections_with_files_can_use_a_template() {
+        let one = Arc::new(vec![]);
+        let job = |id: usize, mode: &str, files: serde_json::Value, deadline_ms: u64| {
+            let mut job = request();
+            job.resident = Some(one.clone());
+            job.precollect = Some(true);
+            job.deadline_ms = deadline_ms;
+            job.selection = serde_json::from_value(serde_json::json!({
+                "mode": mode, "files": files, "selectedTests": 1, "totalTests": 1, "reasons": []
+            }))
+            .unwrap();
+            (id, job)
+        };
+        let mut jobs = Vec::new();
+        // Enough lanes for a template, but not eligible for one: they stay with the zygote's lanes,
+        // costliest first, ahead of the file set that does use a template.
+        for id in 0..6 {
+            jobs.push(job(id, "full", serde_json::json!(["a"]), 100));
+            jobs.push(job(10 + id, "files", serde_json::json!([]), 200));
+            jobs.push(job(20 + id, "files", serde_json::json!(["b"]), 50));
+        }
+        let ids = group_by_helper(jobs)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                10, 11, 12, 13, 14, 15, // empty files, 200
+                0, 1, 2, 3, 4, 5, // full mode, 100
+                20, 21, 22, 23, 24, 25, // the template set
+            ]
+        );
     }
 
     #[test]
