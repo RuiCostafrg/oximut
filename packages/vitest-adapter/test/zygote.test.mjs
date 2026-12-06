@@ -184,6 +184,18 @@ zygoteTest(
   },
 );
 
+zygoteTest(
+  'OXIMUT_ZYGOTE_FAST_EXIT=off keeps the stock stop with the same outcomes and exits',
+  { timeout: 240000 },
+  async (t) => {
+    const result = await scenario(t, { OXIMUT_ZYGOTE: '1', OXIMUT_ZYGOTE_FAST_EXIT: 'off' });
+    assert.deepEqual(result.outcomes, expected);
+    assert.equal(result.counters.forks, workers);
+    assert.equal(result.counters.exits, workers);
+    assert.equal(result.counters.fallbacks, 0);
+  },
+);
+
 zygoteTest('baseline workers stay stock under OXIMUT_ZYGOTE', { timeout: 120000 }, async (t) => {
   const { root, job } = await fixture(t);
   const env = {
