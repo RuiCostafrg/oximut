@@ -94,7 +94,7 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   reports a timeout; the floor means Oximut does so only where StrykerJS would, and leaves
   far room for mutants that fail by recursing until the stack overflows, which StrykerJS
   reports as timeouts but Oximut keeps as kills (on es-toolkit they take at most about
-  8,000 evaluations). A mutant gets no limit when its file carries no probes, test selection is
+  8,000 evaluations). A mutant gets no limit when its file is not a shared switched module (static fallback modules carry no counter), carries no probes, test selection is
   off, coverage is incomplete, a probe stream did not report its counts, the worker is a
   thread, or the deadline is the user's own (`--timeout-ms`, `--timeout-constant-ms`).
 * The result is bounded by 86400000 ms (24 h).
