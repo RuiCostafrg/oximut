@@ -16,6 +16,10 @@ dropped. Ratios are head / base per paired round, median with a 95% bootstrap CI
 | tslog 2w | 6 | 40.8 s -> 40.9 s | 1.000 [0.989, 1.009] | 1.001 [0.989, 1.007] | 0.972 [0.948, 1.020] | identical every round |
 | tslog 4w | 6 | 33.3 s -> 33.2 s | 0.995 [0.991, 1.004] | 0.997 [0.989, 1.002] | 0.993 [0.976, 1.014] | identical every round |
 
+The es-toolkit cell ran three rounds and no warmup (it is far slower than the others), so all three are
+included. They agree: wall ratios 0.701, 0.709, 0.702 and CPU ratios 0.738, 0.739, 0.735, so a cold first round does
+not move the result, and the round order alternates between base and head.
+
 ## Reading
 
 - pathe and es-toolkit get about 30% faster wall and 26-35% less CPU. Nothing else moves: std-env (one test file,
