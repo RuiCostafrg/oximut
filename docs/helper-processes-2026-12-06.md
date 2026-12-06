@@ -101,3 +101,36 @@ is lower). The perf-gate workloads (ufo and tslog at 4 workers, es-toolkit-no-gl
 - Controller RSS (200 to 330 MiB) is the largest single item left.
 - Ordering the lanes of a group by expected duration, so a timeout candidate does not end a batch, would
   remove the hookable wall cost; it needs a duration signal the scheduler does not have for timeouts.
+
+## Update: against main with #145, #146 and #148 (run 47639354967, `diag/d-memory2`)
+
+Main now has the hit limit (#146), the fast zygote exit (#148) and selection precision (#145). The
+timeout mutants of hookable (1) and pathe (4) are stopped by the hit limit (`lane_hit_limit` events in
+the trace: 1 of 1 and 4 of 4), so the 1.1 s timeout lane that ended hookable's batches is gone. The
+remaining skew was in pathe: the last batch (47 lanes) ran 2.4 s against 1.0 s, because the file sets
+were ordered smallest first and so the costliest sets ended the queue. Lane groups are now ordered
+costliest first (a lane's own `deadline_ms`, which follows the baseline time of its selected files, for
+zygote lanes; the largest deadline of a set for a set), with sets too small for a template (fewer than
+6 lanes over the queue) with the zygote lanes. Only the order inside the helper classes changed.
+
+Paired against main 29c03b2, same runner, median new/main with 95% bootstrap CI, identical outcome hash in
+every round:
+
+| cell | rounds | summed RSS | wall | CPU |
+|---|---|---|---|---|
+| Linux x64 2w hookable | 8 | 0.802 [0.799, 0.810] | 0.999 [0.980, 1.013] | 0.973 |
+| Linux x64 2w pathe | 8 | 0.837 [0.820, 0.854] | 1.016 [1.014, 1.026] | 0.985 |
+| Linux x64 2w tslog | 8 | 0.733 [0.718, 0.743] | 0.941 [0.936, 0.948] | 0.951 |
+| Linux x64 2w ufo | 8 | 0.762 [0.731, 0.788] | 0.991 [0.977, 1.008] | 0.984 |
+| macOS 2w hookable | 6 | 0.879 [0.865, 0.942] | 0.851 [0.800, 0.888] | 0.865 |
+| macOS 2w tslog | 6 | 0.927 [0.865, 0.974] | 0.864 [0.802, 0.974] | 0.890 |
+| macOS 2w ufo | 6 | 0.885 [0.819, 0.908] | 1.057 [0.833, 1.301] | 1.069 |
+
+The macOS wall ratios are noisy (a shared 3-CPU runner); ufo's interval straddles 1. The 4-worker
+cells were not repeated: the earlier 4w run (above, before the three merges) was 0.86 to 0.90 on summed
+RSS with wall inside its wide intervals.
+
+Projection (published ratio of the three-platform page, macOS from `docs/macos-performance.md`, times the
+paired RSS ratio; not measured): x64 hookable 2w 0.77, tslog 2w 0.67, ufo 2w 0.79 (borderline); arm64
+pathe 2w 0.68, tslog 2w 0.70, hookable 2w 0.76; macOS hookable 0.68 (meets), tslog 0.87 and ufo 0.83 (do
+not). std-env is not affected.
