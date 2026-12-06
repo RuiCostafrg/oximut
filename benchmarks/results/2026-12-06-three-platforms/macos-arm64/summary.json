@@ -1,0 +1,1208 @@
+[
+ {
+  "arch": "arm64",
+  "commit": "6815e4fed0411f3e2f91a31bdb107d8aeac0a266",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [],
+  "kind": "startup",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 210,
+    "no-coverage": 28,
+    "survived": 100,
+    "timeout": 1
+   },
+   "cpu_seconds": 13.59318,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 244459328,
+   "full_suite_reasons": {
+    "outside-test-execution": 8
+   },
+   "harness_cpu_seconds": 0.7758599999999998,
+   "mutants": 339,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "79e23ca9f7d0b9194f3678bda748850682ffc8021172c2091b1ae582ea7910ec",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.000292,
+    "inputAndSchedulerPreparation": 49.252042,
+    "instrumentedBaseline": 341.116917,
+    "mutationExecution": 6399.422166,
+    "mutationPlanning": 3.1159999999999997,
+    "originalBaseline": 773.030333,
+    "postBaselineValidation": 0.000166,
+    "teardown": 71.400583
+   },
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 474710016,
+   "selection_modes": {
+    "files": 303,
+    "full": 8,
+    "none": 28
+   },
+   "stable_outcomes": true,
+   "wall_seconds": 7.656034042000016
+  },
+  "project": "hookable",
+  "ratios": {
+   "cpu": {
+    "high": 0.27838914362750405,
+    "low": 0.2041026201072069,
+    "median": 0.223062499420526,
+    "paired": [
+     0.223062499420526,
+     0.23863357768714183,
+     0.27838914362750405,
+     0.2041026201072069,
+     0.22266107659567053
+    ],
+    "rounds": 5
+   },
+   "footprint": {
+    "high": 0.49601261430579247,
+    "low": 0.4684605353643,
+    "median": 0.47647724803386615,
+    "paired": [
+     0.48401572784535984,
+     0.4684605353643,
+     0.49601261430579247,
+     0.47647724803386615,
+     0.4705404063223795
+    ],
+    "rounds": 5
+   },
+   "rss": {
+    "high": 0.7114433802278645,
+    "low": 0.6839327271418632,
+    "median": 0.6874598376847466,
+    "paired": [
+     0.705795549208616,
+     0.6874598376847466,
+     0.7114433802278645,
+     0.6854506742370475,
+     0.6839327271418632
+    ],
+    "rounds": 5
+   },
+   "wall": {
+    "high": 0.38106912701766754,
+    "low": 0.23260637069949677,
+    "median": 0.29934578715367693,
+    "paired": [
+     0.27470852432351595,
+     0.3019870870590646,
+     0.38106912701766754,
+     0.23260637069949677,
+     0.29934578715367693
+    ],
+    "rounds": 5
+   }
+  },
+  "repository": "https://github.com/unjs/hookable",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [],
+   "oximut_mutants": 339,
+   "oximut_only": 120,
+   "shared": 219,
+   "shared_agree": 219,
+   "shared_disagree": 0,
+   "stryker_mutants": 336,
+   "stryker_only": 117
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "killed": 209,
+    "no-coverage": 27,
+    "survived": 99,
+    "timeout": 1
+   },
+   "cpu_seconds": 56.974216,
+   "footprint_bytes": 509026368,
+   "harness_cpu_seconds": 2.4754199999999997,
+   "log": {
+    "initial_run_net_ms": 26.70828999999958,
+    "initial_run_overhead_ms": 541.2917100000004,
+    "initial_run_seconds": 0.0,
+    "mutation_phase_seconds": 26
+   },
+   "mutants": 336,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "bb534c65bf48e47fd262fec695aa3f3d7bfca5d1bb0e2541dfc161034aa02489",
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 688373760,
+   "stable_outcomes": true,
+   "wall_seconds": 26.731168499999995
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 37,
+   "wall_seconds": 0.7748421669999743
+  },
+  "workers": 2
+ },
+ {
+  "arch": "arm64",
+  "commit": "bc7477a01f0bd60ada017add8142c9f9d69ccdc5",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [
+   "1/388 shared mutants classified differently"
+  ],
+  "kind": "startup",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 436,
+    "no-coverage": 3,
+    "survived": 55,
+    "timeout": 4
+   },
+   "cpu_seconds": 26.763947,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 364977984,
+   "full_suite_reasons": {
+    "outside-test-execution": 30
+   },
+   "harness_cpu_seconds": 1.0184019999999983,
+   "mutants": 498,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "6830e3d3c7a7a33e52bbbafc65f1745e0490f65f6dd82df962d6d87d34e5d8ac",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.004541,
+    "inputAndSchedulerPreparation": 43.950875,
+    "instrumentedBaseline": 297.51675,
+    "mutationExecution": 13351.205,
+    "mutationPlanning": 35.988416,
+    "originalBaseline": 546.348709,
+    "postBaselineValidation": 4.2e-05,
+    "teardown": 45.921542
+   },
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 592805888,
+   "selection_modes": {
+    "files": 465,
+    "full": 30,
+    "none": 3
+   },
+   "stable_outcomes": true,
+   "wall_seconds": 13.873550042000033
+  },
+  "project": "pathe",
+  "ratios": {
+   "cpu": {
+    "high": 0.32794516806793883,
+    "low": 0.2946287803218409,
+    "median": 0.3072295270300004,
+    "paired": [
+     0.3072295270300004,
+     0.32112022126900175,
+     0.2946287803218409,
+     0.30637240114978986,
+     0.32794516806793883
+    ],
+    "rounds": 5
+   },
+   "footprint": {
+    "high": 0.5738091949515468,
+    "low": 0.5274304520102173,
+    "median": 0.5508905980491949,
+    "paired": [
+     0.5274304520102173,
+     0.545920650688351,
+     0.5508905980491949,
+     0.5631535320355123,
+     0.5738091949515468
+    ],
+    "rounds": 5
+   },
+   "rss": {
+    "high": 0.7433251022455436,
+    "low": 0.6838802257725055,
+    "median": 0.6884990105038818,
+    "paired": [
+     0.6884990105038818,
+     0.6838802257725055,
+     0.6857170062845173,
+     0.7433251022455436,
+     0.7366051328230527
+    ],
+    "rounds": 5
+   },
+   "wall": {
+    "high": 0.3838899732091003,
+    "low": 0.3382152139772009,
+    "median": 0.35736403157957936,
+    "paired": [
+     0.35736403157957936,
+     0.38365086481955285,
+     0.3382152139772009,
+     0.3548694868246455,
+     0.3838899732091003
+    ],
+    "rounds": 5
+   }
+  },
+  "repository": "https://github.com/unjs/pathe",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [
+    {
+     "identity": "src/utils.ts:4975b3dd8feae3aa14f90870e2c6280c3f5c505516d3e87114db3c594aa05767",
+     "oximut": "killed",
+     "stryker": "invalid"
+    }
+   ],
+   "oximut_mutants": 498,
+   "oximut_only": 110,
+   "shared": 388,
+   "shared_agree": 387,
+   "shared_disagree": 1,
+   "stryker_mutants": 484,
+   "stryker_only": 96
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "invalid": 2,
+    "killed": 420,
+    "no-coverage": 3,
+    "survived": 55,
+    "timeout": 4
+   },
+   "cpu_seconds": 84.993248,
+   "footprint_bytes": 658254784,
+   "harness_cpu_seconds": 2.5575609999999998,
+   "log": {
+    "initial_run_net_ms": 52.72437899999966,
+    "initial_run_overhead_ms": 365.27562100000034,
+    "initial_run_seconds": 0.0,
+    "mutation_phase_seconds": 39
+   },
+   "mutants": 484,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "a5521d7d299716c6a5c7341379336b4b0b6860bc38648e4baa250157f98b5664",
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 856309760,
+   "stable_outcomes": true,
+   "wall_seconds": 37.12560454200002
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 423,
+   "wall_seconds": 0.6067432920000044
+  },
+  "workers": 2
+ },
+ {
+  "arch": "arm64",
+  "commit": "a737979c093cf02381a21cb823c78e271cab24c2",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [
+   "wall ratio above the 0.5x target",
+   "18/91 shared mutants classified differently",
+   "test selection fell back to the whole suite for 82/99 mutants (outside-test-execution)"
+  ],
+  "kind": "startup",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 95,
+    "survived": 4
+   },
+   "cpu_seconds": 8.334851,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 283594240,
+   "full_suite_reasons": {
+    "outside-test-execution": 82
+   },
+   "harness_cpu_seconds": 0.4201030000000001,
+   "mutants": 99,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "94b8c5639d5e03d1deaae66166a64f1c7d894f70850764f550b7b2e03253b7a8",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.000334,
+    "inputAndSchedulerPreparation": 16.995083,
+    "instrumentedBaseline": 165.764791,
+    "mutationExecution": 3013.6283750000002,
+    "mutationPlanning": 0.718542,
+    "originalBaseline": 491.369291,
+    "postBaselineValidation": 0.000125,
+    "teardown": 56.783375
+   },
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 586874880,
+   "selection_modes": {
+    "files": 17,
+    "full": 82
+   },
+   "stable_outcomes": true,
+   "wall_seconds": 4.326297584000002
+  },
+  "project": "std-env",
+  "ratios": {
+   "cpu": {
+    "high": 0.5979942047693599,
+    "low": 0.4114169814835009,
+    "median": 0.5529283824810102,
+    "paired": [
+     0.4114169814835009,
+     0.5979942047693599,
+     0.5529283824810102,
+     0.5842340036329826,
+     0.44055669218533206
+    ],
+    "rounds": 5
+   },
+   "footprint": {
+    "high": 0.6629332568097169,
+    "low": 0.6426904031098117,
+    "median": 0.6558657380696308,
+    "paired": [
+     0.6629332568097169,
+     0.6612581059392444,
+     0.6426904031098117,
+     0.6558657380696308,
+     0.6550126307241805
+    ],
+    "rounds": 5
+   },
+   "rss": {
+    "high": 0.9290623784204384,
+    "low": 0.9194867600449852,
+    "median": 0.9228488177200176,
+    "paired": [
+     0.9194867600449852,
+     0.9228488177200176,
+     0.9290623784204384,
+     0.9248035047030022,
+     0.9211197896527724
+    ],
+    "rounds": 5
+   },
+   "wall": {
+    "high": 0.6702391533955786,
+    "low": 0.43662328418864765,
+    "median": 0.666964626488808,
+    "paired": [
+     0.43662328418864765,
+     0.6702391533955786,
+     0.6681974630907304,
+     0.666964626488808,
+     0.49589203237144186
+    ],
+    "rounds": 5
+   }
+  },
+  "repository": "https://github.com/unjs/std-env",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [
+    {
+     "identity": "src/agents.ts:0358b351d2c0d4ad114de69944d8738d0894645dad618bd3ed019004ab8ebf25",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:101601b2fff97d832403216f3a37056666bb4b46df3001dc0a62a1f9c0228958",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:198021a0efce6883cd43411bf1104de637af47fb111cd2af0af8625d32bfeb06",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:30db7afe192cbc69a68aa749d90946cf73eb7e4b95a800ba077fe00f4ae1090f",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:33d50506a8883a1f6a628f98b547ff2acfa0df59fbfb71024275f5c3e38c258f",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:4b1c3c3496382f9e0b1af57606816f57d747f53f10f909584dd36e1d6312eb3a",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:4df3ef4cc5e76cc3bb1aef2d0207c07d2a8ae118cbf54a41278e367f0520867a",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:88d01a059715baae7113b9e24abfcb0589fc75b4cfcc00783a14abe9505752e2",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:96f1791059ca7e0dbccd76c0d400971a94efabd6a2895a99d5799c9346ef9c54",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:b2d2a0335c5c8fa58afaf69712f20df22c94e2e7042b7ffa4bd25949185ae318",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:c1c456103ae4e7e6afc68fe42716c6c980a6097f1509688fc0c2667574d8c67b",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:c5ac155b13c7ec56cac0ce824044c401d605969085fcee9c658ca1341b0c9b08",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:c6256c8f85c66fbcfccdd54f7dff8cb70a7a9262b8360a0e07e61f1da55bfcca",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:d44e12e6156ccd0b11f14c6c0e3eb3435e5ca68e2fdbe7880adec7b624057a3d",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:d4a4d739ebd6480d8eea9d89afa99a7266007cf59352f0899757d649c98de583",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:d7fdee7b7062acd5abb898395d4a37091af467c01015ccea9be831fa5b98b088",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:e8a353d3f6b6deea0b943f4858eaca7c5f08b947b65c5b05c6ad74cb17499d41",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/agents.ts:ef91753b412c0f270052e4cf305563a408b08018206ce45d9c82e4d4256d14a9",
+     "oximut": "killed",
+     "stryker": "invalid"
+    }
+   ],
+   "oximut_mutants": 99,
+   "oximut_only": 8,
+   "shared": 91,
+   "shared_agree": 73,
+   "shared_disagree": 18,
+   "stryker_mutants": 100,
+   "stryker_only": 9
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "invalid": 20,
+    "killed": 75,
+    "survived": 5
+   },
+   "cpu_seconds": 17.836356,
+   "footprint_bytes": 429099776,
+   "harness_cpu_seconds": 0.8406690000000001,
+   "log": {
+    "initial_run_net_ms": 8.967081999999664,
+    "initial_run_overhead_ms": 206.03291800000034,
+    "initial_run_seconds": 0.0,
+    "mutation_phase_seconds": 7
+   },
+   "mutants": 100,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "92fdf93bf83685d228b7d47560d737701287fd078e6edb8ff1f92905dc7eb419",
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 635584512,
+   "stable_outcomes": true,
+   "wall_seconds": 8.647233333000003
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 28,
+   "wall_seconds": 0.45039366699998595
+  },
+  "workers": 2
+ },
+ {
+  "arch": "arm64",
+  "commit": "3fe22e1aa80ef6ab5708c459ab265271479875e9",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [],
+  "kind": "startup",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 562,
+    "no-coverage": 42,
+    "survived": 225,
+    "timeout": 19
+   },
+   "cpu_seconds": 78.99252800000001,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 535903488,
+   "full_suite_reasons": {},
+   "harness_cpu_seconds": 3.619293000000006,
+   "mutants": 848,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "307ba421e2f3ecc51f02908defa35206675a8f6ce74c9fea0f7610d232782bf1",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.00575,
+    "inputAndSchedulerPreparation": 220.107125,
+    "instrumentedBaseline": 747.257334,
+    "mutationExecution": 46880.131792,
+    "mutationPlanning": 31.543084,
+    "originalBaseline": 847.451375,
+    "postBaselineValidation": 0.000125,
+    "teardown": 59.990041
+   },
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 854310912,
+   "selection_modes": {
+    "files": 806,
+    "none": 42
+   },
+   "stable_outcomes": true,
+   "wall_seconds": 40.32579491600006
+  },
+  "project": "tslog",
+  "ratios": {
+   "cpu": {
+    "high": 0.42039897991493086,
+    "low": 0.3407066421250143,
+    "median": 0.36479448686587357,
+    "paired": [
+     0.41507528971653423,
+     0.42039897991493086,
+     0.3625374940706527,
+     0.3407066421250143,
+     0.36479448686587357
+    ],
+    "rounds": 5
+   },
+   "footprint": {
+    "high": 0.6948735277152263,
+    "low": 0.5841121633300135,
+    "median": 0.6543408073683213,
+    "paired": [
+     0.6058058430511815,
+     0.6543408073683213,
+     0.6821752310125533,
+     0.5841121633300135,
+     0.6948735277152263
+    ],
+    "rounds": 5
+   },
+   "rss": {
+    "high": 0.8663551554560753,
+    "low": 0.747863589170194,
+    "median": 0.8259361338148641,
+    "paired": [
+     0.8191830967824802,
+     0.8585981400545496,
+     0.8663551554560753,
+     0.747863589170194,
+     0.8259361338148641
+    ],
+    "rounds": 5
+   },
+   "wall": {
+    "high": 0.5098320195280356,
+    "low": 0.39984640994145143,
+    "median": 0.44110993931565085,
+    "paired": [
+     0.4778932242611765,
+     0.5098320195280356,
+     0.4382601341351418,
+     0.39984640994145143,
+     0.44110993931565085
+    ],
+    "rounds": 5
+   }
+  },
+  "repository": "https://github.com/fullstack-build/tslog",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [],
+   "oximut_mutants": 848,
+   "oximut_only": 190,
+   "shared": 658,
+   "shared_agree": 658,
+   "shared_disagree": 0,
+   "stryker_mutants": 846,
+   "stryker_only": 188
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "killed": 558,
+    "no-coverage": 41,
+    "survived": 225,
+    "timeout": 22
+   },
+   "cpu_seconds": 206.109406,
+   "footprint_bytes": 845350080,
+   "harness_cpu_seconds": 7.417793000000003,
+   "log": {
+    "initial_run_net_ms": 203.15587499999947,
+    "initial_run_overhead_ms": 1134.8441250000005,
+    "initial_run_seconds": 1.0,
+    "mutation_phase_seconds": 60
+   },
+   "mutants": 846,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "5569a41abf35dd40f8bff1c1ef15cacaa6ac0a4f17bff336d43891aaf0fde4af",
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 1020461056,
+   "stable_outcomes": true,
+   "wall_seconds": 90.70318854199996
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 126,
+   "wall_seconds": 1.6993252500000153
+  },
+  "workers": 2
+ },
+ {
+  "arch": "arm64",
+  "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [],
+  "kind": "startup",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 607,
+    "no-coverage": 42,
+    "survived": 74
+   },
+   "cpu_seconds": 41.416242999999994,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 357036160,
+   "full_suite_reasons": {},
+   "harness_cpu_seconds": 2.170693,
+   "mutants": 723,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "e583f49132ea24ed007d09bce9b745dc7109b989432e57c1579a30ff397cbfd5",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.005625000000000001,
+    "inputAndSchedulerPreparation": 159.59604199999998,
+    "instrumentedBaseline": 1533.5012909999998,
+    "mutationExecution": 20352.067416,
+    "mutationPlanning": 49.74270799999999,
+    "originalBaseline": 2239.40225,
+    "postBaselineValidation": 0.00025,
+    "teardown": 85.556084
+   },
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 655704064,
+   "selection_modes": {
+    "files": 681,
+    "none": 42
+   },
+   "stable_outcomes": true,
+   "wall_seconds": 22.03083770799998
+  },
+  "project": "ufo",
+  "ratios": {
+   "cpu": {
+    "high": 0.3073174166992044,
+    "low": 0.26078758003674346,
+    "median": 0.2688542162180764,
+    "paired": [
+     0.2688542162180764,
+     0.27179546164879986,
+     0.2634130989311295,
+     0.26078758003674346,
+     0.3073174166992044
+    ],
+    "rounds": 5
+   },
+   "footprint": {
+    "high": 0.6823897712628221,
+    "low": 0.5674011634442779,
+    "median": 0.640206759600307,
+    "paired": [
+     0.6621997716079822,
+     0.6346786452427876,
+     0.5674011634442779,
+     0.6823897712628221,
+     0.640206759600307
+    ],
+    "rounds": 5
+   },
+   "rss": {
+    "high": 0.9499831706496129,
+    "low": 0.8522049803069108,
+    "median": 0.8789908461710203,
+    "paired": [
+     0.8782184498939033,
+     0.8789908461710203,
+     0.8522049803069108,
+     0.9499831706496129,
+     0.8802982645227988
+    ],
+    "rounds": 5
+   },
+   "wall": {
+    "high": 0.3640210913494527,
+    "low": 0.29420853731995983,
+    "median": 0.3038489376701277,
+    "paired": [
+     0.3038489376701277,
+     0.3112701392757158,
+     0.29420853731995983,
+     0.297768257263132,
+     0.3640210913494527
+    ],
+    "rounds": 5
+   }
+  },
+  "repository": "https://github.com/unjs/ufo",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [],
+   "oximut_mutants": 723,
+   "oximut_only": 204,
+   "shared": 519,
+   "shared_agree": 519,
+   "shared_disagree": 0,
+   "stryker_mutants": 706,
+   "stryker_only": 187
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "killed": 590,
+    "no-coverage": 42,
+    "survived": 74
+   },
+   "cpu_seconds": 155.808774,
+   "footprint_bytes": 560046976,
+   "harness_cpu_seconds": 7.065123999999997,
+   "log": {
+    "initial_run_net_ms": 130.5578320000011,
+    "initial_run_overhead_ms": 2374.4421679999987,
+    "initial_run_seconds": 2.0,
+    "mutation_phase_seconds": 60
+   },
+   "mutants": 706,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "89a5d51eff0f64aac87c66f3534b371a386ffff49715f29aea342ec6800166b3",
+   "pss_bytes": null,
+   "rounds": 5,
+   "rss_bytes": 744865792,
+   "stable_outcomes": true,
+   "wall_seconds": 70.605284708
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 489,
+   "wall_seconds": 2.1731280829999946
+  },
+  "workers": 2
+ },
+ {
+  "arch": "arm64",
+  "commit": "24e7a7b8cb8035fae1ea2e7b507aab96698a38b9",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [
+   "3/3167 shared mutants classified differently",
+   "Oximut outcomes differ between rounds",
+   "Stryker outcomes differ between rounds"
+  ],
+  "kind": "large",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 3681,
+    "no-coverage": 63,
+    "survived": 444,
+    "timeout": 132
+   },
+   "cpu_seconds": 706.734561,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 2484817664,
+   "full_suite_reasons": {
+    "unprobed-file: src/predicate/isBuffer.ts: probe-globalThis-conflict": 7
+   },
+   "harness_cpu_seconds": 49.50442599999997,
+   "mutants": 4320,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "75c24b52f5cd56cd4f596a543f9cb8a0d887cba3f5234f2126692e1929afb250",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.0050409999999999995,
+    "inputAndSchedulerPreparation": 213.37683299999998,
+    "instrumentedBaseline": 75908.651459,
+    "mutationExecution": 317551.091167,
+    "mutationPlanning": 253.85291700000002,
+    "originalBaseline": 21427.559833,
+    "postBaselineValidation": 0.00025,
+    "teardown": 226.518708
+   },
+   "pss_bytes": null,
+   "rounds": 3,
+   "rss_bytes": 3085434880,
+   "selection_modes": {
+    "files": 4250,
+    "full": 7,
+    "none": 63
+   },
+   "stable_outcomes": false,
+   "wall_seconds": 382.07434079199993
+  },
+  "project": "es-toolkit",
+  "ratios": {
+   "cpu": {
+    "high": 0.2998661773976066,
+    "low": 0.27885848037578786,
+    "median": 0.28649423300482174,
+    "paired": [
+     0.2998661773976066,
+     0.28649423300482174,
+     0.27885848037578786
+    ],
+    "rounds": 3
+   },
+   "footprint": {
+    "high": 0.5655270031024845,
+    "low": 0.3256351600302807,
+    "median": 0.4963792951637991,
+    "paired": [
+     0.3256351600302807,
+     0.5655270031024845,
+     0.4963792951637991
+    ],
+    "rounds": 3
+   },
+   "rss": {
+    "high": 0.8425916124137688,
+    "low": 0.6363180247782937,
+    "median": 0.8188573739341418,
+    "paired": [
+     0.6363180247782937,
+     0.8425916124137688,
+     0.8188573739341418
+    ],
+    "rounds": 3
+   },
+   "wall": {
+    "high": 0.3368577068589997,
+    "low": 0.3170301762827625,
+    "median": 0.3314049524039777,
+    "paired": [
+     0.3368577068589997,
+     0.3314049524039777,
+     0.3170301762827625
+    ],
+    "rounds": 3
+   }
+  },
+  "repository": "https://github.com/toss/es-toolkit",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [
+    {
+     "identity": "src/string/deburr.ts:52138d5374d0133d4357c32b205ac9332da6af1d25222b597203a26b945893a1",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/string/deburr.ts:b8a0b2d5b72a3d9bb11048d5745c57e96309fb94b59deb596c899146cdd4ff8d",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/string/deburr.ts:d00dc7394795090ec130a6d31834483b3aa813c15e8dd6ed8333956e6f5a6ba2",
+     "oximut": "killed",
+     "stryker": "invalid"
+    }
+   ],
+   "oximut_mutants": 4320,
+   "oximut_only": 1153,
+   "shared": 3167,
+   "shared_agree": 3164,
+   "shared_disagree": 3,
+   "stryker_mutants": 4287,
+   "stryker_only": 1120
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "invalid": 3,
+    "killed": 3638,
+    "no-coverage": 63,
+    "survived": 441,
+    "timeout": 142
+   },
+   "cpu_seconds": 2534.384323,
+   "footprint_bytes": 5005884992,
+   "harness_cpu_seconds": 144.8710289999999,
+   "log": {
+    "initial_run_net_ms": 4937.940630000097,
+    "initial_run_overhead_ms": 34378.0593699999,
+    "initial_run_seconds": 39.0,
+    "mutation_phase_seconds": 1200
+   },
+   "mutants": 4287,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "c58b4367334f3f5a98b47401647e70b12ac4c4053a4a3aaf40a191c75931e4c7",
+   "pss_bytes": null,
+   "rounds": 3,
+   "rss_bytes": 3722690560,
+   "stable_outcomes": false,
+   "wall_seconds": 1205.1671082920002
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 1913,
+   "wall_seconds": 38.45860700000003
+  },
+  "workers": 2
+ },
+ {
+  "arch": "arm64",
+  "commit": "24e7a7b8cb8035fae1ea2e7b507aab96698a38b9",
+  "cpu_model": "Apple M1 (Virtual)",
+  "error": null,
+  "flags": [
+   "3/3137 shared mutants classified differently",
+   "Oximut outcomes differ between rounds",
+   "Stryker outcomes differ between rounds"
+  ],
+  "kind": "large",
+  "memory_method": "sum-live-libproc-resident-size",
+  "oximut": {
+   "admission_pauses": 0,
+   "complete": true,
+   "counts": {
+    "killed": 3647,
+    "no-coverage": 63,
+    "survived": 441,
+    "timeout": 132
+   },
+   "cpu_seconds": 783.7502129999999,
+   "diagnostics": [
+    "execution=persistent; isolation=fresh-test-forks; controller reuse only; baseline=original-and-instrumented; zygote=on; zygote-precollect=on; rolling-lanes=on",
+    "workers=2 (explicit)",
+    "mutator families=all"
+   ],
+   "footprint_bytes": 2629283648,
+   "full_suite_reasons": {},
+   "harness_cpu_seconds": 61.000219000000016,
+   "mutants": 4283,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "31e4cc9d1b87abb813c5e83358523846e87166a0d61b998edff59ee588e901a8",
+   "phase_wall_ms": {
+    "finalInputValidation": 0.007625,
+    "inputAndSchedulerPreparation": 338.410916,
+    "instrumentedBaseline": 72506.58008300001,
+    "mutationExecution": 318329.489625,
+    "mutationPlanning": 308.007334,
+    "originalBaseline": 24033.456709,
+    "postBaselineValidation": 0.000125,
+    "teardown": 253.752417
+   },
+   "pss_bytes": null,
+   "rounds": 3,
+   "rss_bytes": 3420389376,
+   "selection_modes": {
+    "files": 4220,
+    "none": 63
+   },
+   "stable_outcomes": false,
+   "wall_seconds": 424.316551417
+  },
+  "project": "es-toolkit-no-globalthis",
+  "ratios": {
+   "cpu": {
+    "high": 0.3366633551592955,
+    "low": 0.2840569765812078,
+    "median": 0.2854689689395275,
+    "paired": [
+     0.3366633551592955,
+     0.2854689689395275,
+     0.2840569765812078
+    ],
+    "rounds": 3
+   },
+   "footprint": {
+    "high": 0.5459599498183999,
+    "low": 0.5293430488118247,
+    "median": 0.5306847935529015,
+    "paired": [
+     0.5306847935529015,
+     0.5293430488118247,
+     0.5459599498183999
+    ],
+    "rounds": 3
+   },
+   "rss": {
+    "high": 0.9001262105913868,
+    "low": 0.8703956575208854,
+    "median": 0.8818877680336594,
+    "paired": [
+     0.8818877680336594,
+     0.8703956575208854,
+     0.9001262105913868
+    ],
+    "rounds": 3
+   },
+   "wall": {
+    "high": 0.3904549558110904,
+    "low": 0.3272402225911994,
+    "median": 0.32852139111088074,
+    "paired": [
+     0.3904549558110904,
+     0.3272402225911994,
+     0.32852139111088074
+    ],
+    "rounds": 3
+   }
+  },
+  "repository": "https://github.com/toss/es-toolkit",
+  "scope": "matched",
+  "scope_comparison": {
+   "disagreements": [
+    {
+     "identity": "src/string/deburr.ts:52138d5374d0133d4357c32b205ac9332da6af1d25222b597203a26b945893a1",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/string/deburr.ts:b8a0b2d5b72a3d9bb11048d5745c57e96309fb94b59deb596c899146cdd4ff8d",
+     "oximut": "killed",
+     "stryker": "invalid"
+    },
+    {
+     "identity": "src/string/deburr.ts:d00dc7394795090ec130a6d31834483b3aa813c15e8dd6ed8333956e6f5a6ba2",
+     "oximut": "killed",
+     "stryker": "invalid"
+    }
+   ],
+   "oximut_mutants": 4283,
+   "oximut_only": 1146,
+   "shared": 3137,
+   "shared_agree": 3134,
+   "shared_disagree": 3,
+   "stryker_mutants": 4250,
+   "stryker_only": 1113
+  },
+  "status": "ok",
+  "stryker": {
+   "counts": {
+    "killed": 3602,
+    "no-coverage": 63,
+    "survived": 429,
+    "timeout": 156
+   },
+   "cpu_seconds": 2756.4232319999996,
+   "footprint_bytes": 4876274880,
+   "harness_cpu_seconds": 171.33279599999997,
+   "log": {
+    "initial_run_net_ms": 4015.731488000034,
+    "initial_run_overhead_ms": 21428.268511999966,
+    "initial_run_seconds": 25.0,
+    "mutation_phase_seconds": 1020
+   },
+   "mutants": 4250,
+   "orphaned_cpu_share": null,
+   "orphaned_processes": 0,
+   "outcome_sha256": "0aa3da9eb23225d2f7bfb495798856cc19232c9643b35c4e09cc1a38fc2a9f56",
+   "pss_bytes": null,
+   "rounds": 3,
+   "rss_bytes": 3863511040,
+   "stable_outcomes": false,
+   "wall_seconds": 1296.6515792499995
+  },
+  "system": "Darwin",
+  "usable_cpus": 3,
+  "vitest": {
+   "failures": [],
+   "tests": 1913,
+   "wall_seconds": 43.344293624999864
+  },
+  "workers": 2
+ }
+]
