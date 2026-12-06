@@ -729,17 +729,20 @@ export class SharedLanes {
     // The scheduler runs the lanes of one file set next to each other across batches, so only
     // the set the batch ends on can continue into the next one: its template stays.
     const carried = keys[order[order.length - 1]];
-    // Lanes of this batch that have not finished. One needs the general zygote unless it has a
-    // template that is known to be ready: a lane without a template, or whose template is still
-    // building, failed or was rejected, goes to the zygote. The zygote is retired once lanes remain
-    // and none of them needs it; a batch that ends on zygote lanes leaves it for the next one.
+    // Lanes of this batch that have not finished. One needs the general zygote when it has no
+    // template, or when its template failed or was rejected. A template still building is expected
+    // to come up: the zygote does not wait for it, so it is not resident while the template is
+    // built. If the build then fails, the lanes fall back to the zygote, which the pool starts again
+    // on the first of them (a restart, never an error), and it is retired again after the last.
+    // The zygote is retired once lanes remain and none of them needs it; a batch that ends on
+    // zygote lanes leaves it for the next one, and `close()` drops it.
     const unfinished = new Set(jobs.map((_, position) => position));
     let zygoteRetired = false;
     const retireZygote = () => {
       if (!precollect || zygoteRetired || unfinished.size === 0) return;
       for (const position of unfinished) {
         const key = keys[position];
-        if (key === undefined || this.templates.get(key) !== true) return;
+        if (key === undefined || this.templates.get(key) === false) return;
       }
       zygoteRetired = true;
       this.retire(() => this.templatePool?.dropZygotes());
@@ -773,8 +776,9 @@ export class SharedLanes {
           .then(() => this.warm(key, files))
           .catch(() => false)
           .then((ready) => {
-            // The lanes of a template that did not come up fall back to the zygote; the lanes
-            // that are left may all have a template now.
+            // The lanes of a template that did not come up fall back to the zygote, which may
+            // have been retired meanwhile and starts again for them: retire it after them too.
+            if (!ready) zygoteRetired = false;
             retireZygote();
             return ready;
           });
