@@ -215,6 +215,9 @@ export class SharedLanes {
     } finally {
       await this.drainThreads();
       await this.drainExits().catch(() => {});
+      // The pool keeps a zygote that still has a worker. Every other one goes with the lanes,
+      // whether the run ended or a failed batch closed them.
+      await Promise.resolve(this.templatePool?.dropZygotes()).catch(() => {});
     }
   }
 
@@ -270,6 +273,8 @@ export class SharedLanes {
     // Precollect needs forks and the zygote pool; per-job eligibility comes later.
     const precollect =
       pool === 'forks' && !!this.templatePool && jobs.some((job) => job.precollect !== undefined);
+    // A template carried over from a batch before this one has no lane to wait for here.
+    if (!precollect && this.templates.size) this.dropTemplates();
     if (!this.context) {
       const context = await createVitest('test', {
         root: batch.root,
@@ -724,19 +729,20 @@ export class SharedLanes {
     // The scheduler runs the lanes of one file set next to each other across batches, so only
     // the set the batch ends on can continue into the next one: its template stays.
     const carried = keys[order[order.length - 1]];
-    // Lanes of this batch that fork from the general zygote and have not finished. When a batch
-    // ends on a template's lanes, the zygote's lanes are over and it goes too.
-    const general = new Set(
-      jobs
-        .map((_, position) => position)
-        .filter((position) => {
-          const key = keys[position];
-          return key === undefined || this.templates.get(key) === false;
-        }),
-    );
+    // Lanes of this batch that have not finished. One needs the general zygote unless it has a
+    // template that is known to be ready: a lane without a template, or whose template is still
+    // building, failed or was rejected, goes to the zygote. The zygote is retired once lanes remain
+    // and none of them needs it; a batch that ends on zygote lanes leaves it for the next one.
+    const unfinished = new Set(jobs.map((_, position) => position));
+    let zygoteRetired = false;
     const retireZygote = () => {
-      if (precollect && general.size === 0 && carried !== undefined)
-        this.retire(() => this.templatePool?.dropZygotes());
+      if (!precollect || zygoteRetired || unfinished.size === 0) return;
+      for (const position of unfinished) {
+        const key = keys[position];
+        if (key === undefined || this.templates.get(key) !== true) return;
+      }
+      zygoteRetired = true;
+      this.retire(() => this.templatePool?.dropZygotes());
     };
     // A template is built when the slots come within `LOOKAHEAD_LANES_PER_SLOT * slots` lanes of
     // the first lane that needs it, not at once: builds are faster than the lanes of a large group,
@@ -765,7 +771,13 @@ export class SharedLanes {
         const build = building
           .then(() => reached(index))
           .then(() => this.warm(key, files))
-          .catch(() => false);
+          .catch(() => false)
+          .then((ready) => {
+            // The lanes of a template that did not come up fall back to the zygote; the lanes
+            // that are left may all have a template now.
+            retireZygote();
+            return ready;
+          });
         building = build;
         templates.set(key, build);
       }
@@ -808,11 +820,13 @@ export class SharedLanes {
             );
             const key = keys[position];
             this.finishTemplateLane(key, remaining, carried);
-            if (general.delete(position)) retireZygote();
+            unfinished.delete(position);
+            retireZygote();
           } catch (error) {
             // Whatever went wrong, this lane's result is unknown and the slot
             // cannot be trusted; the others finish what they have started.
             fatal ??= error;
+            unfinished.delete(position);
             active.delete(name);
             results[position] = envelope(job, {
               outcome: 'infrastructure-error',

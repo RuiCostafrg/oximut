@@ -1,7 +1,11 @@
 # Fewer helper processes: summed RSS on small suites (2026-12-06)
 
-Goal: peak summed RSS <= 0.80x of StrykerJS. Summed RSS charges a page that forked processes share
-once per process, so every helper process (templates, the zygote) costs its whole resident set.
+Goals against StrykerJS (ratio Oximut / Stryker, met only when the whole 95% CI is at or below):
+wall <= 0.50, CPU <= 0.80, peak summed RSS <= 0.80. This change targets summed RSS, which charges a page
+that forked processes share once per process, so every helper process (templates, the zygote) costs its
+whole resident set. It does not aim at the wall or CPU goals: CPU is met everywhere already and the paired
+CPU ratio below is 0.95 to 1.02; wall is within about 2% of main in every Linux cell (tslog gains 6%), so
+the wall misses of the three-platform page (pathe, std-env, tslog 4w, es-toolkit 4w) are unchanged.
 
 ## Where the memory is at the peak (main, Linux, 2 workers, median of 8 rounds, MiB)
 
@@ -14,7 +18,7 @@ once per process, so every helper process (templates, the zygote) costs its whol
 | std-env | 566 | 320 (2 procs) | none | 90 | 135 (2 zygotes) | 21 |
 
 Templates (up to five idle ones at once, 70 to 95 MiB each) and the general zygote (67 MiB, alive for the
-whole run after its first fork) are 40 to 55% of the peak on the projects that miss. The cause was
+whole run after its first fork) are 32% (pathe), 46% (tslog), 48% (ufo) and 51% (hookable) of the peak. The cause was
 retention: a template was kept when it was one of the two most recent idle ones, and a file set that came
 back in a later batch of 64 lanes was built again. std-env uses no template; its peak is the controller
 and two zygotes, which neither change touches.
@@ -28,7 +32,16 @@ and two zygotes, which neither change touches.
 2. Retire the general zygote when a batch ends on a template's lanes, once its last worker is reaped. A
    later mutant that needs it starts it again.
 
-Mutation outcomes are identical in every paired round (same outcome hash) on every project below.
+Mutation outcomes are identical in every paired round (same outcome hash) on every project below, except
+es-toolkit-no-globalthis, whose hashes differ between rounds on main as well (a known one-mutant flake).
+
+Retirement rule (after review): the zygote is retired once lanes of the batch remain and none of them needs
+it, where a lane needs it unless its template is known to be ready (a lane without a template, or whose
+template is still building, failed or was rejected, counts as needing it; the check also runs when a
+build resolves). A batch that ends on zygote lanes leaves it for the next batch; `close()` drops every
+zygote that has no worker. A batch without precollect drops the template carried over from the one before.
+The barrier path (a batch of no more lanes than slots, or threads) keeps the zygote as before: there is no
+queue order there, and the last small batch is followed by `close()`.
 
 ## Paired results (same runner, alternating rounds, 8 rounds, median ratio new/main, 95% bootstrap CI)
 
@@ -65,7 +78,7 @@ es-toolkit-no-globalthis (3 rounds): summed RSS 0.88 [0.85, 0.98], wall 0.973. O
 between rounds on both sides (the known one-mutant flake of that project), so identity is not asserted
 there.
 
-## Projection against Stryker (not measured)
+## Projection against Stryker (superseded by the update below; not measured)
 
 Projected ratio = published Stryker ratio of the three-platform page (or `docs/macos-performance.md` for
 macOS, taken as the `main` figure) times the paired RSS ratio above.
@@ -130,7 +143,25 @@ The macOS wall ratios are noisy (a shared 3-CPU runner); ufo's interval straddle
 cells were not repeated: the earlier 4w run (above, before the three merges) was 0.86 to 0.90 on summed
 RSS with wall inside its wide intervals.
 
-Projection (published ratio of the three-platform page, macOS from `docs/macos-performance.md`, times the
-paired RSS ratio; not measured): x64 hookable 2w 0.77, tslog 2w 0.67, ufo 2w 0.79 (borderline); arm64
-pathe 2w 0.68, tslog 2w 0.70, hookable 2w 0.76; macOS hookable 0.68 (meets), tslog 0.87 and ufo 0.83 (do
-not). std-env is not affected.
+Projection, a point estimate (not measured): published Stryker ratio of the three-platform page times the
+paired summed-RSS ratio above. The target needs the whole 95% CI at or below 0.80, so the last column
+multiplies the upper ends of both intervals, a conservative bound and not a real confidence interval.
+macOS uses the "this change" column of `docs/macos-performance.md`, which is #143 and is now on main (the
+"main + #142" column predates it).
+
+| cell | published | x paired | point | upper bound | meets 0.80 |
+|---|---|---|---|---|---|
+| x64 hookable 2w | 0.964 [0.859, 0.969] | 0.802 [0.799, 0.810] | 0.77 | 0.79 | yes |
+| x64 pathe 2w | 0.780 [0.759, 0.787] | 0.837 [0.820, 0.854] | 0.65 | 0.67 | yes |
+| x64 tslog 2w | 0.916 [0.894, 0.925] | 0.733 [0.718, 0.743] | 0.67 | 0.69 | yes |
+| x64 ufo 2w | 1.041 [1.032, 1.064] | 0.762 [0.731, 0.788] | 0.79 | 0.84 | borderline: the bound is above 0.80 |
+| arm64 hookable 2w | 0.943 [0.881, 0.961] | 0.802 | 0.76 | 0.78 | yes |
+| arm64 pathe 2w | 0.815 [0.800, 0.831] | 0.837 | 0.68 | 0.71 | yes |
+| arm64 tslog 2w | 0.960 [0.944, 0.977] | 0.733 | 0.70 | 0.73 | yes |
+| macOS hookable | 0.779 [0.769, 0.787] | 0.879 [0.865, 0.942] | 0.68 | 0.74 | yes |
+| macOS tslog | 0.944 [0.926, 0.965] | 0.927 [0.865, 0.974] | 0.88 | 0.94 | no |
+| macOS ufo | 0.942 [0.907, 0.999] | 0.885 [0.819, 0.908] | 0.83 | 0.91 | no |
+| std-env, every platform | 0.93 to 1.13 | 1.00 | unchanged | | no |
+
+The pre-#143 macOS column ("main + #142": hookable 0.944, tslog 1.216, ufo 1.175) would give 0.83, 1.13 and
+1.04, but that code is no longer main.

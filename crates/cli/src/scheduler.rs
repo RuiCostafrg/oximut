@@ -394,6 +394,15 @@ struct ZygoteWatchdog {
 /// Splits jobs into those that can be lanes of a shared controller (they carry the
 /// resident module of their file) and those that cannot (see [`Scheduler::run_jobs`]).
 type Jobs = Vec<(usize, Request)>;
+/// Lanes a file set needs before the adapter builds a template for it (the adapter reads the same
+/// variable: an integer of at least 1, else 6).
+fn min_template_lanes() -> usize {
+    std::env::var("OXIMUT_PRECOLLECT_MIN_LANES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value >= 1)
+        .unwrap_or(6)
+}
 fn split_unshared(jobs: Jobs) -> (Jobs, Jobs) {
     jobs.into_iter()
         .partition(|(_, job)| job.resident.is_some())
@@ -405,14 +414,17 @@ fn split_unshared(jobs: Jobs) -> (Jobs, Jobs) {
 /// came back in a later batch would boot its helper again.
 ///
 /// Per resident module set (a batch never mixes two): first the lanes of the general zygote and of
-/// the file sets too small for a template (under `MIN_TEMPLATE_LANES` over the queue, a guess at
-/// the adapter's per-batch minimum), then one file set after another. Within each class the
+/// the file sets too small for a template (under the adapter's minimum, `OXIMUT_PRECOLLECT_MIN_LANES`
+/// or 6, counted over the queue where the adapter counts per batch), then one file set after another.
+/// Only a lane whose selection is in `files` mode can use a template. The threshold is a heuristic
+/// that decides the order and nothing else: a lane that ends up on the other helper still gets the
+/// same outcome. Within each class the
 /// costliest come first (the lane's own deadline for the zygote's lanes, the largest deadline of a
 /// set for a set), so the lanes that end a batch are the cheap ones and no slot waits for one long
 /// lane while the others are idle. The sort is stable: lanes of one set keep their order, and a
 /// set's lanes stay together.
 fn group_by_helper(jobs: Jobs) -> Jobs {
-    const MIN_TEMPLATE_LANES: usize = 6;
+    let min_template_lanes = min_template_lanes();
     let mut residents: HashMap<usize, usize> = HashMap::new();
     // (resident, files) -> (lanes, first position, largest deadline)
     let mut sets: HashMap<(usize, &[String]), (usize, usize, u64)> = HashMap::new();
@@ -428,8 +440,9 @@ fn group_by_helper(jobs: Jobs) -> Jobs {
             let files = job
                 .selection
                 .as_ref()
-                .filter(|_| job.precollect == Some(true))
-                .map(|selection| selection.files.as_slice());
+                .filter(|selection| job.precollect == Some(true) && selection.mode == "files")
+                .map(|selection| selection.files.as_slice())
+                .filter(|files| !files.is_empty());
             if let Some(files) = files {
                 let next = sets.len();
                 let entry = sets.entry((resident, files)).or_insert((0, next, 0));
@@ -445,7 +458,7 @@ fn group_by_helper(jobs: Jobs) -> Jobs {
         .enumerate()
         .map(|(position, ((resident, files), (_, job)))| {
             match files.map(|files| sets[&(resident, files)]) {
-                Some((lanes, first, cost)) if lanes >= MIN_TEMPLATE_LANES => {
+                Some((lanes, first, cost)) if lanes >= min_template_lanes => {
                     (resident, 1, std::cmp::Reverse(cost), first)
                 }
                 Some((_, first, cost)) => (resident, 0, std::cmp::Reverse(cost), first),

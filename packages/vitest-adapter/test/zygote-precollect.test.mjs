@@ -789,6 +789,41 @@ zygoteTest(
 );
 
 zygoteTest(
+  'rolling lanes whose template build is rejected keep the zygote they fall back to',
+  { timeout: 240000 },
+  async (t) => {
+    // One slot. The first lane needs the general zygote, then two lanes share a template whose test
+    // file leaves a timer behind, which the guard rejects: its lanes fall back to the zygote, so
+    // the zygote must outlive the first lane (it is started once, not again for the fallbacks).
+    const result = await scenario(
+      t,
+      [
+        [
+          ['top', false],
+          ['n1', true],
+          ['n2', true],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1' },
+      '\nsetTimeout(() => {}, 100000).unref();',
+      'baseline',
+      1,
+      false,
+    );
+    assert.deepEqual(result.outcomes, [['failed', 'passed', 'passed']]);
+    assert.equal(result.counters.templates, 1);
+    assert.equal(result.counters.templated, 0);
+    assert.equal(result.counters.ineligible, 1);
+    // The zygote of the first lane plus the template's own process: no restart for the fallbacks.
+    assert.equal(result.counters.zygotes, 2);
+    assert.equal(result.counters.zygoteFailures, 0);
+    assert.equal(result.counters.fallbacks, 0);
+    assert.deepEqual(result.alive, [[]]);
+    assert.deepEqual(result.strays, [[]]);
+  },
+);
+
+zygoteTest(
   'rolling lanes that share a template run one after another, whatever their order in the batch',
   { timeout: 240000 },
   async (t) => {
