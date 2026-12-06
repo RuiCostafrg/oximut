@@ -81,6 +81,11 @@ export function validateRequest(value) {
   )
     throw new Error('Invalid cpuBudgetMs');
   if (
+    value.hitLimit !== undefined &&
+    (!Number.isSafeInteger(value.hitLimit) || /** @type {number} */ (value.hitLimit) < 1)
+  )
+    throw new Error('Invalid hitLimit');
+  if (
     value.workers !== undefined &&
     (!Number.isSafeInteger(value.workers) ||
       /** @type {number} */ (value.workers) < 1 ||

@@ -44,6 +44,15 @@ pub const DEFAULT_LANE_CONSTANT_MS: u64 = 5_000;
 /// lanes of a selective run, while the 89 looping mutants each held a worker for the
 /// whole 5 s constant. 1 s is five times the largest CPU time any finishing lane used.
 pub const DEFAULT_LANE_CPU_CONSTANT_MS: u64 = 1_000;
+/// A lane's hit limit is this many times the evaluations the baseline counted, as
+/// StrykerJS's (`hitCount * 100`).
+pub const HIT_LIMIT_FACTOR: u64 = 100;
+/// ... and never below this, so that Oximut calls a mutant a timeout for its hits only
+/// where StrykerJS would, and often later: mutants that fail by recursing until the
+/// stack overflows evaluate their mutation up to about 8,000 times first (es-toolkit),
+/// and stay kills here. A higher floor loses the gain: on tslog the loops that never end
+/// do too much per iteration to reach 1,000,000 before their CPU budget.
+pub const HIT_LIMIT_FLOOR: u64 = 100_000;
 /// Warming a spare controller runs no tests.
 pub const WARM_TIMEOUT_MS: u64 = 30_000;
 /// The largest `--timeout-factor`, so that `time * factor` stays representable.
@@ -119,6 +128,20 @@ impl Deadlines {
         }
         let budget = self.derive(timings, selection, self.lane_cpu_constant_ms?);
         (budget < self.for_lane(timings, selection)).then_some(budget)
+    }
+
+    /// How often a lane's mutant may be evaluated before its worker is stopped as a
+    /// timeout, given how often the baseline evaluated it (`None`: no limit, because
+    /// the deadline is the user's own).
+    pub fn hit_limit_for_lane(&self, baseline_hits: u64) -> Option<u64> {
+        if self.fixed_ms.is_some() || self.lane_cpu_constant_ms.is_none() {
+            return None;
+        }
+        Some(
+            baseline_hits
+                .saturating_mul(HIT_LIMIT_FACTOR)
+                .max(HIT_LIMIT_FLOOR),
+        )
     }
 
     /// What a lane's deadline gains when its job runs on an ordinary worker instead
@@ -511,6 +534,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_hit_limit_is_a_hundred_times_the_baseline_and_never_below_the_floor() {
+        let deadlines = Deadlines::default();
+        assert_eq!(deadlines.hit_limit_for_lane(0), Some(HIT_LIMIT_FLOOR));
+        assert_eq!(deadlines.hit_limit_for_lane(1_000), Some(HIT_LIMIT_FLOOR));
+        assert_eq!(deadlines.hit_limit_for_lane(20_000), Some(2_000_000));
+        assert_eq!(deadlines.hit_limit_for_lane(u64::MAX), Some(u64::MAX));
+        // The user's own deadline is not second-guessed.
+        let fixed = Deadlines {
+            fixed_ms: Some(2000),
+            ..deadlines
+        };
+        let constant = Deadlines {
+            lane_cpu_constant_ms: None,
+            ..deadlines
+        };
+        assert_eq!(fixed.hit_limit_for_lane(5), None);
+        assert_eq!(constant.hit_limit_for_lane(5), None);
+    }
+
     fn coverage(tests: &[(&str, &str, Option<f64>)]) -> Coverage {
         Coverage {
             complete: true,
@@ -526,6 +569,7 @@ mod tests {
             hits: vec![],
             reasons: vec![],
             unprobed: Default::default(),
+            hit_counts: None,
         }
     }
 

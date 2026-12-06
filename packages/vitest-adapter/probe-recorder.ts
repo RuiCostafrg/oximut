@@ -11,7 +11,9 @@
  * Stream lines (JSON, one per line): `{ids: [...]}` introduces mutants, whose indices
  * run on from the previous `ids` lines; `{test, hits: [index...]}` are the mutants the
  * test hit for the first time; `{outside: [index...]}` are mutants hit while no test
- * ran; `{incomplete: reason}` says attribution cannot be trusted.
+ * ran; `{incomplete: reason}` says attribution cannot be trusted; `{counts: {id: n}}`
+ * is written once after a test file, with how often each mutant was evaluated (for the
+ * lanes' hit limits, see docs/deadlines.md).
  */
 export interface RunningTest {
   id: string;
@@ -26,6 +28,13 @@ export interface RecorderOptions {
   maxPairs?: number;
 }
 
+/**
+ * Mutants evaluated no more often than this, summed over the baseline's streams, are not
+ * kept: their lane's hit limit is the floor either way (deadlines.rs,
+ * `HIT_LIMIT_FLOOR / HIT_LIMIT_FACTOR`).
+ */
+export const COUNTS_ABOVE = 1_000;
+
 /** The default bound on one stream's recorded pairs. */
 export const MAX_PAIRS = 32 * 1024 * 1024;
 
@@ -35,6 +44,8 @@ interface State {
   /** The last test seen hitting this mutant (`undefined`: none running); `NONE` at first. */
   test: RunningTest | undefined | typeof NONE;
   outside: boolean;
+  /** How often the mutant was evaluated. */
+  count: number;
 }
 
 export function createRecorder(options: RecorderOptions) {
@@ -90,10 +101,11 @@ export function createRecorder(options: RecorderOptions) {
     let state = states.get(mutantId);
     if (state === undefined) {
       if (overflow) return;
-      state = { index: states.size, test: NONE, outside: false };
+      state = { index: states.size, test: NONE, outside: false, count: 0 };
       states.set(mutantId, state);
       newIds.push(mutantId);
     }
+    state.count++;
     if (state.test === test || overflow) return;
     state.test = test;
     if (test === undefined) {
@@ -103,5 +115,15 @@ export function createRecorder(options: RecorderOptions) {
     record(state, test);
   }
 
-  return { hit, flush, incomplete };
+  /** Writes the evaluation counts so far; see `COUNTS_ABOVE`. */
+  function counts(): void {
+    flush();
+    // Every mutant is reported: a mutant evaluated a few hundred times in each of
+    // several streams is evaluated often overall, and only the sum decides.
+    const all: Record<string, number> = {};
+    for (const [id, state] of states) all[id] = state.count;
+    options.write(`${JSON.stringify({ counts: all })}\n`);
+  }
+
+  return { hit, flush, incomplete, counts };
 }
