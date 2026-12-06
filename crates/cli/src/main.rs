@@ -1817,13 +1817,15 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                             .hit_limit_for_lane(counts.get(&mutant.id).copied().unwrap_or(0))
                     });
                 deadline_ms = Some(request.deadline_ms);
-                // A load-time mutant would never see its mutation in a worker that
-                // already evaluated the module, so it keeps the ordinary zygote path,
-                // as does anything that is not a selection of whole test files.
+                // A mutant evaluated at load or collection would never see its mutation
+                // in a worker that already did both, so it keeps the ordinary zygote
+                // path, as does anything that is not a selection of test files.
                 request.precollect = options.zygote_precollect.then(|| {
                     !mutant.load_time
                         && selection.as_ref().is_some_and(|selected| {
-                            selected.mode == "files" && !selected.files.is_empty()
+                            selected.mode == "files"
+                                && !selected.files.is_empty()
+                                && !selected.evaluated_outside_tests()
                         })
                 });
                 match request.precollect {

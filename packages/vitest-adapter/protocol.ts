@@ -33,6 +33,8 @@ export interface Coverage {
     mutantId: string;
     tests: string[];
     outsideTest: boolean;
+    /** The test files that evaluated it while no test ran, when all of them are known. */
+    outsideFiles?: string[];
     /** Compact form of `tests` for large suites: inclusive index runs into `Coverage.tests`. */
     testRanges?: [number, number][];
   }[];

@@ -114,6 +114,35 @@ test('hits are read from batched streams, with their test and outside-test attri
   }
 });
 
+test('a worker that sets up twice restarts its mutant indices and names no file', () => {
+  const request = collecting([0, 1, 2]);
+  const { support, vitest, directory } = begin(request);
+  try {
+    const modules = [moduleOf('a', 1), moduleOf('b', 1)];
+    // One worker ran both files; each setup's recorder numbers its mutants from zero.
+    stream(directory, '1-0', [
+      { ready: true, file: `${root}/a.test.ts` },
+      { ids: [id(0), id(1)] },
+      { outside: [0] },
+      { ready: true, file: `${root}/b.test.ts` },
+      { ids: [id(2), id(1)] },
+      { test: 'b_0_0', hits: [0, 1] },
+    ]);
+    const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
+    assert.deepEqual(coverage.reasons, []);
+    const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
+    // Index 0 of the second setup is mutant 2, not mutant 0 of the first.
+    assert.deepEqual(hits.get(id(2)).tests, ['b_0_0']);
+    assert.deepEqual(hits.get(id(1)).tests, ['b_0_0']);
+    assert.deepEqual(hits.get(id(0)).tests, []);
+    // Hit outside a test before the second setup: the file can no longer be named.
+    assert.equal(hits.get(id(0)).outsideTest, true);
+    assert.equal(hits.get(id(0)).outsideFiles, undefined);
+  } finally {
+    support.close();
+  }
+});
+
 test('records that name nothing known make attribution incomplete', () => {
   for (const [lines, reason] of [
     [[{ ids: [id(9)] }], 'unknown-probe'],

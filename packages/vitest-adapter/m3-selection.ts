@@ -156,6 +156,11 @@ export class SelectionSupport {
     }
     const bits: (Uint32Array | undefined)[] = new Array(slotOf.size);
     const outside = new Uint8Array(slotOf.size);
+    // The test files whose workers hit a mutant while no test ran; a mutant hit by a
+    // stream that cannot name its file keeps no list, so it runs the full suite.
+    const suiteFiles = new Set(tests.map((test) => test.file));
+    const outsideFiles: (Set<string> | undefined)[] = new Array(slotOf.size);
+    const unnamed = new Uint8Array(slotOf.size);
     let bitBytes = 0;
     let ready = 0;
     // A stream whose files did not all report their counts leaves every count unknown.
@@ -170,8 +175,15 @@ export class SelectionSupport {
       if (size > MAX_PROBE_BYTES) throw new Error('probe-record-limit');
       for (const file of streams) {
         const data = readFileSync(file);
-        // Mutant slots of this stream, in the order the process first saw them.
-        const table: number[] = [];
+        // Mutant slots of this stream's current setup, in the order its recorder first
+        // saw them. Every setup installs a fresh recorder whose indices restart at zero.
+        let table: number[] = [];
+        // The slots this stream hit outside a test while it still named one file, to be
+        // un-named if it proves to have run a second file.
+        const streamOutside: number[] = [];
+        // The test file this stream's worker ran, if it named one the suite has.
+        let streamFile: string | undefined;
+        let readies = 0;
         let streamReady = 0;
         let streamCounted = 0;
         for (let start = 0; start < data.length; ) {
@@ -182,6 +194,7 @@ export class SelectionSupport {
           if (!line) continue;
           const record = JSON.parse(line) as {
             ready?: boolean;
+            file?: string | null;
             incomplete?: string;
             ids?: string[];
             outside?: number[];
@@ -195,6 +208,12 @@ export class SelectionSupport {
               counts.set(id, (counts.get(id) ?? 0) + count);
           } else if (record.ready) {
             ready++;
+            table = [];
+            // A worker that set up twice ran two files: neither can be named, and what it
+            // hit outside a test before this point no longer names its file either.
+            const named = typeof record.file === 'string' ? resolve(record.file) : undefined;
+            streamFile = ++readies === 1 && named && suiteFiles.has(named) ? named : undefined;
+            if (readies > 1) for (const slot of streamOutside) unnamed[slot] = 1;
             streamReady++;
           } else if (record.incomplete) {
             reasons.add(record.incomplete);
@@ -208,7 +227,15 @@ export class SelectionSupport {
             for (const index of record.outside) {
               const slot = table[index];
               if (slot === undefined) reasons.add('missing-or-invalid-probe-records');
-              else if (slot >= 0) outside[slot] = 1;
+              else if (slot >= 0) {
+                outside[slot] = 1;
+                if (readies === 1) streamOutside.push(slot);
+                if (streamFile === undefined) unnamed[slot] = 1;
+                else {
+                  const named = outsideFiles[slot] ?? new Set<string>();
+                  outsideFiles[slot] = named.add(streamFile);
+                }
+              }
             }
           } else if (record.hits) {
             const at = typeof record.test === 'string' ? position.get(record.test) : undefined;
@@ -255,6 +282,8 @@ export class SelectionSupport {
           tests: [],
           outsideTest: outside[slot] === 1,
         };
+        const files = outsideFiles[slot];
+        if (files && !unnamed[slot]) hit.outsideFiles = [...files].sort();
         if (!row) return hit;
         if (explicit)
           hit.tests = positions(row, tests.length)
