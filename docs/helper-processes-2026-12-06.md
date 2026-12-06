@@ -165,3 +165,23 @@ macOS uses the "this change" column of `docs/macos-performance.md`, which is #14
 
 The pre-#143 macOS column ("main + #142": hookable 0.944, tslog 1.216, ufo 1.175) would give 0.83, 1.13 and
 1.04, but that code is no longer main.
+
+## After review: the final code, re-measured (run 47648731178, Linux x64 2w, 6 rounds, main 29c03b2)
+
+The retirement rule was reworked after review (see "Retirement rule" above). A first, conservative
+version that held the zygote until every remaining lane's template was known ready cost most of the
+gain on hookable and ufo (summed RSS 0.89 and 0.87): the zygote stayed resident while the next
+template was built. The final rule does not wait for a template that is still building; if that
+build fails, the pool starts the zygote again for the fallback lanes (a restart, not an error) and it
+is retired after them. Paired against main, same runner, identical outcome hash in every round:
+
+| cell | summed RSS | wall | CPU |
+|---|---|---|---|
+| hookable 2w | 0.818 [0.761, 0.838] | 1.001 [0.993, 1.010] | 0.975 |
+| pathe 2w | 0.836 [0.814, 0.856] | 1.016 [1.002, 1.025] | 0.987 |
+| tslog 2w | 0.748 [0.736, 0.771] | 0.941 [0.932, 0.958] | 0.949 |
+| ufo 2w | 0.742 [0.728, 0.802] | 0.985 [0.972, 1.017] | 0.976 |
+
+The projections above used the 8-round figures (hookable 0.802, ufo 0.762); with these, x64 hookable 2w
+projects to 0.79 (upper bound 0.81, so not proven under 0.80) and x64 ufo 2w to 0.77 (upper bound 0.85).
+macOS was not re-measured after the review changes.
