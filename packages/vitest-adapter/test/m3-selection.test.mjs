@@ -237,3 +237,34 @@ test('per-test selection filters a specification to its covering test names, and
   assert.deepEqual(created, [[spec.moduleId, { testNames: ['suite a > case 1'] }]]);
   assert.equal(narrowed.filtered, true);
 });
+
+test('hit counts are summed over streams and kept only for mutants evaluated often', () => {
+  const request = collecting([0, 1]);
+  const { support, vitest, directory } = begin(request);
+  try {
+    // Mutant 0 is evaluated 600 times in each of two workers: often only in sum.
+    stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 600, [id(1)]: 5 } }]);
+    stream(directory, '2-0', [{ ready: true }, { counts: { [id(0)]: 600 } }]);
+    const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
+      outcome: 'passed',
+    });
+    assert.deepEqual(coverage.hitCounts, { [id(0)]: 1200 });
+  } finally {
+    support.close();
+  }
+});
+
+test('one stream that did not report its counts leaves every hit count unknown', () => {
+  const request = collecting([0]);
+  const { support, vitest, directory } = begin(request);
+  try {
+    stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 5000 } }]);
+    stream(directory, '2-0', [{ ready: true }, { ready: true }, { counts: { [id(0)]: 5000 } }]);
+    const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
+      outcome: 'passed',
+    });
+    assert.equal(coverage.hitCounts, undefined);
+  } finally {
+    support.close();
+  }
+});

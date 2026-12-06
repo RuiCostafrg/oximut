@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestModule, TestSpecification, Vitest } from 'vitest/node';
+import { COUNTS_ABOVE } from './probe-recorder.ts';
 import type { Coverage, Request, Result, Selection } from './protocol.ts';
 
 const setup = fileURLToPath(new URL('./m3-setup.ts', import.meta.url));
@@ -157,7 +158,8 @@ export class SelectionSupport {
     const outside = new Uint8Array(slotOf.size);
     let bitBytes = 0;
     let ready = 0;
-    let counted = 0;
+    // A stream whose files did not all report their counts leaves every count unknown.
+    let countsKnown = true;
     const counts = new Map<string, number>();
     try {
       const streams = readdirSync(this.directory as string)
@@ -170,6 +172,8 @@ export class SelectionSupport {
         const data = readFileSync(file);
         // Mutant slots of this stream, in the order the process first saw them.
         const table: number[] = [];
+        let streamReady = 0;
+        let streamCounted = 0;
         for (let start = 0; start < data.length; ) {
           let end = data.indexOf(10, start);
           if (end < 0) end = data.length;
@@ -186,11 +190,12 @@ export class SelectionSupport {
             counts?: Record<string, number>;
           };
           if (record.counts) {
-            counted++;
+            streamCounted++;
             for (const [id, count] of Object.entries(record.counts))
               counts.set(id, (counts.get(id) ?? 0) + count);
           } else if (record.ready) {
             ready++;
+            streamReady++;
           } else if (record.incomplete) {
             reasons.add(record.incomplete);
           } else if (record.ids) {
@@ -225,6 +230,7 @@ export class SelectionSupport {
             throw new Error('unknown probe record');
           }
         }
+        if (streamCounted < streamReady) countsKnown = false;
       }
     } catch (error) {
       reasons.add(
@@ -258,8 +264,16 @@ export class SelectionSupport {
         return hit;
       }),
       reasons: [...reasons].sort(),
-      // Only whole counts bound a lane's hits: one missing stream leaves all unknown.
-      ...(ready > 0 && counted >= ready ? { hitCounts: Object.fromEntries(counts) } : {}),
+      // Only whole counts bound a lane's hits: one missing report leaves all unknown.
+      // A stream reports each mutant it evaluated; the sum over streams is what is kept
+      // when it is high, as a mutant's lane limit is the floor below that.
+      ...(ready > 0 && countsKnown
+        ? {
+            hitCounts: Object.fromEntries(
+              [...counts].filter(([, count]) => count > COUNTS_ABOVE),
+            ),
+          }
+        : {}),
     };
   }
 

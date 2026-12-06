@@ -5,8 +5,6 @@ import { TestRunner } from 'vitest';
 // The exit code the controller reads as a hit-limit stop (`HIT_LIMIT_EXIT` in
 // shared-lanes.ts). Not imported, so that a lane fetches no extra module.
 const HIT_LIMIT_EXIT = 87;
-// Captured before any test code runs, which may replace either.
-const reallyExit = process.reallyExit.bind(process);
 
 /**
  * A lane that has taken its mutated branch more often than its hit limit is stopped, as
@@ -14,13 +12,23 @@ const reallyExit = process.reallyExit.bind(process);
  * `COUNT_HIT`), and the process exits at once, past any `catch` or exit handler, with a
  * code the controller reads as a timeout. Only a forked worker can: in a thread this
  * would end the controller.
+ *
+ * The hook is installed whatever the limit: a precollected template builds its runner
+ * before the fork gives the lane its environment, so the limit is read from
+ * `OXIMUT_HIT_LIMIT` on the first hit, in the lane's own process (a worker without one
+ * never stops). The exit is looked up when it happens, as a zygote child replaces
+ * `process.reallyExit` with its own `_exit` after this module has loaded.
  */
 function installHitLimit() {
-  const limit = Number(process.env.OXIMUT_HIT_LIMIT);
-  if (!isMainThread || !Number.isSafeInteger(limit) || limit < 1) return;
+  if (!isMainThread) return;
+  let limit;
   let hits = 0;
   globalThis.__oximut_active__hit = () => {
-    if (++hits > limit) reallyExit(HIT_LIMIT_EXIT);
+    if (limit === undefined) {
+      const value = Number(process.env.OXIMUT_HIT_LIMIT);
+      limit = Number.isSafeInteger(value) && value >= 1 ? value : Number.POSITIVE_INFINITY;
+    }
+    if (++hits > limit) process.reallyExit(HIT_LIMIT_EXIT);
   };
 }
 

@@ -12,8 +12,8 @@
  * run on from the previous `ids` lines; `{test, hits: [index...]}` are the mutants the
  * test hit for the first time; `{outside: [index...]}` are mutants hit while no test
  * ran; `{incomplete: reason}` says attribution cannot be trusted; `{counts: {id: n}}`
- * is written once after a test file, with every mutant evaluated more than
- * `COUNTS_ABOVE` times (for the lanes' hit limits, see docs/deadlines.md).
+ * is written once after a test file, with how often each mutant was evaluated (for the
+ * lanes' hit limits, see docs/deadlines.md).
  */
 export interface RunningTest {
   id: string;
@@ -29,8 +29,9 @@ export interface RecorderOptions {
 }
 
 /**
- * Mutants evaluated no more often than this are not reported: their lane's hit limit is
- * the floor either way (deadlines.rs, `HIT_LIMIT_FLOOR / HIT_LIMIT_FACTOR`).
+ * Mutants evaluated no more often than this, summed over the baseline's streams, are not
+ * kept: their lane's hit limit is the floor either way (deadlines.rs,
+ * `HIT_LIMIT_FLOOR / HIT_LIMIT_FACTOR`).
  */
 export const COUNTS_ABOVE = 1_000;
 
@@ -117,9 +118,11 @@ export function createRecorder(options: RecorderOptions) {
   /** Writes the evaluation counts so far; see `COUNTS_ABOVE`. */
   function counts(): void {
     flush();
-    const high: Record<string, number> = {};
-    for (const [id, state] of states) if (state.count > COUNTS_ABOVE) high[id] = state.count;
-    options.write(`${JSON.stringify({ counts: high })}\n`);
+    // Every mutant is reported: a mutant evaluated a few hundred times in each of
+    // several streams is evaluated often overall, and only the sum decides.
+    const all: Record<string, number> = {};
+    for (const [id, state] of states) all[id] = state.count;
+    options.write(`${JSON.stringify({ counts: all })}\n`);
   }
 
   return { hit, flush, incomplete, counts };
