@@ -269,9 +269,7 @@ export class SelectionSupport {
       // when it is high, as a mutant's lane limit is the floor below that.
       ...(ready > 0 && countsKnown
         ? {
-            hitCounts: Object.fromEntries(
-              [...counts].filter(([, count]) => count > COUNTS_ABOVE),
-            ),
+            hitCounts: Object.fromEntries([...counts].filter(([, count]) => count > COUNTS_ABOVE)),
           }
         : {}),
     };
