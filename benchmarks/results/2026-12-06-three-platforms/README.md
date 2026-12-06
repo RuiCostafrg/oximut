@@ -33,7 +33,9 @@ worker count, with no cache, on its own runner. Method: [multi-project benchmark
 
 * **Summed RSS** counts a page shared by forked workers once per process. It is the goal's memory metric
   on every platform, and the only memory figure in the macOS tables (the detailed macOS `summary.md` also
-  reports a `phys_footprint` ratio, for reference).
+  reports a `phys_footprint` ratio, for reference: it charges dirty and compressed anonymous memory, IOKit
+  mappings, non-volatile purgeable memory and page tables, and leaves out clean file-backed pages, so it is
+  neither RSS nor Pss).
 * **Pss** (Linux only) divides each shared page among the processes that map it. It is shown for
   reference.
 
