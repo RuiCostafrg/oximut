@@ -171,6 +171,8 @@ zygoteTest(
     assert.equal(result.counters.exits, workers);
     assert.equal(result.counters.zygoteFailures, 0);
     assert.equal(result.counters.fallbacks, 0);
+    // Unshared jobs stop their worker with a kill at its result, not Vitest's handshake.
+    assert.ok(result.counters.fastExits > 0 && result.counters.fastExits <= workers);
     // Every reply after the first mutant names the live zygote(s).
     for (const helpers of result.helpers) {
       assert.ok(Array.isArray(helpers) && helpers.length >= 1);
@@ -193,6 +195,8 @@ zygoteTest(
     assert.equal(result.counters.forks, workers);
     assert.equal(result.counters.exits, workers);
     assert.equal(result.counters.fallbacks, 0);
+    // No worker was killed at its result: every stop took Vitest's handshake.
+    assert.equal(result.counters.fastExits, 0);
   },
 );
 
@@ -254,6 +258,7 @@ supportedTest(
       exits: 0,
       zygoteFailures: 0,
       fallbacks: 0,
+      fastExits: 0,
     });
     assert.equal(result.diagnostics.match(/zygote workers unavailable/g).length, 1);
     assert.match(result.diagnostics, /addon not found at \/nonexistent\/zygote-fork\.node/);

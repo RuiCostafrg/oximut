@@ -27,7 +27,15 @@ const defaultAddon = path.resolve(__dirname, '../native/build/zygote-fork.node')
 const zygotes = new Map();
 // Experimental precollect: one pre-warmed zygote per selected set of test files (see TemplateHandle).
 const templates = new Map();
-const counters = { zygotes: 0, forks: 0, exits: 0, zygoteFailures: 0, fallbacks: 0 };
+const counters = {
+  zygotes: 0,
+  forks: 0,
+  exits: 0,
+  zygoteFailures: 0,
+  fallbacks: 0,
+  // Workers killed at their result instead of taking Vitest's stop handshake.
+  fastExits: 0,
+};
 // Experimental precollect, reported only when it was used.
 const precollect = { templates: 0, templated: 0, ineligible: 0 };
 // Templates whose collect was not quiescent (see quiescence.cjs), not yet reported.
@@ -270,11 +278,15 @@ class ZygoteChild extends EventEmitter {
   // the stop ourselves. The zygote still reaps it and the owner still sees its exit. Forks
   // that fell back to a real process, unattached children and any run still unanswered keep
   // the stock stop.
+  // The worker's compile-cache flush (compile-cache.cjs) runs on that stop, so it no longer
+  // runs here, as it never did for shared lane workers killed at their result; a forked
+  // worker only has what it compiled after the fork to write (see docs/lane-latency-2026-12-06.md).
   #killAtResult() {
     if (process.env.OXIMUT_ZYGOTE_FAST_EXIT === 'off') return false;
     if (this.#real || !this.attached || !this.#answered || this.#unanswered !== 0) return false;
     if (this.#status || !this.kill('SIGKILL')) return false;
     this.#killed = true;
+    counters.fastExits++;
     process.nextTick(() =>
       this.emit('message', { type: 'stopped', __vitest_worker_response__: true }),
     );
