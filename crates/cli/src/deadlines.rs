@@ -226,14 +226,21 @@ impl SuiteTimings {
             .filter(|(_, (_, complete))| *complete)
             .map(|(file, _)| *file)
             .collect();
+        // A filter runs every test bearing a name, so a name's time is their sum.
+        let mut per_name: BTreeMap<(&str, &str), f64> = BTreeMap::new();
         for test in &coverage.tests {
             if let (true, Some(ms)) = (timed.contains(test.file.as_str()), test.duration_ms) {
-                let entry = self
-                    .tests
-                    .entry((test.file.clone(), test.name.clone()))
-                    .or_insert(0.0);
-                *entry = entry.max(ms);
+                *per_name
+                    .entry((test.file.as_str(), test.name.as_str()))
+                    .or_default() += ms;
             }
+        }
+        for ((file, name), ms) in per_name {
+            let entry = self
+                .tests
+                .entry((file.to_string(), name.to_string()))
+                .or_insert(0.0);
+            *entry = entry.max(ms);
         }
         for (file, (sum, complete)) in per_file {
             if complete {

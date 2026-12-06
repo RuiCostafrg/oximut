@@ -80,7 +80,7 @@ stale report, including files that have zero mutants (they are still listed).
 
 `baseline.coverage`, when present, has `complete`, `tests`, `hits`, and
 `reasons`. A test identity has `id`, `file`, and `name`. A hit has `mutantId`,
-test identity IDs in `tests`, and `outsideTest`. For a very large suite (more than 250,000 hit
+test identity IDs in `tests`, and `outsideTest`; `outsideFiles`, when present, lists the test files that evaluated it while no test ran; it is absent when any such worker could not name its file, and then `outsideTest` alone makes selection run the full suite. For a very large suite (more than 250,000 hit
 test ids in all), a hit lists its tests as `testRanges` instead: inclusive `[first, last]`
 index runs into `tests`, ascending and disjoint, with `tests` empty. Selection has `mode` (`full`,
 `files`, or `none` in current implementation), selected `files`,
@@ -90,8 +90,7 @@ the full names of the covering tests for each selected file that runs only some 
 selected file that is absent runs whole), and `filteredTests`, the tests of the selected files
 it leaves out, which the runner reports skipped; `selectedTests + filteredTests` is what a
 file-level selection would have run. `--test-selection-granularity file` retains every test of a
-hit file to preserve sequential state. A test identity may carry `durationMs`. A partly hit file with two tests of one full name
-runs whole, with the reason `whole-file: <file>: duplicate-test-names`.
+hit file to preserve sequential state. A test identity may carry `durationMs`. Tests of a file that share a covering test's full name all run, since the runner filters by exact name.
 
 The `cache` object reports `enabled`, `outcomesEnabled`, optional `fingerprint`,
 `reason`, `instrumentationHits`, `instrumentationMisses`, `outcomeHits`,
