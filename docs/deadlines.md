@@ -84,8 +84,10 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   lane hit limit = max(100 * evaluations of the mutant in the baseline, 100000)
   ```
 
-  The switch of a mutated file counts each time it takes the mutated branch (the inactive
-  branches only compare the mutant's id, as before, and count nothing); a forked lane worker that passes the limit exits at once,
+  The switch of a mutant that sits inside a loop (`for`, `for in`, `for of`, `while`,
+  `do while`) counts each time it takes the mutated branch; every other switch is
+  unchanged, so the transformed modules do not grow (a mutant that loops through a callback
+  or a call is left to its deadline and CPU budget). A forked lane worker that passes the limit exits at once,
   past any `catch` and exit handler, and the lane is a `timeout` (`Hit limit reached`,
   `busy`). The instrumented baseline counts the evaluations: a mutant it evaluated at most
   1,000 times has the floor. StrykerJS stops a mutant at 100 times its dry run's hits and
