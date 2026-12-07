@@ -115,13 +115,11 @@ runs:
           mkdir -p "$BINARY_DIR"
           cargo build --target-dir "$RUNNER_TEMP/perf-gate-head-target" --locked --release -p oximut-cli
           cp "$RUNNER_TEMP/perf-gate-head-target/release/oximut" "$BINARY_DIR/head-oximut"
-          if [[ "$BASE_SHA" == "$HEAD_SHA" ]]; then
-            # A noise run: the very same executable on both sides measures the runner alone.
-            cp "$BINARY_DIR/head-oximut" "$BINARY_DIR/base-oximut"
-          else
-            cargo build --target-dir "$RUNNER_TEMP/perf-gate-base-target" --manifest-path "$BASE_WORKTREE/Cargo.toml" --locked --release -p oximut-cli
-            cp "$RUNNER_TEMP/perf-gate-base-target/release/oximut" "$BINARY_DIR/base-oximut"
-          fi
+          # The base is always built on its own, even in a noise run (base = head): a noise run then
+          # measures everything a pull request run differs by (two builds, two worktrees), not the
+          # runner alone. See "False failure on macOS" in docs/perf-gate.md.
+          cargo build --target-dir "$RUNNER_TEMP/perf-gate-base-target" --manifest-path "$BASE_WORKTREE/Cargo.toml" --locked --release -p oximut-cli
+          cp "$RUNNER_TEMP/perf-gate-base-target/release/oximut" "$BINARY_DIR/base-oximut"
           # Zygote forks are on by default, so each adapter directory needs its own addon (it builds on
           # glibc Linux and on macOS); a skip is a failure.
           for root in "$GITHUB_WORKSPACE" "$BASE_WORKTREE"; do

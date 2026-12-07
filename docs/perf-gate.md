@@ -342,6 +342,22 @@ Against Stryker on macOS (`colord-scale`, 2 workers) the null runs measured wall
 0.26-0.28 (both under the 0.50 and 0.80 targets) and summed RSS 0.71-0.73, a gap of about -0.08 to the
 0.80 goal (printed, not enforced); `phys_footprint` was 0.52 of Stryker's.
 
+### False failure on macOS
+
+The pull request's run on its final commit (47780309680, first attempt) failed `perf-gate-macos` on
+`colord-scale` wall (1.353, interval 1.099-1.537) and CPU (1.316) although the change touches no
+Oximut code. The head was slower in all nine rounds, in every phase (even sub-millisecond ones), while
+`ufo`, `tslog` and every memory metric passed. Re-running the job on a fresh runner passed (wall 0.990,
+CPU 0.962). The earlier two pull request runs, which also build base and head separately, passed too.
+The cause on that one runner is not known (the two binaries differ in hash on every run, as separate
+builds do). Two consequences:
+
+* a surprising macOS wall or CPU failure on code that cannot affect it is first re-run, as the
+  [rerun section](#rerunning-it) says; a real regression reproduces;
+* noise runs (`base: head`) now build the base separately instead of copying the head's executable,
+  so they include build-to-build differences; the calibration runs above copied it (the pull request
+  runs C1 and V1 did not).
+
 ### Regression proof
 
 On a throwaway branch (deleted afterwards, never merged) a 64 MiB `Buffer`, filled and kept
