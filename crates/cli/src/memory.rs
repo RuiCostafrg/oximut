@@ -5,8 +5,9 @@
 //! resident size, which is what the memory goal sums over the process tree. The CLI's two
 //! processes build plans and lane batches of tens of MiB and then wait for the workers: on a
 //! 3-CPU runner they held 40 to 100 MiB resident each with under 20 MiB in use. So on macOS
-//! every large block gets its own mapping, and freeing it unmaps it; [`release_freed`] covers
-//! what stays in libmalloc's zones for the smaller ones. glibc is left alone.
+//! every large block aligned to at most 4 KiB (every block the CLI allocates in practice) gets
+//! its own mapping, and freeing it unmaps it; [`release_freed`] covers what stays in libmalloc's
+//! zones for the smaller and the over-aligned ones. glibc is left alone.
 
 /// Asks libmalloc to give free memory back. Cheap enough to call between batches, not per mutant.
 #[cfg(target_os = "macos")]
