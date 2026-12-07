@@ -11,14 +11,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import perf_gate
 import perf_gate_rules as rules
 
+LINUX, MACOS = 'linux-x64', 'macos-arm64'
 CONFIG = {
-    'tolerances': {'wall_seconds': .05, 'cpu_seconds': .05, 'memory': .05},
+    'tolerances': {'wall_seconds': .05, 'cpu_seconds': .05, 'memory': .05, 'memory_rss': .05},
     'workloads': {
-        'w': {'kind': 'colord', 'min_rounds': 5, 'absolute': {'wall_seconds': .50, 'cpu_seconds': .80}, 'memory_goal_vs_stryker': .80},
-        'small': {'kind': 'multi-project', 'min_rounds': 5},
+        'w': {'kind': 'colord', 'workers': 4, 'rounds': 8, 'min_rounds': 5,
+              'absolute': {'wall_seconds': .50, 'cpu_seconds': .80}, 'memory_goal_vs_stryker': .80},
+        'small': {'kind': 'multi-project', 'workers': 4, 'rounds': 8, 'min_rounds': 5},
+    },
+    'platforms': {
+        LINUX: {'memory_gated': ['memory_pss_bytes', 'memory_rss_bytes']},
+        MACOS: {'workers': 2, 'memory_gated': ['memory_rss_bytes']},
     },
 }
 WALL, CPU, PSS, RSS = 'wall_seconds', 'cpu_seconds', 'memory_pss_bytes', 'memory_rss_bytes'
+FOOTPRINT = 'memory_footprint_bytes'
 
 
 def run(wall, cpu, pss, rss, sha='sha'):
@@ -28,6 +35,7 @@ def run(wall, cpu, pss, rss, sha='sha'):
 def measurement(head_factor=1., *, rounds=6, noise=(0, 0, 0, 0, 0, 0), head_sha='sha', base_sha='sha',
                warmup_head_factor=1.):
     """Base 10 s / 20 s CPU / 100 MiB; head scaled by head_factor (per metric) plus per-round noise."""
+    # A single factor scales wall, CPU and Pss together; summed RSS moves only when asked to.
     factors = head_factor if isinstance(head_factor, dict) else {WALL: head_factor, CPU: head_factor, PSS: head_factor}
     entries = []
     for index in range(rounds + 1):
@@ -37,7 +45,7 @@ def measurement(head_factor=1., *, rounds=6, noise=(0, 0, 0, 0, 0, 0), head_sha=
         runs = {
             'base': run(10., 20., 100 * 2**20, 120 * 2**20, base_sha),
             'head': run(10. * factors.get(WALL, 1) * jitter * scale, 20. * factors.get(CPU, 1) * jitter * scale,
-                        100 * 2**20 * factors.get(PSS, 1) * jitter, 120 * 2**20 * factors.get(PSS, 1), head_sha),
+                        100 * 2**20 * factors.get(PSS, 1) * jitter, 120 * 2**20 * factors.get(RSS, 1) * jitter, head_sha),
         }
         entries.append({'round': index, 'warmup': warmup, 'order': ['base', 'head'], 'runs': runs})
     return {'status': 'ok', 'error': None, 'rounds': entries,
@@ -55,14 +63,14 @@ def with_stryker(record, wall, cpu, rss):
     return record
 
 
-def decide(record, labels=(), small=None, cfg=CONFIG):
+def decide(record, labels=(), small=None, cfg=CONFIG, platform=LINUX):
     # Stryker rows only matter for the workload that declares absolute targets.
     measurements = {'w': record}
     expected = ['w']
     if small is not None:
         measurements['small'] = small
         expected.append('small')
-    return rules.decide(cfg, measurements, labels, expected=expected)
+    return rules.decide(cfg, measurements, labels, expected=expected, platform=platform)
 
 
 def find(decision, metric, kind=None, denominator=None):
@@ -81,7 +89,7 @@ class RegressionTests(unittest.TestCase):
         decision = decide(ok_record())
         self.assertTrue(decision['passed'], decision['checks'])
         self.assertEqual(decision['failed'], 0)
-        for metric in (WALL, CPU, PSS):
+        for metric in (WALL, CPU, PSS, RSS):
             self.assertEqual(find(decision, metric, rules.REGRESSION)['status'], rules.PASS)
 
     def test_a_consistent_slowdown_beyond_tolerance_fails_with_interval_above_one(self):
@@ -95,7 +103,7 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(find(decision, CPU, rules.REGRESSION)['status'], rules.PASS)
 
     def test_each_gated_metric_can_fail_on_its_own(self):
-        for metric in (WALL, CPU, PSS):
+        for metric in (WALL, CPU, PSS, RSS):
             with self.subTest(metric=metric):
                 decision = decide(ok_record(head_factor={metric: 1.2}))
                 failed = [c['metric'] for c in decision['checks'] if c['status'] == rules.FAIL]
@@ -124,7 +132,7 @@ class RegressionTests(unittest.TestCase):
         self.assertLessEqual(wall['ci'][0], 1.0)
         self.assertEqual(wall['status'], rules.WARN)
         self.assertTrue(decision['passed'])
-        self.assertEqual(decision['warnings'], 3)  # wall, CPU and Pss move together here
+        self.assertEqual(decision['warnings'], 4)  # wall, CPU, Pss and summed RSS move together here
 
     def test_a_faster_head_passes(self):
         decision = decide(ok_record(head_factor=.7))
@@ -142,27 +150,151 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(find(decision, WALL, rules.REGRESSION)['status'], rules.PASS)
         self.assertEqual(find(decision, WALL, rules.REGRESSION)['tolerance'], .15)
 
-    def test_memory_regression_is_judged_on_pss_not_summed_rss(self):
-        record = ok_record()
-        for entry in record['rounds']:
-            entry['runs']['head'][RSS] = 120 * 2**20 * 1.5  # RSS alone doubles-counts shared pages
-        decision = decide(record)
-        self.assertEqual(find(decision, PSS, rules.REGRESSION)['status'], rules.PASS)
-        reference = find(decision, RSS, rules.REFERENCE, 'base')
-        self.assertEqual(reference['status'], rules.INFO)
-        self.assertAlmostEqual(reference['median'], 1.5)
+    def test_linux_gates_summed_rss_beside_pss_and_each_fails_alone(self):
+        rss = decide(ok_record(head_factor={RSS: 1.5}))
+        self.assertEqual(find(rss, RSS, rules.REGRESSION)['status'], rules.FAIL)
+        self.assertEqual(find(rss, PSS, rules.REGRESSION)['status'], rules.PASS)
+        self.assertFalse(rss['passed'])
+        pss = decide(ok_record(head_factor={PSS: 1.5}))
+        self.assertEqual(find(pss, PSS, rules.REGRESSION)['status'], rules.FAIL)
+        self.assertEqual(find(pss, RSS, rules.REGRESSION)['status'], rules.PASS)
+        self.assertFalse(pss['passed'])
+
+    def test_a_memory_improvement_in_rss_with_flat_pss_passes(self):
+        decision = decide(ok_record(head_factor={RSS: .8}))
         self.assertTrue(decision['passed'])
+        self.assertLess(find(decision, RSS, rules.REGRESSION)['median'], .81)
+
+    def test_the_rss_tolerance_is_its_own_setting(self):
+        cfg = {**CONFIG, 'tolerances': {**CONFIG['tolerances'], 'memory_rss': .20}}
+        decision = decide(ok_record(head_factor={RSS: 1.10}), cfg=cfg)
+        self.assertEqual(find(decision, RSS, rules.REGRESSION)['status'], rules.PASS)
+        self.assertEqual(find(decision, RSS, rules.REGRESSION)['tolerance'], .20)
+        # Pss keeps the 5% of 'memory'.
+        self.assertEqual(find(decision, PSS, rules.REGRESSION)['tolerance'], .05)
+        failing = decide(ok_record(head_factor={PSS: 1.10}), cfg=cfg)
+        self.assertEqual(find(failing, PSS, rules.REGRESSION)['status'], rules.FAIL)
+
+    def test_a_platform_without_a_memory_list_gates_pss_only(self):
+        cfg = {**CONFIG, 'platforms': {LINUX: {}}}
+        decision = decide(ok_record(head_factor={RSS: 1.5}), cfg=cfg)
+        self.assertTrue(decision['passed'])
+        reference = find(decision, RSS, rules.REFERENCE, 'base')
+        self.assertEqual((reference['status'], reference['note']), (rules.INFO, 'not gated'))
+        self.assertAlmostEqual(reference['median'], 1.5)
 
     def test_missing_pss_falls_back_to_summed_rss(self):
-        record = ok_record(head_factor={PSS: 1.3})
+        record = ok_record(head_factor={RSS: 1.3})
         for entry in record['rounds']:
             for label in ('base', 'head'):
                 entry['runs'][label][PSS] = None
-            entry['runs']['head'][RSS] = 120 * 2**20 * 1.3
         decision = decide(record)
-        memory = find(decision, RSS, rules.REGRESSION)
+        memory = find(decision, RSS, rules.REGRESSION)  # exactly one RSS check: no duplicate
         self.assertEqual(memory['status'], rules.FAIL)
         self.assertIn('Pss unavailable', memory['note'])
+        self.assertEqual([c for c in decision['checks'] if c['metric'] == PSS], [])
+
+
+class PlatformTests(unittest.TestCase):
+    def mac(self, record, **kwargs):
+        return decide(record, platform=MACOS, **kwargs)
+
+    def test_macos_gates_wall_cpu_and_summed_rss_and_fails_on_an_rss_regression(self):
+        decision = self.mac(ok_record(head_factor={RSS: 1.2}))
+        self.assertEqual([c['metric'] for c in decision['checks'] if c['status'] == rules.FAIL], [RSS])
+        self.assertFalse(decision['passed'])
+        for metric in (WALL, CPU, RSS):
+            self.assertEqual(find(decision, metric, rules.REGRESSION)['status'], rules.PASS if metric != RSS else rules.FAIL)
+
+    def test_macos_does_not_gate_the_oximut_sampled_figure_but_still_shows_it(self):
+        decision = self.mac(ok_record(head_factor={PSS: 1.5}))
+        self.assertTrue(decision['passed'], decision['checks'])
+        reference = find(decision, PSS, rules.REFERENCE, 'base')
+        self.assertEqual(reference['status'], rules.INFO)
+        self.assertAlmostEqual(reference['median'], 1.5)
+
+    def test_macos_records_phys_footprint_without_gating_it(self):
+        record = ok_record()
+        for entry in record['rounds']:
+            entry['runs']['base'][FOOTPRINT] = 90 * 2**20
+            entry['runs']['head'][FOOTPRINT] = 90 * 2**20 * 2
+            entry['runs']['stryker'][FOOTPRINT] = 90 * 2**20 * 2 / .5
+        decision = self.mac(record)
+        self.assertTrue(decision['passed'], decision['checks'])
+        self.assertAlmostEqual(find(decision, FOOTPRINT, rules.REFERENCE, 'base')['median'], 2.0)
+        stryker = find(decision, FOOTPRINT, rules.REFERENCE, 'stryker')
+        self.assertEqual(stryker['status'], rules.INFO)
+        self.assertAlmostEqual(stryker['median'], .5)
+
+    def test_footprint_absent_is_not_a_failure(self):
+        self.assertTrue(self.mac(ok_record())['passed'])
+
+    def test_macos_still_fails_on_wall_and_cpu(self):
+        for metric in (WALL, CPU):
+            with self.subTest(metric=metric):
+                decision = self.mac(ok_record(head_factor={metric: 1.2}))
+                self.assertEqual([c['metric'] for c in decision['checks'] if c['status'] == rules.FAIL], [metric])
+
+    def test_macos_summed_rss_against_stryker_is_printed_with_the_gap_and_never_enforced(self):
+        decision = self.mac(with_stryker(measurement(), .40, .40, 1.10))
+        memory = find(decision, RSS, rules.REFERENCE, 'stryker')
+        self.assertEqual(memory['status'], rules.INFO)
+        self.assertAlmostEqual(memory['median'], 1.10)
+        self.assertIn('gap +0.300', memory['note'])
+        self.assertTrue(decision['passed'])
+        self.assertEqual(decision['platform'], MACOS)
+
+    def test_the_absolute_wall_and_cpu_targets_apply_on_macos_too(self):
+        decision = self.mac(with_stryker(measurement(), .55, .90, .90))
+        self.assertEqual(find(decision, WALL, rules.ABSOLUTE)['status'], rules.FAIL)
+        self.assertEqual(find(decision, CPU, rules.ABSOLUTE)['status'], rules.FAIL)
+
+    def test_a_platform_overrides_tolerances_by_layer(self):
+        cfg = {**CONFIG, 'platforms': {
+            **CONFIG['platforms'],
+            MACOS: {**CONFIG['platforms'][MACOS], 'tolerances': {'memory_rss': .10},
+                    'workloads': {'w': {'tolerances': {WALL: .20}}}}}}
+        record = ok_record(head_factor={WALL: 1.15, RSS: 1.07})
+        mac = decide(record, cfg=cfg, platform=MACOS)
+        self.assertTrue(mac['passed'], mac['checks'])
+        self.assertEqual(find(mac, RSS, rules.REGRESSION)['tolerance'], .10)
+        self.assertEqual(find(mac, WALL, rules.REGRESSION)['tolerance'], .20)
+        # The same measurements on Linux keep the config's 5%.
+        linux = decide(ok_record(head_factor={WALL: 1.15, RSS: 1.07}), cfg=cfg, platform=LINUX)
+        self.assertEqual({c['metric'] for c in linux['checks'] if c['status'] == rules.FAIL}, {WALL, RSS})
+
+    def test_a_workload_tolerance_beats_the_platform_default_and_a_platform_workload_override_beats_both(self):
+        cfg = {**CONFIG, 'workloads': {**CONFIG['workloads'], 'w': {**CONFIG['workloads']['w'],
+               'tolerances': {'memory_rss': .08}}},
+               'platforms': {LINUX: {'tolerances': {'memory_rss': .10}, 'memory_gated': [RSS],
+                                     'workloads': {'small': {'tolerances': {'memory_rss': .30}}}}}}
+        self.assertEqual(find(decide(ok_record(), cfg=cfg), RSS, rules.REGRESSION)['tolerance'], .08)
+        small = decide(ok_record(), small=measurement(), cfg=cfg)
+        small_rss = [c for c in small['checks'] if c['workload'] == 'small' and c['metric'] == RSS and c['kind'] == rules.REGRESSION]
+        self.assertEqual(small_rss[0]['tolerance'], .30)
+
+    def test_a_missing_summed_rss_fails_instead_of_passing_unmeasured(self):
+        record = ok_record()
+        for entry in record['rounds']:
+            entry['runs']['head'][RSS] = None
+        for platform in (LINUX, MACOS):
+            with self.subTest(platform=platform):
+                decision = decide(record, platform=platform)
+                self.assertFalse(decision['passed'])
+                self.assertTrue(any(c['kind'] == rules.HARNESS and RSS in c['note'] for c in decision['checks']))
+
+    def test_the_summary_names_the_platform_and_its_memory_figures(self):
+        decision = self.mac(ok_record())
+        markdown = rules.render_markdown(decision, {'head_commit': 'b' * 40, 'base_commit': 'a' * 40,
+                                                    'machine': {'cpu_model': 'Apple M1 (Virtual)', 'usable_cpus': 3}})
+        self.assertIn('Performance gate (macos-arm64): PASS', markdown)
+        self.assertIn('peak memory (summed RSS)', markdown)
+        self.assertIn('peak memory (RSS, Oximut-sampled)', markdown)
+        self.assertNotIn('(Pss)', markdown)
+        linux = rules.render_markdown(decide(ok_record()), {})
+        self.assertIn('Performance gate (linux-x64): PASS', linux)
+        self.assertIn('| w | peak memory (summed RSS) |', linux)
+        self.assertIn('peak memory (Pss)', linux)
 
 
 class AbsoluteTargetTests(unittest.TestCase):
@@ -330,12 +462,40 @@ class PlanTests(unittest.TestCase):
 
     def test_the_checked_in_tolerances_and_targets_match_the_project_goals(self):
         config = perf_gate.load_config()
-        self.assertEqual(set(config['tolerances']), {'wall_seconds', 'cpu_seconds', 'memory'})
+        self.assertEqual(set(config['tolerances']), {'wall_seconds', 'cpu_seconds', 'memory', 'memory_rss'})
         self.assertEqual(config['workloads']['colord-scale']['absolute'], {'wall_seconds': .5, 'cpu_seconds': .8})
         self.assertNotIn('memory_rss_bytes', config['workloads']['colord-scale']['absolute'])
         for settings in config['workloads'].values():
             self.assertGreaterEqual(settings['rounds'], settings['min_rounds'])
             self.assertLessEqual(settings['workers'], 4)
+
+    def test_the_checked_in_platforms_gate_the_memory_figure_the_goal_is_judged_on(self):
+        config = perf_gate.load_config()
+        linux, macos = config['platforms']['linux-x64'], config['platforms']['macos-arm64']
+        self.assertEqual(linux['memory_gated'], ['memory_pss_bytes', 'memory_rss_bytes'])
+        self.assertEqual(macos['memory_gated'], ['memory_rss_bytes'])  # summed RSS: the goal metric
+        for name in config['workloads']:
+            self.assertEqual(rules.effective_settings(config, 'linux-x64', name)['workers'], config['workloads'][name]['workers'])
+            # macos-15 has 3 CPUs: two workers leave one for the harness.
+            self.assertEqual(rules.effective_settings(config, 'macos-arm64', name)['workers'], 2)
+        self.assertEqual(sorted(perf_gate.select_workloads(config, 'pr')), ['colord-scale', 'tslog', 'ufo'])
+
+    def test_the_host_selects_its_platform_and_an_unsupported_one_is_refused(self):
+        self.assertEqual(perf_gate.detect_platform('Linux', 'x86_64'), 'linux-x64')
+        self.assertEqual(perf_gate.detect_platform('Darwin', 'arm64'), 'macos-arm64')
+        for system, machine in (('Linux', 'aarch64'), ('Darwin', 'x86_64'), ('Windows', 'AMD64')):
+            with self.subTest(system=system, machine=machine), self.assertRaises(ValueError):
+                perf_gate.detect_platform(system, machine)
+
+    def test_a_config_naming_an_unknown_workload_or_ungateable_metric_is_rejected(self):
+        for section in ({'workloads': {'nope': {}}}, {'memory_gated': ['memory_footprint_bytes']}):
+            with self.subTest(section=section), tempfile.TemporaryDirectory() as directory:
+                config = json.loads(perf_gate.CONFIG.read_text())
+                config['platforms']['linux-x64'] = section
+                path = Path(directory) / 'cfg.json'
+                path.write_text(json.dumps(config))
+                with self.assertRaises(ValueError):
+                    perf_gate.load_config(path)
 
     def test_labels_parse_from_json_or_words(self):
         self.assertEqual(perf_gate.parse_labels('["a","perf-gate:accept-regression"]'), ['a', 'perf-gate:accept-regression'])
@@ -347,19 +507,20 @@ class PlanTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
-    def run_decide(self, record, labels=''):
-        config = {'tolerances': CONFIG['tolerances'], 'workloads': {'colord-scale': CONFIG['workloads']['w']}}
+    def run_decide(self, record, labels='', platform=None, argv=()):
+        config = {'tolerances': CONFIG['tolerances'], 'workloads': {'colord-scale': CONFIG['workloads']['w']},
+                  'platforms': CONFIG['platforms']}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'cfg.json').write_text(json.dumps(config))
             (root / 'plan.json').write_text(json.dumps({'workloads': ['colord-scale'], 'base_commit': 'a' * 40,
-                                                        'head_commit': 'b' * 40, 'noise': False,
+                                                        'head_commit': 'b' * 40, 'noise': False, 'platform': platform,
                                                         'machine': {'cpu_model': 'Test CPU', 'usable_cpus': 4}}))
             (root / 'workload-colord-scale.json').write_text(json.dumps(record))
             summary = root / 'step-summary.md'
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 code = perf_gate.main(['decide', '--config', str(root / 'cfg.json'), '--measurements', str(root),
-                                       '--labels', labels, '--summary', str(summary)])
+                                       '--labels', labels, '--summary', str(summary), *argv])
             return code, out.getvalue(), summary.read_text(), json.loads((root / 'decision.json').read_text())
 
     def test_exit_code_summary_and_decision_file(self):
@@ -375,6 +536,22 @@ class CommandTests(unittest.TestCase):
         self.assertIn('FAIL', summary)
         self.assertIn('Oximut/Stryker', summary)
         self.assertFalse(decision['passed'])
+
+    def test_the_platform_recorded_by_measure_selects_the_memory_gate(self):
+        record = ok_record(head_factor={PSS: 1.5})  # only the Oximut-sampled figure moves
+        code, _, summary, decision = self.run_decide(record, platform='macos-arm64')
+        self.assertEqual((code, decision['platform']), (0, 'macos-arm64'))
+        self.assertIn('Performance gate (macos-arm64): PASS', summary)
+        code, _, summary, decision = self.run_decide(record, platform='linux-x64')
+        self.assertEqual((code, decision['platform']), (1, 'linux-x64'))
+        self.assertIn('Performance gate (linux-x64): FAIL', summary)
+        rss = ok_record(head_factor={RSS: 1.5})
+        self.assertEqual(self.run_decide(rss, platform='macos-arm64')[0], 1)
+
+    def test_the_platform_option_overrides_the_plan(self):
+        record = ok_record(head_factor={PSS: 1.5})
+        code, _, _, decision = self.run_decide(record, platform='linux-x64', argv=['--platform', 'macos-arm64'])
+        self.assertEqual((code, decision['platform']), (0, 'macos-arm64'))
 
     def test_the_label_env_format_reaches_the_rules(self):
         code, _, summary, _ = self.run_decide(ok_record(head_factor={WALL: 1.2}), '["perf-gate:accept-regression"]')

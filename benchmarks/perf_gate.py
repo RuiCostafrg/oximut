@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform as host
 import shutil
 import sys
 import tempfile
@@ -39,7 +40,23 @@ def load_config(path=CONFIG):
     for name, settings in config['workloads'].items():
         if settings['kind'] not in ('colord', 'multi-project'):
             raise ValueError(f'{name}: unknown workload kind {settings["kind"]!r}')
+    for platform, section in config.get('platforms', {}).items():
+        unknown = sorted(set(section.get('workloads', {})) - config['workloads'].keys())
+        if unknown:
+            raise ValueError(f'platform {platform}: unknown workloads {unknown}')
+        bad = sorted(set(section.get('memory_gated', ())) - set(rules.TOLERANCE_KEYS))
+        if bad:
+            raise ValueError(f'platform {platform}: cannot gate {bad}; choose from {sorted(rules.TOLERANCE_KEYS)}')
     return config
+
+
+def detect_platform(system=None, machine_name=None):
+    """The gate platform of this host: 'linux-x64' or 'macos-arm64' (anything else cannot be gated)."""
+    system, machine_name = system or host.system(), machine_name or host.machine()
+    found = {('Linux', 'x86_64'): 'linux-x64', ('Darwin', 'arm64'): 'macos-arm64'}.get((system, machine_name))
+    if found is None:
+        raise ValueError(f'unsupported platform {system}/{machine_name}: the gate runs on linux-x64 and macos-arm64')
+    return found
 
 
 def select_workloads(config, profile, explicit=()):
@@ -85,6 +102,8 @@ def run_record(row, outcomes, outcome_sha256, report):
     return {'wall_seconds': row['wall_seconds'], 'cpu_seconds': row['cpu_seconds'],
             'memory_rss_bytes': row['peak_aggregate_rss_bytes'],
             'memory_pss_bytes': pss_bytes(report) if report is not None else None,
+            # macOS only: the summed phys_footprint (Activity Monitor's Memory); reference, not gated.
+            'memory_footprint_bytes': row.get('peak_aggregate_footprint_bytes') or None,
             # The harness's own Pss sample of the whole process tree (both tools, same sampler): the
             # like-for-like figure against Stryker, which has no Pss of its own.
             'memory_harness_pss_bytes': row.get('peak_aggregate_pss_bytes') or None,
@@ -142,7 +161,8 @@ def measure_colord(args, name, settings, output):
             entry['runs'][label] = record
             print(f"  wall={record['wall_seconds']:.2f}s cpu={record['cpu_seconds']:.2f}s "
                   f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB pss={(record['memory_pss_bytes'] or 0) / 2**20:.0f}MiB "
-                  f"harness-pss={(record['memory_harness_pss_bytes'] or 0) / 2**20:.0f}MiB",
+                  f"harness-pss={(record['memory_harness_pss_bytes'] or 0) / 2**20:.0f}MiB "
+                  f"footprint={(record['memory_footprint_bytes'] or 0) / 2**20:.0f}MiB",
                   flush=True)
             shutil.rmtree(project, ignore_errors=True)  # bulky and reproducible; reports and logs stay
     return {'status': 'ok', 'error': None, 'rounds': rounds,
@@ -204,16 +224,20 @@ def command_measure(args):
             sys.exit(f'{label}: build the binary and supply its adapter directory before measuring')
         setattr(args, f'{label}_binary', binary)
         setattr(args, f'{label}_adapter_dir', adapter)
+    args.platform = args.platform or detect_platform()
+    if args.platform not in config.get('platforms', {}):
+        sys.exit(f'platform {args.platform!r} has no section in {args.config.name}')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    plan = {'schemaVersion': SCHEMA_VERSION, 'workloads': names, 'base_commit': args.base_commit,
+    plan = {'schemaVersion': SCHEMA_VERSION, 'platform': args.platform,
+            'workloads': names, 'base_commit': args.base_commit,
             'head_commit': args.head_commit, 'noise': args.base_commit == args.head_commit,
             'machine': machine(), 'versions': measurement.metadata()['versions'],
             'binary_sha256': {label: measurement.file_hash(getattr(args, f'{label}_binary'))
                               for label in ('base', 'head')}}
     m6.write_json(output / 'plan.json', plan)
     for name in names:
-        settings = config['workloads'][name]
+        settings = rules.effective_settings(config, args.platform, name)
         args.workers = settings['workers']
         if args.workers > multi_project.usable_cpus():
             sys.exit(f'{name}: {args.workers} workers exceed the {multi_project.usable_cpus()} usable CPUs')
@@ -256,7 +280,9 @@ def command_decide(args):
         path = args.measurements / f'workload-{name}.json'
         if path.is_file():
             measurements[name] = json.loads(path.read_text())
-    decision = rules.decide(config, measurements, parse_labels(args.labels), expected=names if names is not None else [])
+    platform = args.platform or plan.get('platform')
+    decision = rules.decide(config, measurements, parse_labels(args.labels),
+                            expected=names if names is not None else [], platform=platform)
     markdown = rules.render_markdown(decision, plan)
     m6.write_json(args.measurements / 'decision.json', decision)
     (args.measurements / 'summary.md').write_text(markdown)
@@ -275,6 +301,7 @@ def main(argv=None):
     measure.add_argument('--profile', choices=('pr', 'full', 'all'), default='pr')
     measure.add_argument('--workloads', nargs='*', default=[], help='run exactly these workloads')
     measure.add_argument('--rounds-override', type=int, default=0, help='measured rounds for every workload')
+    measure.add_argument('--platform', help='gate platform (default: this host); selects the config\'s platforms section')
     measure.add_argument('--output', type=Path, required=True)
     measure.add_argument('--work-dir', type=Path, default=Path(tempfile.gettempdir()) / 'perf-gate-work')
     for label in ('base', 'head'):
@@ -284,6 +311,7 @@ def main(argv=None):
     decide = sub.add_parser('decide', help='apply the rules and labels to the measurements')
     decide.add_argument('--config', type=Path, default=CONFIG)
     decide.add_argument('--measurements', type=Path, required=True)
+    decide.add_argument('--platform', help='gate platform (default: the one recorded in plan.json)')
     decide.add_argument('--labels', default='', help='JSON list or space-separated pull request labels')
     decide.add_argument('--summary', help='file to append the markdown summary to ($GITHUB_STEP_SUMMARY)')
     args = parser.parse_args(argv)

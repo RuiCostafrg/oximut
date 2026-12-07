@@ -9,7 +9,8 @@
   "tolerances": {
     "wall_seconds": 0.05,
     "cpu_seconds": 0.05,
-    "memory": 0.05
+    "memory": 0.05,
+    "memory_rss": 0.05
   },
   "workloads": {
     "colord-scale": {
@@ -54,6 +55,15 @@
       "rounds": 3,
       "min_rounds": 3,
       "timeout": 1800
+    }
+  },
+  "platforms": {
+    "linux-x64": {
+      "memory_gated": ["memory_pss_bytes", "memory_rss_bytes"]
+    },
+    "macos-arm64": {
+      "workers": 2,
+      "memory_gated": ["memory_rss_bytes"]
     }
   }
 }

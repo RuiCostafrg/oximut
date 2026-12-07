@@ -1,0 +1,161 @@
+name: Performance gate steps
+description: >
+  Resolve the baseline, build the base and the head, measure them in interleaved rounds and decide
+  (benchmarks/perf_gate.py). Shared by the perf-gate (Linux x64) and perf-gate-macos (macOS arm64)
+  jobs of .github/workflows/perf-gate.yml; the caller checks out, sets up Node, Python and Rust and
+  uploads the artifact. See docs/perf-gate.md.
+inputs:
+  platform:
+    description: 'Gate platform: linux-x64 or macos-arm64 (a section of benchmarks/perf-gate.json)'
+    required: true
+  base:
+    description: 'workflow_dispatch baseline: a commit or ref, "head" for a noise run, empty for the merge base with main'
+    default: ''
+  profile:
+    description: 'workflow_dispatch workload profile: pr, full or all'
+    default: pr
+  rounds:
+    description: 'Measured rounds per workload overriding perf-gate.json'
+    default: ''
+  labels:
+    description: 'Space-separated labels applied as if set on the pull request'
+    default: ''
+  memory_profile:
+    description: 'true: sample every process of each run into memory-profile.json (a diagnostic, not for a verdict)'
+    default: 'false'
+runs:
+  using: composite
+  steps:
+      - name: Resolve the baseline and the workload profile
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PERF_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'perf-full') }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_ROUNDS: ${{ inputs.rounds }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          resolve() { git rev-parse --verify --quiet "$1^{commit}" || git rev-parse --verify --quiet "origin/$1^{commit}"; }
+          profile=pr
+          case "$EVENT" in
+            pull_request)
+              # The checkout is the merge of the pull request into its base: HEAD^1 is the base side,
+              # so head minus base is exactly the pull request's change.
+              base=$PR_BASE_SHA
+              if [[ "$(git rev-parse --verify --quiet 'HEAD^2' || true)" == "$PR_HEAD_SHA" ]]; then
+                base=$(git rev-parse HEAD^1)
+                [[ "$base" == "$PR_BASE_SHA" ]] || echo "::notice::the merge ref was built on $base, not the event's base $PR_BASE_SHA; using the merge ref's"
+              fi
+              if [[ "$PERF_FULL_LABEL" == true ]]; then profile=all; fi ;;
+            push)
+              base=$PUSH_BEFORE
+              if ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+                base=$(git rev-parse HEAD^)
+              fi ;;
+            schedule)
+              profile=full
+              base=$(git rev-list -n1 --before='24 hours ago' HEAD) ;;
+            workflow_dispatch)
+              profile=${INPUT_PROFILE:-pr}
+              case "${INPUT_BASE:-}" in
+                head) base=$head ;;
+                '')
+                  base=$(git merge-base HEAD origin/main)
+                  [[ "$base" != "$head" ]] || base=$(git rev-parse HEAD^) ;;
+                *) base=$(resolve "$INPUT_BASE") || { echo "::error::cannot resolve the baseline '$INPUT_BASE'"; exit 1; } ;;
+              esac ;;
+            *) echo "::error::unsupported event $EVENT"; exit 1 ;;
+          esac
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no baseline commit could be resolved"; exit 1; }
+          rounds=${INPUT_ROUNDS:-}
+          if [[ -n "$rounds" ]] && ! [[ "$rounds" =~ ^[0-9]{1,2}$ ]]; then echo "::error::rounds '$rounds' must be 1-99"; exit 1; fi
+          {
+            echo "BASE_SHA=$base"
+            echo "HEAD_SHA=$head"
+            echo "PROFILE=$profile"
+            echo "ROUNDS_OVERRIDE=$rounds"
+            echo "BASE_WORKTREE=$RUNNER_TEMP/perf-gate-base"
+            echo "BINARY_DIR=$RUNNER_TEMP/perf-gate-binaries"
+            echo "RESULT_DIR=$RUNNER_TEMP/perf-gate"
+            echo "PLATFORM=$PLATFORM"
+          } >> "$GITHUB_ENV"
+          echo "head $head, base $base, profile $profile"
+          git log --oneline -1 "$base"
+      - name: Install the dependencies
+        shell: bash
+        run: npm ci --ignore-scripts
+      - name: Decision logic tests
+        shell: bash
+        run: python3 -m unittest discover -s benchmarks/tests -p 'test_perf_gate.py' -v
+      - name: Build the base and the head before any timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in
+            linux-x64) expected_machine=x86_64 ;;
+            macos-arm64) expected_machine=arm64 ;;
+            *) echo "::error::unsupported platform '$PLATFORM'"; exit 1 ;;
+          esac
+          test "$(uname -m)" = "$expected_machine"
+          git worktree add --detach "$BASE_WORKTREE" "$BASE_SHA"
+          # Each side runs on its own locked dependencies: a change to the lockfile (a Vitest bump the
+          # adapter pins exactly) is then measured as part of the change instead of breaking the base.
+          if cmp -s "$GITHUB_WORKSPACE/package-lock.json" "$BASE_WORKTREE/package-lock.json"; then
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$BASE_WORKTREE/node_modules"
+          else
+            echo "::notice::the lockfile differs from the base's; installing the base's own dependencies"
+            (cd "$BASE_WORKTREE" && npm ci --ignore-scripts)
+          fi
+          mkdir -p "$BINARY_DIR"
+          cargo build --target-dir "$RUNNER_TEMP/perf-gate-head-target" --locked --release -p oximut-cli
+          cp "$RUNNER_TEMP/perf-gate-head-target/release/oximut" "$BINARY_DIR/head-oximut"
+          if [[ "$BASE_SHA" == "$HEAD_SHA" ]]; then
+            # A noise run: the very same executable on both sides measures the runner alone.
+            cp "$BINARY_DIR/head-oximut" "$BINARY_DIR/base-oximut"
+          else
+            cargo build --target-dir "$RUNNER_TEMP/perf-gate-base-target" --manifest-path "$BASE_WORKTREE/Cargo.toml" --locked --release -p oximut-cli
+            cp "$RUNNER_TEMP/perf-gate-base-target/release/oximut" "$BINARY_DIR/base-oximut"
+          fi
+          # Zygote forks are on by default, so each adapter directory needs its own addon (it builds on
+          # glibc Linux and on macOS); a skip is a failure.
+          for root in "$GITHUB_WORKSPACE" "$BASE_WORKTREE"; do
+            python3 "$root/scripts/build-zygote-addon.py" | tee -a "$RUNNER_TEMP/addon-build.log"
+            test -f "$root/packages/vitest-adapter/native/build/zygote-fork.node"
+          done
+          if grep -q '^skipped' "$RUNNER_TEMP/addon-build.log"; then
+            echo "::error::the zygote addon build was skipped"
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null; then sha256sum "$BINARY_DIR"/*-oximut; else shasum -a 256 "$BINARY_DIR"/*-oximut; fi
+      - name: Measure base and head in interleaved rounds
+        shell: bash
+        env:
+          OXIMUT_PROFILE_MEMORY: ${{ inputs.memory_profile == 'true' && '1' || '0' }}
+        run: |
+          python3 -c 'import sys; sys.path.insert(0, "benchmarks"); import multi_project as m; print(m.machine_record())'
+          args=()
+          if [[ -n "$ROUNDS_OVERRIDE" ]]; then args+=(--rounds-override "$ROUNDS_OVERRIDE"); fi
+          python3 benchmarks/perf_gate.py measure --platform "$PLATFORM" --profile "$PROFILE" ${args[@]+"${args[@]}"} \
+            --base-binary "$BINARY_DIR/base-oximut" --base-adapter-dir "$BASE_WORKTREE/packages/vitest-adapter" --base-commit "$BASE_SHA" \
+            --head-binary "$BINARY_DIR/head-oximut" --head-adapter-dir "$GITHUB_WORKSPACE/packages/vitest-adapter" --head-commit "$HEAD_SHA" \
+            --work-dir "$RUNNER_TEMP/perf-gate-work" --output "$RESULT_DIR"
+      - name: Decide and publish the summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          INPUT_LABELS: ${{ inputs.labels }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_LABELS" != null ]] || PR_LABELS='[]'
+          labels=$(jq -c -n --argjson pr "$PR_LABELS" --arg extra "${INPUT_LABELS:-}" \
+            '$pr + ($extra | split(" ") | map(select(. != "")))')
+          echo "labels: $labels"
+          mkdir -p "$RESULT_DIR"
+          python3 benchmarks/perf_gate.py decide --measurements "$RESULT_DIR" --labels "$labels" --summary "$GITHUB_STEP_SUMMARY"
