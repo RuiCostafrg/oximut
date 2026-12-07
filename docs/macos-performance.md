@@ -208,8 +208,20 @@ rule). "Before" is `main` from an earlier campaign on other runners:
 | es-toolkit-no-globalthis | 0.882 [0.870, 0.900] | 0.874 [0.777, 0.941] | 0.314 | 0.269 |
 | es-toolkit | 0.819 [0.636, 0.843] | 0.893 [0.853, 0.912] | 0.323 | 0.281 |
 
-Only hookable and pathe have their whole interval at or under 0.80. The large projects' peaks are
-their lanes, which these changes do not touch.
+In that run only hookable and pathe had their whole interval at or under 0.80.
+
+Then `main` gained the fork-peak changes below (#151). With both on top of them:
+
+* Against `main`, paired ([performance gate](https://github.com/RuiCostafrg/oximut/actions/runs/47904899062),
+  8 rounds): summed RSS 0.910 [0.876, 0.942] on ufo and 0.832 [0.786, 0.925] on tslog, wall 1.006 and
+  0.934, CPU 1.001 and 0.940.
+* Against StrykerJS ([run](https://github.com/RuiCostafrg/oximut/actions/runs/47903977508), 5 rounds):
+  summed RSS 0.736 [0.716, 0.747] on ufo and 0.666 [0.629, 0.697] on tslog, both now under 0.80 over
+  the whole interval.
+* es-toolkit-no-globalthis against `main`
+  ([run](https://github.com/RuiCostafrg/oximut/actions/runs/47905689088), 3 rounds): summed RSS 0.919
+  [0.902, 0.939], at wall 1.018 [1.011, 1.045] and CPU 1.025 [1.013, 1.037]; on Linux wall 1.007, CPU
+  1.010 and no change in memory. This small cost of the collections remains.
 
 Not changed: memory admission counts a running controller twice in shared code, which #142 works
 around on macOS only. A Linux host short of memory could degrade the same way; nothing here
