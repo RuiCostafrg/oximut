@@ -298,8 +298,8 @@ lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Six things
   (0 leaves V8's own); a flag of the same name in `NODE_OPTIONS` is never overridden. Only the controller takes them: lanes are short-lived and their garbage
   collection would be paid per mutant;
 - with rolling lanes, the controller runs a last-resort collection (`--expose-gc`) after a lane's
-  result, at most every 2 s and for at most 1% of the time, which compacts its heap and returns
-  the pages;
+  result, at most every 2 s and for at most 1% of the time (0.25% after 1000 lanes), which
+  compacts its heap and returns the pages;
 - the controller loads the adapter from type-stripped copies written at install time, so Node's
   TypeScript stripper, a WebAssembly parser of 25 to 30 MiB, is never loaded. A copy that does not
   match its source is ignored. [macos-performance.md](macos-performance.md#the-controller) has the

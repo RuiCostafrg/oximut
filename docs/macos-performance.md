@@ -162,13 +162,15 @@ to run the adapter's `.ts` files and never unloads. The closed baseline Vitest k
   (`strip-adapter.mjs`) and the controller preloads `prestrip.mjs`, which serves a copy only while it
   matches the source's bytes and the Node version. Stripping blanks the types, so stack traces keep
   their lines and columns.
-* **The controller collects between lanes.** After a lane's result, at most every 2 s and never for
-  more than 1% of the time, it runs a last-resort collection, the kind that compacts and returns
-  pages. It takes about 8 to 25 ms while the other slot is busy. This applies on every platform.
+* **The controller collects between lanes.** After a rolling lane's result, at most every 2 s and
+  never for more than 1% of the time (0.25% after 1000 lanes), it runs a last-resort collection, the
+  kind that compacts and returns pages. It takes about 20 to 30 ms on ufo and tslog while the other
+  slot is busy. This applies on every platform.
 
 Paired on one runner, alternating order, 8 rounds, against neither change
 ([run](https://github.com/RuiCostafrg/oximut/actions/runs/47843489289)), identical outcomes. The
-measured build collected on the fixed 2 s interval, before the 1% cap was added:
+measured build collected on a fixed 2 s interval. std-env's mutants do not run as rolling lanes,
+so it never collects and its gain is the stripped adapter alone:
 
 | project | summed RSS | wall | CPU | controller's median RSS |
 |---|---|---|---|---|
@@ -178,6 +180,36 @@ measured build collected on the fixed 2 s interval, before the 1% cap was added:
 
 The peak moves less than the median: part of the controller's peak is V8's own scratch memory while
 it creates the lane projects, before the first lane.
+
+A large heap makes a collection dear. On es-toolkit-no-globalthis (4283 mutants), against no
+collection, five paired rounds on Linux x64 with 4 workers
+([run](https://github.com/RuiCostafrg/oximut/actions/runs/47882382124)):
+
+| share of the time | collections | wall | CPU | summed RSS |
+|---|---|---|---|---|
+| 1% | 23 (1.7 s of 227 s) | 1.030 [0.998, 1.035] | 1.020 [1.006, 1.025] | 0.973 [0.927, 1.017] |
+| 0.25% | 5 | 1.011 [1.003, 1.023] | 1.008 [0.995, 1.016] | 1.014 [0.979, 1.048] |
+
+The collections gain no measurable peak there, because the lanes make it. On ufo and tslog a 0.25%
+share throughout gave up most of the gain (summed RSS 0.98x and 0.96x against 0.94x and 0.89x at 1%),
+so the share drops only after 1000 lanes.
+
+Against StrykerJS, multi-project benchmark, matched scope, 2 workers
+([run](https://github.com/RuiCostafrg/oximut/actions/runs/47856816730); the code before the 1000-lane
+rule). "Before" is `main` from an earlier campaign on other runners:
+
+| project | summed RSS before | with both changes | wall | CPU |
+|---|---|---|---|---|
+| hookable | 0.687 | **0.628** [0.592, 0.648] | 0.237 | 0.201 |
+| pathe | 0.688 | **0.641** [0.596, 0.654] | 0.371 | 0.315 |
+| tslog | 0.826 [0.748, 0.866] | 0.728 [0.699, 0.871] | 0.462 | 0.389 |
+| ufo | 0.879 [0.852, 0.950] | 0.793 [0.792, 0.815] | 0.323 | 0.281 |
+| std-env | 0.923 [0.919, 0.929] | 0.837 [0.830, 0.860] | 0.488 | 0.421 |
+| es-toolkit-no-globalthis | 0.882 [0.870, 0.900] | 0.874 [0.777, 0.941] | 0.314 | 0.269 |
+| es-toolkit | 0.819 [0.636, 0.843] | 0.893 [0.853, 0.912] | 0.323 | 0.281 |
+
+Only hookable and pathe have their whole interval at or under 0.80. The large projects' peaks are
+their lanes, which these changes do not touch.
 
 Not changed: memory admission counts a running controller twice in shared code, which #142 works
 around on macOS only. A Linux host short of memory could degrade the same way; nothing here
