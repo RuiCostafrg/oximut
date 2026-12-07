@@ -275,7 +275,7 @@ eligible.
 
 Where the peak goes is measured, not guessed: `benchmarks/memory_attribution.py` attributes a
 run's peak Pss to the Rust CLI, the scheduler, the controller, the zygote, the templates and the
-lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Four things keep it down:
+lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Six things keep it down:
 
 - the mutants of a switched file share one module and one source map instead of a copy each;
 - a template is built when the slots come within three lanes per slot of the first lane that
@@ -296,7 +296,14 @@ lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Four thing
   300 MiB, at about 1% more CPU time (a growing percent of 40 saves a little more and costs 5% of
   wall time on `colord-scale`). `OXIMUT_INITIAL_OLD_SPACE_MIB` and `OXIMUT_HEAP_GROWING_PERCENT` override the values
   (0 leaves V8's own); a flag of the same name in `NODE_OPTIONS` is never overridden. Only the controller takes them: lanes are short-lived and their garbage
-  collection would be paid per mutant.
+  collection would be paid per mutant;
+- with rolling lanes, the controller runs a last-resort collection (`--expose-gc`) after a lane's
+  result, at most every 2 s and for at most 1% of the time, which compacts its heap and returns
+  the pages;
+- the controller loads the adapter from type-stripped copies written at install time, so Node's
+  TypeScript stripper, a WebAssembly parser of 25 to 30 MiB, is never loaded. A copy that does not
+  match its source is ignored. [macos-performance.md](macos-performance.md#the-controller) has the
+  measurements for both.
 
 ## Rolling lanes (automatic with two or more workers)
 
