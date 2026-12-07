@@ -603,6 +603,8 @@ impl Controller {
             env::var("OXIMUT_HEAP_GROWING_PERCENT").ok().as_deref(),
             env::var("NODE_OPTIONS").ok().as_deref(),
         ));
+        // The adapter collects the controller's garbage between lanes (shared-lanes.ts).
+        command.arg("--expose-gc");
         let prestrip = worker.with_file_name("prestrip.mjs");
         if prestrip.is_file() {
             command.arg(format!("--import={}", file_url(&prestrip)));

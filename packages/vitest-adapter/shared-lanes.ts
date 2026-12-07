@@ -78,6 +78,15 @@ const HIT_LIMIT = 'Hit limit reached';
 // The exit code of such a lane's worker (lane-runner.mjs).
 const HIT_LIMIT_EXIT = 87;
 const LANE_EXITED = 'Lane worker exited before completion';
+// V8 sizes the controller's heap for throughput: between its own collections it holds
+// tens of MiB of finished lanes' results and messages, and keeps the pages of a past peak.
+// A last-resort collection compacts and gives them back; a regular one keeps most of them
+// (docs/macos-performance.md). It blocks the controller, so it runs right after a lane's
+// result, while the other slots are busy, at most this often, and less often when it is slow
+// (a large heap), so that it never takes more than 1% of the time.
+const COLLECT_INTERVAL_MS = 2000;
+const COLLECT_TIME_SHARE = 0.01;
+type Collect = (options: { type: 'major'; execution: 'sync'; flavor: 'last-resort' }) => void;
 // Vitest's unattributed report of a pool worker that exited.
 const POOL_EXIT = /^\[vitest-pool\]: Worker oximut-lane-(?:forks|threads) emitted error\.$/;
 
@@ -197,6 +206,9 @@ export class SharedLanes {
   private safeFiles = new Map<string, boolean>();
   // Test files already checked to run in the Node environment.
   private nodeFiles = new Set<string>();
+
+  // When the next collection of the controller's garbage may run.
+  private nextCollection = 0;
 
   private readonly templatePool?: TemplatePool;
 
@@ -826,6 +838,7 @@ export class SharedLanes {
             this.finishTemplateLane(key, remaining, carried);
             unfinished.delete(position);
             retireZygote();
+            this.collectGarbage();
           } catch (error) {
             // Whatever went wrong, this lane's result is unknown and the slot
             // cannot be trusted; the others finish what they have started.
@@ -882,6 +895,17 @@ export class SharedLanes {
       ...(batch.resident ? { resident: batch.resident.length } : {}),
       lanes: fitMessages(results),
     };
+  }
+
+  /** See COLLECT_INTERVAL_MS. `gc` exists when the controller runs with `--expose-gc`. */
+  private collectGarbage(): void {
+    const { gc } = globalThis as { gc?: Collect };
+    const started = performance.now();
+    if (!gc || started < this.nextCollection) return;
+    gc({ type: 'major', execution: 'sync', flavor: 'last-resort' });
+    const ms = performance.now() - started;
+    this.nextCollection = started + Math.max(COLLECT_INTERVAL_MS, ms / COLLECT_TIME_SHARE);
+    trace?.emit('controller', 'collected', { ms });
   }
 
   /** One lane job through its slot: start, run in a fresh worker, wait for its exit, attribute. */
