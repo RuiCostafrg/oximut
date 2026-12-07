@@ -35,9 +35,10 @@ The worker counts in the table are the Linux ones. The settings of each platform
 Both platforms run the same workloads, the same rounds, the same profiles and the same rules, and
 the base and the head are built on the runner that measures them (the zygote addon builds on macOS
 too, and a skipped build fails the job). The sampler is the harness's, which reads libproc on macOS
-(`benchmarks/darwin_process.py`). A pull request starts both jobs; on a macOS-only regression the
-Linux job passes and the other way round. The macOS job takes about half an hour on the standard
-profile (19 to 35 minutes in the runs below, the Linux job 17 to 30).
+(`benchmarks/darwin_process.py`). A relevant pull request (one that passes the `changes` filter)
+starts both jobs; on a macOS-only regression the Linux job passes and the other way round. The macOS
+job takes about half an hour on the standard profile (19 to 35 minutes in the runs below, the Linux
+job 17 to 30).
 
 The first three run on every relevant pull request. The last one is heavy and runs only with the
 `perf-full` label, nightly (today's main against the last commit older than 24 hours) and on a
@@ -66,9 +67,13 @@ Each run records:
   is the like-for-like one. **macOS has no Pss.** There the record has the harness's summed RSS
   (peak of the sum of libproc resident sizes, which is what is gated against base and what the goal
   is judged on), Oximut's own peak figure (plain resident size sampled by Oximut itself about once
-  a second, shown as reference) and the summed `phys_footprint` (`proc_pid_rusage`, what Activity
-  Monitor shows as Memory; reference, never gated). Against Stryker on macOS the summed-RSS ratio is
-  printed with its gap to the 0.80 goal and `phys_footprint` is printed beside it, neither enforced;
+  a second, stored as `memory_oximut_rss_bytes` and shown as reference; `memory_pss_bytes` is null
+  there) and the summed `phys_footprint` (`proc_pid_rusage`, what Activity Monitor shows as Memory).
+  `phys_footprint` is the memory a process is charged for: dirty and compressed anonymous memory,
+  IOKit mappings, non-volatile purgeable memory and page tables, excluding clean file-backed pages.
+  It is shown as reference, never gated. Against Stryker on macOS the summed-RSS ratio is
+  printed with its gap to the 0.80 goal and `phys_footprint` is printed beside it; neither is
+  enforced, and the goal gap is shown for summed RSS only;
 * the mutation outcome digest (`outcome_sha256`: a digest of every exact mutation identity and its
   outcome).
 
@@ -81,11 +86,12 @@ Per platform, workload and metric (wall, CPU, and the memory metrics the platfor
    (deterministic percentile bootstrap, 10000 draws, as the other benchmarks). A median above the
    tolerance whose interval includes 1.0 is a warning (not significant: rerun it).
 2. **Absolute targets** (`colord-scale`, Oximut/Stryker median ratio): fail above 0.50 for wall
-   time and 0.80 for CPU time. Peak memory against Stryker is printed twice, never enforced
-   absolutely (only rule 1 applies to it): as summed RSS (which counts a page the forks share once
-   per process; this is the figure the 0.80 memory goal in [benchmarks.md](benchmarks.md) is judged
-   on) and as the harness's own Pss of the whole process tree for both tools (for reference), each
-   with the gap to the 0.80 goal.
+   time and 0.80 for CPU time. Peak memory against Stryker is printed, never enforced absolutely
+   (only rule 1 applies to it). On Linux that is summed RSS (which counts a page the forks share
+   once per process; this is the figure the 0.80 memory goal in [benchmarks.md](benchmarks.md) is
+   judged on) and the harness's own Pss of the whole process tree for both tools. On macOS it is
+   summed RSS and the summed `phys_footprint`. The goal gap is printed for summed RSS only; the
+   harness Pss and `phys_footprint` are reference figures with no goal.
 3. **Outcome identity.** Head and base must produce the same `outcome_sha256` on every workload,
    in every round. A pull request that changes mutant generation or outcomes on purpose uses the
    `perf-gate:outcomes-changed` label (see below).
@@ -328,7 +334,7 @@ Worst null medians over the 11 runs:
 | ufo | 1.110 (min 0.921) | 1.110 (min 0.897) | 1.039 (min 0.955) |
 | tslog | 1.072 (min 0.939) | 1.060 (min 0.944) | 1.026 (min 0.926) |
 
-Wall and CPU on the macOS runner swing far more than on Linux: medians between 0.857 and 1.111 and intervals up to 0.76-1.40 wide (V3), and at 5% three of the first seven runs
+Wall and CPU on the macOS runner swing far more than on Linux: medians between 0.857 and 1.111 and intervals up to 0.76-1.40 wide (V4), and at 5% three of the first seven runs
 warned, six warnings in all (for instance C1 `ufo` wall and CPU 1.110, interval 0.927-1.273). The paired design cancels
 runner drift on Linux but cannot cancel a 3-CPU virtual machine's scheduling noise at a 20 to 50
 second run. Wall and CPU on macOS therefore use **15%**, leaving four points above the worst null

@@ -42,17 +42,19 @@ METRIC_NAMES = {
     'memory_pss_bytes': 'peak memory (Pss)',
     'memory_rss_bytes': 'peak memory (summed RSS)',
     'memory_harness_pss_bytes': 'peak memory (Pss, harness)',
+    'memory_oximut_rss_bytes': 'peak memory (RSS, Oximut-sampled)',
     'memory_footprint_bytes': 'peak memory (phys_footprint)',
 }
-# macOS has no Pss: Oximut's own report samples plain resident size there.
+# macOS has no Pss: Oximut's own report samples plain resident size there, stored separately.
 PLATFORM_METRIC_NAMES = {
-    'macos-arm64': {'memory_pss_bytes': 'peak memory (RSS, Oximut-sampled)'},
+    'macos-arm64': {'memory_oximut_rss_bytes': 'peak memory (RSS, Oximut-sampled)'},
 }
 # Gated metrics in display order. Memory is a list per platform (`memory_gated` in the
 # platform's settings); a platform that says nothing gates Oximut's own Pss only.
 TIME_METRICS = ('wall_seconds', 'cpu_seconds')
 DEFAULT_MEMORY_GATED = ('memory_pss_bytes',)
-MEMORY_METRICS = ('memory_pss_bytes', 'memory_rss_bytes', 'memory_footprint_bytes')
+MEMORY_METRICS = ('memory_pss_bytes', 'memory_rss_bytes', 'memory_oximut_rss_bytes',
+                  'memory_footprint_bytes')
 # The tolerance key of each gated metric (the memory keys differ from the metric names).
 TOLERANCE_KEYS = {'wall_seconds': 'wall_seconds', 'cpu_seconds': 'cpu_seconds',
                   'memory_pss_bytes': 'memory', 'memory_rss_bytes': 'memory_rss'}
@@ -148,8 +150,17 @@ def outcome_check(workload, measurement):
 
 
 def platform_settings(config, platform):
-    """The checked-in settings of a platform ({} for none: Pss only, the config's tolerances)."""
-    return (config.get('platforms') or {}).get(platform, {}) if platform else {}
+    """The checked-in settings of a platform ({} for none: Pss only, the config's tolerances).
+
+    A non-empty platform name that has no section is an error: silently using the defaults
+    would gate the wrong metrics for a platform whose settings were forgotten.
+    """
+    if not platform:
+        return {}
+    platforms = config.get('platforms') or {}
+    if platform not in platforms:
+        raise ValueError(f'unknown platform {platform!r}: the config has {sorted(platforms)}')
+    return platforms[platform]
 
 
 def effective_settings(config, platform, name):
@@ -253,8 +264,14 @@ def evaluate_workload(name, settings, tolerances, measurement, platform_=None):
             else:
                 goal = settings.get('memory_goal_vs_stryker')
                 check['status'] = INFO
-                check['note'] = ('not enforced absolutely; only the no-regression rule applies' +
-                                 (f"; goal {goal:.2f}, gap {check['median'] - goal:+.3f}" if goal else ''))
+                if metric == 'memory_rss_bytes' and goal:
+                    # The goal is judged on summed RSS only; the other figures are context.
+                    check['note'] = ('not enforced absolutely; only the no-regression rule applies'
+                                     f"; goal {goal:.2f}, gap {check['median'] - goal:+.3f}")
+                elif metric == 'memory_rss_bytes':
+                    check['note'] = 'not enforced absolutely; only the no-regression rule applies'
+                else:
+                    check['note'] = 'reference, no goal'
             checks.append(check)
     checks.append(outcome_check(name, measurement))
     return checks
@@ -276,17 +293,37 @@ def apply_labels(checks, labels):
     return checks
 
 
+def adopt_old_macos_sampled(measurement):
+    """Before the field split, a macOS run stored Oximut's sampled RSS as `memory_pss_bytes`.
+
+    Old artifacts keep being decidable: the sampled figure moves to its own field and the
+    (never real on macOS) Pss becomes null.
+    """
+    if not isinstance(measurement, dict):
+        return measurement
+    for entry in measurement.get('rounds', []):
+        for run in (entry.get('runs') or {}).values():
+            if isinstance(run, dict) and 'memory_oximut_rss_bytes' not in run:
+                run['memory_oximut_rss_bytes'] = run.get('memory_pss_bytes')
+                run['memory_pss_bytes'] = None
+    return measurement
+
+
 def decide(config, measurements, labels, expected=None, platform=None):
     """The gate's verdict. `measurements` maps workload name to its record (or None).
 
     `platform` names a section of config['platforms'] (workers, tolerances, gated memory).
+    An unknown platform name raises ValueError.
     """
     names = list(expected) if expected is not None else list(measurements)
     platform_ = platform_settings(config, platform)
     checks = []
     for name in names:
         settings = effective_settings(config, platform, name)
-        checks.extend(evaluate_workload(name, settings, config['tolerances'], measurements.get(name), platform_))
+        measurement = measurements.get(name)
+        if platform == 'macos-arm64':
+            measurement = adopt_old_macos_sampled(measurement)
+        checks.extend(evaluate_workload(name, settings, config['tolerances'], measurement, platform_))
     if not names:
         checks.append({'workload': '-', 'kind': HARNESS, 'metric': 'measurement', 'status': FAIL,
                        'note': 'no workloads were measured'})

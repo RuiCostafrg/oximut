@@ -25,6 +25,7 @@ CONFIG = {
     },
 }
 WALL, CPU, PSS, RSS = 'wall_seconds', 'cpu_seconds', 'memory_pss_bytes', 'memory_rss_bytes'
+OXIMUT_RSS = 'memory_oximut_rss_bytes'
 FOOTPRINT = 'memory_footprint_bytes'
 
 
@@ -70,7 +71,20 @@ def decide(record, labels=(), small=None, cfg=CONFIG, platform=LINUX):
     if small is not None:
         measurements['small'] = small
         expected.append('small')
+    if platform == MACOS:
+        for text in measurements.values():
+            macos_record(text)
     return rules.decide(cfg, measurements, labels, expected=expected, platform=platform)
+
+
+def macos_record(record):
+    """Store the sampled figure where a macOS run_record puts it: real Pss does not exist there."""
+    for entry in record['rounds']:
+        for run in entry['runs'].values():
+            if PSS in run:
+                run[OXIMUT_RSS] = run[PSS]
+                run[PSS] = None
+    return record
 
 
 def find(decision, metric, kind=None, denominator=None):
@@ -182,6 +196,10 @@ class RegressionTests(unittest.TestCase):
         reference = find(decision, RSS, rules.REFERENCE, 'base')
         self.assertEqual((reference['status'], reference['note']), (rules.INFO, 'not gated'))
         self.assertAlmostEqual(reference['median'], 1.5)
+        # The default list still gates Oximut's own Pss, so a Pss-only regression fails.
+        regressed = decide(ok_record(head_factor={PSS: 1.5}), cfg=cfg)
+        self.assertEqual(find(regressed, PSS, rules.REGRESSION)['status'], rules.FAIL)
+        self.assertFalse(regressed['passed'])
 
     def test_missing_pss_falls_back_to_summed_rss(self):
         record = ok_record(head_factor={RSS: 1.3})
@@ -209,21 +227,58 @@ class PlatformTests(unittest.TestCase):
     def test_macos_does_not_gate_the_oximut_sampled_figure_but_still_shows_it(self):
         decision = self.mac(ok_record(head_factor={PSS: 1.5}))
         self.assertTrue(decision['passed'], decision['checks'])
-        reference = find(decision, PSS, rules.REFERENCE, 'base')
+        reference = find(decision, OXIMUT_RSS, rules.REFERENCE, 'base')
         self.assertEqual(reference['status'], rules.INFO)
         self.assertAlmostEqual(reference['median'], 1.5)
 
+    def test_run_record_names_the_sampled_figure_by_platform(self):
+        row = {'wall_seconds': 1., 'cpu_seconds': 2., 'peak_aggregate_rss_bytes': 120 * 2**20}
+        report = {'resources': {'peakAggregateRssBytes': 99 * 2**20}}
+        mac = perf_gate.run_record(row, None, 'sha', report, platform=MACOS)
+        self.assertIsNone(mac[PSS])
+        self.assertEqual(mac[OXIMUT_RSS], 99 * 2**20)
+        linux = perf_gate.run_record(row, None, 'sha', report, platform=LINUX)
+        self.assertEqual(linux[PSS], 99 * 2**20)
+        self.assertIsNone(linux[OXIMUT_RSS])
+
+    def test_an_old_macos_artifact_still_decides_with_its_sampled_figure(self):
+        decision = rules.decide(CONFIG, {'w': ok_record(head_factor={PSS: 1.5})}, [],
+                                expected=['w'], platform=MACOS)
+        self.assertTrue(decision['passed'], decision['checks'])
+        self.assertAlmostEqual(find(decision, OXIMUT_RSS, rules.REFERENCE, 'base')['median'], 1.5)
+        self.assertEqual([c for c in decision['checks'] if c['metric'] == PSS], [])
+
+    def test_an_unknown_platform_is_an_error_not_a_silent_default(self):
+        with self.assertRaises(ValueError) as caught:
+            rules.decide(CONFIG, {}, [], expected=['w'], platform='windows-x64')
+        message = str(caught.exception)
+        for part in ('windows-x64', 'linux-x64', 'macos-arm64'):
+            self.assertIn(part, message)
+        # No platform keeps the legacy default: Pss only, with the config's tolerances.
+        for platform in (None, ''):
+            with self.subTest(platform=platform):
+                legacy = rules.decide(CONFIG, {'w': ok_record()}, [], expected=['w'], platform=platform)
+                self.assertTrue(legacy['passed'], legacy['checks'])
+
     def test_macos_records_phys_footprint_without_gating_it(self):
-        record = ok_record()
-        for entry in record['rounds']:
-            entry['runs']['base'][FOOTPRINT] = 90 * 2**20
-            entry['runs']['head'][FOOTPRINT] = 90 * 2**20 * 2
-            entry['runs']['stryker'][FOOTPRINT] = 90 * 2**20 * 2 / .5
-        decision = self.mac(record)
+        def row(footprint):
+            return perf_gate.run_record(
+                {'wall_seconds': 10., 'cpu_seconds': 20., 'peak_aggregate_rss_bytes': 120 * 2**20,
+                 'peak_aggregate_footprint_bytes': footprint}, None, 'sha', None, platform=MACOS)
+
+        rounds = []
+        for index in range(6):
+            rounds.append({'round': index, 'warmup': False, 'order': ['base', 'stryker', 'head'], 'runs': {
+                'base': row(90 * 2**20), 'head': row(180 * 2**20),
+                'stryker': {'wall_seconds': 20., 'cpu_seconds': 40., 'memory_rss_bytes': 120 * 2**20,
+                            'memory_footprint_bytes': 360 * 2**20, 'outcome_sha256': None}}})
+        self.assertEqual(rounds[0]['runs']['head'][FOOTPRINT], 180 * 2**20)
+        self.assertIsNone(rounds[0]['runs']['head'][PSS])
+        decision = self.mac({'status': 'ok', 'error': None, 'rounds': rounds})
         self.assertTrue(decision['passed'], decision['checks'])
         self.assertAlmostEqual(find(decision, FOOTPRINT, rules.REFERENCE, 'base')['median'], 2.0)
         stryker = find(decision, FOOTPRINT, rules.REFERENCE, 'stryker')
-        self.assertEqual(stryker['status'], rules.INFO)
+        self.assertEqual((stryker['status'], stryker['note']), (rules.INFO, 'reference, no goal'))
         self.assertAlmostEqual(stryker['median'], .5)
 
     def test_footprint_absent_is_not_a_failure(self):
@@ -497,6 +552,40 @@ class PlanTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     perf_gate.load_config(path)
 
+    def load_variant(self, mutate):
+        """load_config of the checked-in config after mutate(config), as its ValueError message."""
+        with tempfile.TemporaryDirectory() as directory:
+            config = json.loads(perf_gate.CONFIG.read_text())
+            mutate(config)
+            path = Path(directory) / 'cfg.json'
+            path.write_text(json.dumps(config))
+            with self.assertRaises(ValueError) as caught:
+                perf_gate.load_config(path)
+            return str(caught.exception)
+
+    def test_a_config_gating_a_time_metric_or_a_typo_is_rejected(self):
+        for gated in (['cpu_seconds'], ['memory_footprint_bytes'], ['memory_pss']):
+            with self.subTest(gated=gated):
+                def mutate(config, gated=gated):
+                    config['platforms']['linux-x64']['memory_gated'] = gated
+                message = self.load_variant(mutate)
+                self.assertIn(gated[0], message)
+                self.assertIn('memory_pss_bytes', message)
+
+    def test_a_config_whose_gated_metric_has_no_numeric_tolerance_is_rejected(self):
+        def drop_the_pss_tolerance(config):
+            # colord-scale overrides 'memory'; ufo and tslog rely on the top-level one.
+            config['tolerances'].pop('memory')
+        message = self.load_variant(drop_the_pss_tolerance)
+        for part in ('linux-x64', 'ufo', "'memory'"):
+            self.assertIn(part, message)
+
+        def non_numeric_pss_tolerance(config):
+            config['workloads']['colord-scale']['tolerances']['memory'] = 'x'
+        message = self.load_variant(non_numeric_pss_tolerance)
+        for part in ('linux-x64', 'colord-scale', "'memory'"):
+            self.assertIn(part, message)
+
     def test_labels_parse_from_json_or_words(self):
         self.assertEqual(perf_gate.parse_labels('["a","perf-gate:accept-regression"]'), ['a', 'perf-gate:accept-regression'])
         self.assertEqual(perf_gate.parse_labels('a b'), ['a', 'b'])
@@ -564,6 +653,12 @@ class CommandTests(unittest.TestCase):
             (root / 'plan.json').write_text(json.dumps({'workloads': ['colord-scale']}))
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(perf_gate.main(['decide', '--measurements', str(root)]), 1)
+
+    def test_an_unknown_platform_is_reported_and_exits_non_zero(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_decide(ok_record(), platform='windows-x64')
+        self.assertNotEqual(caught.exception.code, 0)
+        self.assertIn('windows-x64', str(caught.exception.code))
 
 
 if __name__ == '__main__':

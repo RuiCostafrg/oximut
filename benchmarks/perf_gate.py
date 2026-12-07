@@ -40,13 +40,26 @@ def load_config(path=CONFIG):
     for name, settings in config['workloads'].items():
         if settings['kind'] not in ('colord', 'multi-project'):
             raise ValueError(f'{name}: unknown workload kind {settings["kind"]!r}')
+    memory_metrics = sorted(key for key in rules.TOLERANCE_KEYS if key.startswith('memory_'))
     for platform, section in config.get('platforms', {}).items():
         unknown = sorted(set(section.get('workloads', {})) - config['workloads'].keys())
         if unknown:
             raise ValueError(f'platform {platform}: unknown workloads {unknown}')
-        bad = sorted(set(section.get('memory_gated', ())) - set(rules.TOLERANCE_KEYS))
+        gated_memory = section.get('memory_gated', rules.DEFAULT_MEMORY_GATED)
+        bad = sorted(set(gated_memory) - set(memory_metrics))
         if bad:
-            raise ValueError(f'platform {platform}: cannot gate {bad}; choose from {sorted(rules.TOLERANCE_KEYS)}')
+            raise ValueError(f'platform {platform}: cannot gate {bad}; choose from the memory metrics {memory_metrics}')
+        for name in config['workloads']:
+            settings = rules.effective_settings(config, platform, name)
+            gated = [*rules.TIME_METRICS, *gated_memory]
+            if 'memory_pss_bytes' in gated_memory:
+                # Without a Pss sample the rules fall back to summed RSS on both sides.
+                gated.append('memory_rss_bytes')
+            for metric in gated:
+                key = rules.TOLERANCE_KEYS[metric]
+                if type(settings['tolerances'].get(key)) not in (int, float):
+                    raise ValueError(f'platform {platform}, workload {name}: gated metric {metric} '
+                                     f'has no numeric {key!r} tolerance')
     return config
 
 
@@ -91,17 +104,25 @@ def machine():
 
 
 def pss_bytes(report):
-    """Oximut's own peak (proportional set size) from a report's resources, or None."""
+    """Oximut's own peak from a report's resources, or None.
+
+    The figure is proportional set size on Linux and plain resident size on macOS (where
+    there is no Pss); run_record stores it under the name of the matching platform.
+    """
     resources = report.get('resources') if isinstance(report, dict) else None
     value = resources.get('peakAggregateRssBytes') if isinstance(resources, dict) else None
     return value if type(value) is int and value > 0 else None
 
 
-def run_record(row, outcomes, outcome_sha256, report):
+def run_record(row, outcomes, outcome_sha256, report, platform=None):
     """The stored form of one measured run."""
+    sampled = pss_bytes(report) if report is not None else None
+    macos = platform == 'macos-arm64'
     return {'wall_seconds': row['wall_seconds'], 'cpu_seconds': row['cpu_seconds'],
             'memory_rss_bytes': row['peak_aggregate_rss_bytes'],
-            'memory_pss_bytes': pss_bytes(report) if report is not None else None,
+            # Oximut's own report peak: Pss on Linux, plain resident size on macOS.
+            'memory_pss_bytes': None if macos else sampled,
+            'memory_oximut_rss_bytes': sampled if macos else None,
             # macOS only: the summed phys_footprint (Activity Monitor's Memory); reference, not gated.
             'memory_footprint_bytes': row.get('peak_aggregate_footprint_bytes') or None,
             # The harness's own Pss sample of the whole process tree (both tools, same sampler): the
@@ -109,6 +130,13 @@ def run_record(row, outcomes, outcome_sha256, report):
             'memory_harness_pss_bytes': row.get('peak_aggregate_pss_bytes') or None,
             'peak_process_count': row.get('peak_process_count'),
             'outcome_sha256': outcome_sha256, 'mutants': len(outcomes) if outcomes is not None else None}
+
+
+def sampled_bytes(record):
+    """Oximut's own peak under its platform's field: Pss on Linux, sampled RSS on macOS."""
+    if record['memory_pss_bytes'] is not None:
+        return record['memory_pss_bytes']
+    return record['memory_oximut_rss_bytes']
 
 
 def candidate(args, label):
@@ -151,16 +179,16 @@ def measure_colord(args, name, settings, output):
                         raise ValueError('; '.join(unmatched))
                     outcomes = {k: v['outcome'] for k, v in row['mutations'].items()}
                     record = run_record(row, outcomes, row['mutation_identity_outcome_sha256'],
-                                        {'resources': row.get('resources')})
+                                        {'resources': row.get('resources')}, args.platform)
                     outcome_maps.setdefault(label, outcomes)
                 else:
-                    record = run_record(row, None, None, None)
+                    record = run_record(row, None, None, None, args.platform)
             except (OSError, ValueError, TypeError, KeyError) as error:
                 shutil.rmtree(project, ignore_errors=True)
                 return {'status': 'failed', 'error': f'round {index} {label}: {error}', 'rounds': rounds}
             entry['runs'][label] = record
             print(f"  wall={record['wall_seconds']:.2f}s cpu={record['cpu_seconds']:.2f}s "
-                  f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB pss={(record['memory_pss_bytes'] or 0) / 2**20:.0f}MiB "
+                  f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB sampled={(sampled_bytes(record) or 0) / 2**20:.0f}MiB "
                   f"harness-pss={(record['memory_harness_pss_bytes'] or 0) / 2**20:.0f}MiB "
                   f"footprint={(record['memory_footprint_bytes'] or 0) / 2**20:.0f}MiB",
                   flush=True)
@@ -196,7 +224,7 @@ def measure_multi_project(args, name, settings, output):
                 extra = multi_project.analyze('oximut', row, report, project_dir, args.workers)
                 outcomes = extra['outcomes']
                 report_json = measurement.read_json(report)
-                record = run_record(row, outcomes, m6.digest(outcomes), report_json)
+                record = run_record(row, outcomes, m6.digest(outcomes), report_json, args.platform)
                 record['admission_pauses'] = extra.get('admission_pauses')
             except (multi_project.BenchmarkError, OSError, ValueError, TypeError, KeyError) as error:
                 shutil.rmtree(project_dir, ignore_errors=True)
@@ -204,7 +232,7 @@ def measure_multi_project(args, name, settings, output):
             outcome_maps.setdefault(label, outcomes)
             entry['runs'][label] = record
             print(f"  wall={record['wall_seconds']:.2f}s cpu={record['cpu_seconds']:.2f}s "
-                  f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB pss={(record['memory_pss_bytes'] or 0) / 2**20:.0f}MiB "
+                  f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB sampled={(sampled_bytes(record) or 0) / 2**20:.0f}MiB "
                   f"mutants={record['mutants']}", flush=True)
             shutil.rmtree(project_dir, ignore_errors=True)
     return {'status': 'ok', 'error': None, 'rounds': rounds,
@@ -281,8 +309,11 @@ def command_decide(args):
         if path.is_file():
             measurements[name] = json.loads(path.read_text())
     platform = args.platform or plan.get('platform')
-    decision = rules.decide(config, measurements, parse_labels(args.labels),
-                            expected=names if names is not None else [], platform=platform)
+    try:
+        decision = rules.decide(config, measurements, parse_labels(args.labels),
+                                expected=names if names is not None else [], platform=platform)
+    except ValueError as error:
+        sys.exit(str(error))
     markdown = rules.render_markdown(decision, plan)
     m6.write_json(args.measurements / 'decision.json', decision)
     (args.measurements / 'summary.md').write_text(markdown)

@@ -74,7 +74,7 @@ runs:
           esac
           [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no baseline commit could be resolved"; exit 1; }
           rounds=${INPUT_ROUNDS:-}
-          if [[ -n "$rounds" ]] && ! [[ "$rounds" =~ ^[0-9]{1,2}$ ]]; then echo "::error::rounds '$rounds' must be 1-99"; exit 1; fi
+          if [[ -n "$rounds" ]] && ! [[ "$rounds" =~ ^[1-9][0-9]?$ ]]; then echo "::error::rounds '$rounds' must be 1-99"; exit 1; fi
           {
             echo "BASE_SHA=$base"
             echo "HEAD_SHA=$head"
