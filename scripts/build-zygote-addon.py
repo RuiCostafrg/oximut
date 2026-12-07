@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Compile the optional zygote-fork Node addon with the system C compiler (Linux/glibc or macOS)."""
+"""Build the adapter's optional install artifacts.
+
+The zygote-fork Node addon, with the system C compiler (Linux/glibc or macOS), and the
+type-stripped copies of the adapter's TypeScript (strip-adapter.mjs).
+"""
 import argparse
 import os
 from pathlib import Path
@@ -69,9 +73,28 @@ def build_addon(source, output, *, node=None, cc=None, timeout_seconds=120):
             pass
 
 
+def strip_adapter(adapter, *, node=None, timeout_seconds=120):
+    """Write the adapter's type-stripped copies (strip-adapter.mjs). Never raises: they are optional."""
+    node_path = shutil.which(node or "node")
+    if node_path is None:
+        return False, "node not found"
+    try:
+        result = subprocess.run(
+            [node_path, "--no-warnings", str(Path(adapter) / "strip-adapter.mjs")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout_seconds)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return False, str(error)
+    if result.returncode != 0:
+        return False, "\n".join(result.stderr.strip().splitlines()[-5:])
+    return True, "stripped"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     arguments = parser.parse_args()
     built, reason = build_addon(DEFAULT_SOURCE, arguments.output)
     print(f"built: {arguments.output}" if built else f"skipped: {reason}")
+    ok, reason = strip_adapter(DEFAULT_SOURCE.parents[1])
+    if not ok:
+        print(f"adapter stripping failed: {reason}", file=sys.stderr)

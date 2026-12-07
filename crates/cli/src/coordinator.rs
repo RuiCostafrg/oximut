@@ -51,6 +51,19 @@ const TIMESTAMP_ALLOWANCE: Duration = Duration::from_secs(2);
 
 /// The reference persistent adapter is executed natively by driving its
 /// sibling controller; any other adapter keeps the file-protocol relay.
+/// `--import` takes a specifier, so a path goes to it as a `file:` URL.
+fn file_url(path: &Path) -> String {
+    let mut url = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    url
+}
+
 pub fn native_worker(adapter: &Path) -> Option<PathBuf> {
     let worker = adapter.with_file_name("m2-worker.ts");
     (adapter.file_name()? == "m2-runner.mjs" && worker.is_file()).then_some(worker)
@@ -590,6 +603,10 @@ impl Controller {
             env::var("OXIMUT_HEAP_GROWING_PERCENT").ok().as_deref(),
             env::var("NODE_OPTIONS").ok().as_deref(),
         ));
+        let prestrip = worker.with_file_name("prestrip.mjs");
+        if prestrip.is_file() {
+            command.arg(format!("--import={}", file_url(&prestrip)));
+        }
         command
             .arg(worker)
             .current_dir(&options.root)
