@@ -140,6 +140,29 @@ Not changed: memory admission counts a running controller twice in shared code, 
 around on macOS only. A Linux host short of memory could degrade the same way; nothing here
 measured it.
 
+### Fork peak (2026-12-07)
+
+Sampled per process on `macos-15` at 2 workers, and measured with a C program on the same runner:
+
+* **A forked child starts with almost no resident size** (0.9 MiB from a parent with 200 MiB).
+  It is charged only for the pages it touches, so shrinking a template or the zygote before it
+  forks does not make a lane smaller.
+* **`madvise` does not lower the resident size.** `MADV_DONTNEED`, `MADV_FREE` and
+  `MADV_FREE_REUSABLE` leave it unchanged (the last lowers only the footprint). Unmapping, or
+  removing access, does.
+
+Two causes were fixed.
+
+* **Freed blocks in the CLI's two processes.** The release described above lowered their footprint
+  but not their resident size: at the peak they held 40 to 100 MiB each with 2 to 21 MiB of
+  footprint. On macOS every block of 32 KiB or more now has its own mapping, unmapped when it is
+  freed. At the peak they hold about 15 MiB (CLI) and 25 MiB (scheduler) on ufo and tslog.
+* **Lanes spelled out at `initialize`** (not macOS specific). A controller started for a lane
+  batch was initialized with every lane, each carrying its own copy of the resident modules,
+  before it could say that it reads the compact form. On es-toolkit the scheduler reached 1.0 to
+  1.3 GiB and then the controller 1.6 to 1.9 GiB, for about ten seconds, which was the run's peak.
+  `initialize` now carries the job without its lanes.
+
 ## Tried and rejected
 
 | Idea | Result on `macos-15` |
