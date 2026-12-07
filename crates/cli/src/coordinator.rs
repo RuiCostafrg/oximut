@@ -1053,8 +1053,7 @@ impl Coordinator {
         }
         let mut initialize_args = None;
         if self.controller.is_none() {
-            // Initialization keeps the expanded request for every controller.
-            let args = match serde_json::to_value(request) {
+            let args = match initialization_args(request) {
                 Ok(args) => args,
                 Err(error) => return infrastructure(request, error.to_string()),
             };
@@ -1123,7 +1122,8 @@ impl Coordinator {
             self.reuse_modes.insert(controller.reuse.clone());
             self.jobs = 0;
             self.controller = Some(controller);
-            initialize_args = Some(args);
+            // A single job's run repeats these arguments; a lane batch's adds its lanes.
+            initialize_args = request.lanes.is_none().then_some(args);
         }
         let controller = self.controller.as_mut().expect("controller");
         if warm && controller.reuse != "controller" {
@@ -1394,6 +1394,20 @@ fn encode_message(id: u64, command: &str, args: &serde_json::Value) -> serde_jso
     }))?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// What `initialize` gets. A lane batch goes without its lanes: the controller prepares from
+/// the job itself (its mutation and the resident modules), and this message comes before the
+/// controller can say that it reads the compact form, so spelling out the lanes would repeat
+/// the resident modules once per lane. For a rolling batch that is dozens of copies of several
+/// MiB, which this process and the controller then both held at once.
+fn initialization_args(request: &Request) -> serde_json::Result<serde_json::Value> {
+    if request.lanes.is_none() {
+        return serde_json::to_value(request);
+    }
+    let mut job = request.clone();
+    job.lanes = None;
+    serde_json::to_value(job)
 }
 
 // Private IPC command and exact initialize capability. Older controllers
@@ -1758,7 +1772,19 @@ mod tests {
         }));
         assert!(capable);
 
-        // Reuse of the expanded initialization args is safe for fallback.
+        // The controller is initialized from the job alone, never from its lanes.
+        let mut job = batch.clone();
+        job.lanes = None;
+        assert_eq!(
+            initialization_args(&batch).unwrap(),
+            serde_json::to_value(&job).unwrap()
+        );
+        assert_eq!(
+            initialization_args(&first).unwrap(),
+            serde_json::to_value(&first).unwrap()
+        );
+
+        // Reusing expanded args is safe for fallback.
         for reply in [
             json!({"reuse": "controller"}),
             json!({"laneResidentEncoding": true}),

@@ -28,7 +28,7 @@ process.on('message', (message) => {
   const { id, command, args } = message;
   const reply = (body) => process.send({ protocol: 1, id, ...body });
   if (command === 'initialize') {
-    log({ event: 'initialize', job: args.jobId });
+    log({ event: 'initialize', job: args.jobId, lanes: args.lanes?.length });
     if (mode === 'warm-start-fail' && args.jobId === 'spare-warm') process.exit(3);
     if (mode === 'bad-init') return reply({ result: {} });
     return reply({ result: { controllerPid: process.pid,
@@ -111,6 +111,9 @@ process.on('message', (message) => {
       'lanes-rolling-watchdog-test': 'test-timeout' }[mode];
     const stuck = (lane, index) => (mode === 'lanes-rolling-watchdog' || laneKind !== undefined)
       && index === 0 && !lane.bypassZygote;
+    // 'lanes-taint': every batch reports an infrastructure error for its first lane, which
+    // retires the controller, so the next batch starts a new one.
+    const tainted = (index) => mode === 'lanes-taint' && index === 0;
     // 'lanes-ineligible': a controller reporting precollect templates it did not use.
     const ineligible = mode === 'lanes-ineligible' ? { precollectIneligible: [
       { template: '["/a.test.ts"]', reasons: { handles: ['Timeout x2'],
@@ -123,6 +126,8 @@ process.on('message', (message) => {
       generation: lane.generation,
       ...(stuck(lane, index) ? { outcome: 'timeout', tests: { passed: 0, failed: 0, skipped: 0 },
         errors: ['Job deadline exceeded'], ...(laneKind ? { timeoutKind: laneKind } : {}) } : {}),
+      ...(tainted(index) ? { outcome: 'infrastructure-error',
+        tests: { passed: 0, failed: 0, skipped: 0 }, errors: ['tainted'] } : {}),
     })) } });
   }
   if (mode.startsWith('lanes-') && command !== 'run')
@@ -633,6 +638,19 @@ class NativeCoordinator(unittest.TestCase):
         self.assertEqual(report['resources']['configuredWorkers'], 1)
         self.assertIn('workers=1 (explicit)', result.stderr)
         self.assertIn('workers=1 (explicit)', ' '.join(report['diagnostics']))
+
+    def test_a_controller_started_for_a_lane_batch_is_initialized_without_its_lanes(self):
+        self.require_two_workers()
+        result, report, events = self.run_cli(
+            'lanes-taint', extra_args=('--workers', '2'), full=True, shared=True)
+        self.require_spare_capacity(report)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        batches = [event for event in events if event['event'] == 'lanes']
+        self.assertGreater(len(batches), 1, events)
+        initialized = {event['pid']: event for event in events if event['event'] == 'initialize'}
+        # A later batch has a controller of its own, started for it.
+        self.assertNotEqual(batches[1]['pid'], batches[0]['pid'], events)
+        self.assertNotIn('lanes', initialized[batches[1]['pid']], events)
 
     def test_native_lane_encoding_negotiates_with_the_controller(self):
         self.require_two_workers()
