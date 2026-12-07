@@ -85,7 +85,9 @@ def strip_adapter(adapter, *, node=None, timeout_seconds=120):
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, str(error)
     if result.returncode != 0:
-        return False, "\n".join(result.stderr.strip().splitlines()[-5:])
+        lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+        reason = next((line for line in lines if "Error" in line), lines[0] if lines else None)
+        return False, reason or f"exit code {result.returncode}"
     return True, "stripped"
 
 

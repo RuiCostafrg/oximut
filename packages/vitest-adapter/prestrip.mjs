@@ -17,11 +17,16 @@ const copies = new URL('./native/build/stripped/', import.meta.url);
 function stripped(url) {
   const name = url.slice(directory.length);
   if (!url.startsWith(directory) || !name.endsWith('.ts') || name.includes('/')) return;
+  let copy;
   try {
-    const copy = readFileSync(new URL(`${name}.js`, copies), 'utf8');
-    const digest = createHash('sha256').update(readFileSync(fileURLToPath(url))).digest('hex');
-    if (copy.endsWith(`\n// source ${process.versions.node} ${digest}\n`)) return copy;
-  } catch {}
+    copy = readFileSync(new URL(`${name}.js`, copies), 'utf8');
+  } catch (error) {
+    // Without a copy, Node strips the module itself. Anything else is a real failure.
+    if (error?.code === 'ENOENT') return;
+    throw error;
+  }
+  const digest = createHash('sha256').update(readFileSync(fileURLToPath(url))).digest('hex');
+  if (copy.endsWith(`\n// source ${process.versions.node} ${digest}\n`)) return copy;
 }
 
 registerHooks({

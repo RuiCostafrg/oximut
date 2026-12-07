@@ -155,7 +155,9 @@ def package_files(archive, files, evidence, prefix_digest, version, key):
     required = {LAUNCHER, BINARY, ADDON, LICENSE, f"{BUNDLE}/package.json",
                 f"{BUNDLE}/package-lock.json", f"{BUNDLE}/node_modules/vitest/package.json",
                 f"{BUNDLE}/packages/vitest-adapter/m1-runner.mjs",
-                f"{BUNDLE}/packages/vitest-adapter/m2-worker.ts"}
+                f"{BUNDLE}/packages/vitest-adapter/m2-worker.ts",
+                f"{BUNDLE}/packages/vitest-adapter/prestrip.mjs",
+                f"{BUNDLE}/packages/vitest-adapter/strip-adapter.mjs"}
     require(required <= files.keys(), f"missing prefix members: {sorted(required - files.keys())}")
     require(all(files[name].mode & 0o100 for name in (LAUNCHER, BINARY)), "prefix CLI is not executable")
     for name in (BINARY, ADDON):

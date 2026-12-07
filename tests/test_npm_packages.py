@@ -58,6 +58,8 @@ class NpmPackageTest(unittest.TestCase):
             f"{NPM.BUNDLE}/node_modules/vitest/vitest.mjs": b"export {};\n",
             f"{NPM.BUNDLE}/packages/vitest-adapter/m1-runner.mjs": b"export {};\n",
             f"{NPM.BUNDLE}/packages/vitest-adapter/m2-worker.ts": b"export {};\n",
+            f"{NPM.BUNDLE}/packages/vitest-adapter/prestrip.mjs": b"export {};\n",
+            f"{NPM.BUNDLE}/packages/vitest-adapter/strip-adapter.mjs": b"export {};\n",
         }
         self.alias = f"{NPM.BUNDLE}/node_modules/.bin/vitest"
         self.evidence = {

@@ -135,6 +135,52 @@ class SourceInstaller(unittest.TestCase):
         self.assertIn("Zygote addon skipped: no C compiler found; Oximut will use normal workers", written)
         self.assertTrue((self.prefix / "bin/oximut").exists())
 
+    def test_adapter_stripping_writes_into_stage_and_skip_does_not_fail_install(self):
+        executable = self.repo / "target/release/oximut"
+        executable.write_text("binary")
+        build = subprocess.CompletedProcess([], 0, self.artifact(executable))
+        seen = []
+
+        def strip_into_stage(adapter, **kwargs):
+            seen.append(Path(adapter))
+            copy = Path(adapter) / "native/build/stripped/answer.ts.js"
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_text("stripped copy")
+            return True, "stripped"
+
+        def skip_stripping(adapter, **kwargs):
+            seen.append(Path(adapter))
+            return False, "no node found"
+
+        cases = (
+            ("stripped", strip_into_stage, None),
+            ("skipped", skip_stripping,
+             "Adapter stripping skipped: no node found; Node will strip it at run time"),
+        )
+        for case, strip_adapter, message in cases:
+            with self.subTest(case=case):
+                prefix = Path(self.temporary.name) / case
+                module = mock.Mock(build_addon=lambda *a, **k: (False, "no C compiler found"),
+                                   strip_adapter=strip_adapter)
+                with mock.patch.object(INSTALLER.importlib.util, "module_from_spec", return_value=module), \
+                        mock.patch.object(INSTALLER.importlib.util, "spec_from_file_location"), \
+                        mock.patch.object(INSTALLER.sys, "stderr") as stderr, \
+                        mock.patch.object(INSTALLER, "run_phase") as run:
+                    run.side_effect = [build, subprocess.CompletedProcess([], 0)]
+                    INSTALLER.install(prefix)
+                bundle = prefix / "lib/oximut/packages/vitest-adapter"
+                written = "".join(call.args[0] for call in stderr.write.call_args_list)
+                self.assertEqual(seen[-1].parts[-3], "bundle")
+                self.assertNotIn(str(self.repo), str(seen[-1]))
+                if message is None:
+                    self.assertNotIn("Adapter stripping skipped", written)
+                    self.assertEqual(
+                        (bundle / "native/build/stripped/answer.ts.js").read_text(), "stripped copy")
+                else:
+                    self.assertIn(message, written)
+                    self.assertFalse((bundle / "native/build/stripped").exists())
+                self.assertTrue((prefix / "bin/oximut").is_file())
+
     def test_developer_built_addon_is_not_copied(self):
         build = self.repo / "packages/vitest-adapter/native/build"
         build.mkdir(parents=True)

@@ -66,6 +66,8 @@ class SourceDistribution(unittest.TestCase):
         self.assertIn("fixtures/pure/vitest.config.ts", files)
         self.assertIn("tests/test_install.py", files)
         self.assertIn("packages/vitest-adapter/test/m1.test.mjs", files)
+        self.assertIn("packages/vitest-adapter/prestrip.mjs", files)
+        self.assertIn("packages/vitest-adapter/strip-adapter.mjs", files)
         self.assertEqual(files["packages/vitest-adapter/protocol.mjs"][1],
                          (ROOT / "packages/vitest-adapter/protocol.mjs").read_bytes())
         manifest = json.loads(files["SOURCE-DISTRIBUTION/manifest.json"][1])

@@ -300,10 +300,10 @@ lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Six things
 - with rolling lanes, the controller runs a last-resort collection (`--expose-gc`) after a lane's
   result, at most every 2 s and for at most 1% of the time (0.25% after 1000 lanes), which
   compacts its heap and returns the pages;
-- the controller loads the adapter from type-stripped copies written at install time, so Node's
-  TypeScript stripper, a WebAssembly parser of 25 to 30 MiB, is never loaded. A copy that does not
-  match its source is ignored. [macos-performance.md](macos-performance.md#the-controller) has the
-  measurements for both.
+- the controller avoids Node's TypeScript stripper, a WebAssembly parser of 25 to 30 MiB, while
+  every adapter copy written at install time matches its source and the running Node version
+  (the gate on `prestrip.mjs`); otherwise Node strips that module itself. [macos-performance.md](macos-performance.md#the-controller)
+  has the measurements for both.
 
 ## Rolling lanes (automatic with two or more workers)
 

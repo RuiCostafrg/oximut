@@ -51,8 +51,16 @@ const TIMESTAMP_ALLOWANCE: Duration = Duration::from_secs(2);
 
 /// The reference persistent adapter is executed natively by driving its
 /// sibling controller; any other adapter keeps the file-protocol relay.
-/// `--import` takes a specifier, so a path goes to it as a `file:` URL.
-fn file_url(path: &Path) -> String {
+pub fn native_worker(adapter: &Path) -> Option<PathBuf> {
+    let worker = adapter.with_file_name("m2-worker.ts");
+    (adapter.file_name()? == "m2-runner.mjs" && worker.is_file()).then_some(worker)
+}
+
+/// `--import` takes a specifier, so a path goes to it as a `file:` URL. A path
+/// that is not valid UTF-8 has no such URL: the preload is skipped and Node's
+/// own TypeScript stripping applies.
+fn file_url(path: &Path) -> Option<String> {
+    path.to_str()?;
     let mut url = String::from("file://");
     for &byte in path.as_os_str().as_encoded_bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
@@ -61,12 +69,7 @@ fn file_url(path: &Path) -> String {
             url.push_str(&format!("%{byte:02X}"));
         }
     }
-    url
-}
-
-pub fn native_worker(adapter: &Path) -> Option<PathBuf> {
-    let worker = adapter.with_file_name("m2-worker.ts");
-    (adapter.file_name()? == "m2-runner.mjs" && worker.is_file()).then_some(worker)
+    Some(url)
 }
 
 // ---------------------------------------------------------------------------
@@ -603,11 +606,16 @@ impl Controller {
             env::var("OXIMUT_HEAP_GROWING_PERCENT").ok().as_deref(),
             env::var("NODE_OPTIONS").ok().as_deref(),
         ));
-        // The adapter collects the controller's garbage between lanes (shared-lanes.ts).
-        command.arg("--expose-gc");
+        // The adapter collects the controller's garbage between lanes (shared-lanes.ts),
+        // which only runs with rolling lanes.
+        if options.rolling_lanes {
+            command.arg("--expose-gc");
+        }
         let prestrip = worker.with_file_name("prestrip.mjs");
-        if prestrip.is_file() {
-            command.arg(format!("--import={}", file_url(&prestrip)));
+        if prestrip.is_file()
+            && let Some(url) = file_url(&prestrip)
+        {
+            command.arg(format!("--import={url}"));
         }
         command
             .arg(worker)
@@ -2075,6 +2083,20 @@ mod tests {
             Some(directory.path().join("m2-worker.ts"))
         );
         assert_eq!(native_worker(&directory.path().join("adapter.mjs")), None);
+    }
+
+    #[test]
+    fn file_urls_percent_encode_and_reject_non_utf8() {
+        assert_eq!(
+            file_url(Path::new("/spaced dir/pre#strip%20.mjs")).as_deref(),
+            Some("file:///spaced%20dir/pre%23strip%2520.mjs")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let path = std::ffi::OsStr::from_bytes(b"/adapter/prestrip-\xff.mjs");
+            assert_eq!(file_url(Path::new(path)), None);
+        }
     }
 
     fn far() -> Instant {

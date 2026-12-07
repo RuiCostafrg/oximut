@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -38,4 +38,12 @@ test('the controller runs the stripped copies and never a stale one', async (t) 
   assert.deepEqual(await load(), { answer: 42, stripper: false });
   await writeFile(join(directory, 'answer.ts'), 'export const answer: number = 43;\n');
   assert.deepEqual(await load(), { answer: 43, stripper: true }, 'the copy is out of date');
+  await run(process.execPath, ['--no-warnings', join(directory, 'strip-adapter.mjs')]);
+  assert.deepEqual(await load(), { answer: 43, stripper: false }, 'a fresh copy again');
+  const copy = join(directory, 'native', 'build', 'stripped', 'answer.ts.js');
+  await writeFile(
+    copy,
+    (await readFile(copy, 'utf8')).replace(/\n\/\/ source [^\n]*\n$/, '\n// source 0.0.0 other\n'),
+  );
+  assert.deepEqual(await load(), { answer: 43, stripper: true }, 'the copy was made by another Node');
 });
