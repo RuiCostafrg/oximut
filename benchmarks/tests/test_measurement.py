@@ -199,6 +199,19 @@ class DarwinSamplingTests(unittest.TestCase):
             self.assertAlmostEqual(self.darwin.mach_seconds(1_000_000_000), 125 / 3)
             self.assertAlmostEqual(self.darwin.mach_seconds(24), 24 * 125 / 3 / 1e9)
 
+    @unittest.skipUnless(runner.DARWIN, 'reads this process through libproc')
+    def test_task_cpu_totals_are_mach_time_and_convert_to_process_time(self):
+        # proc_taskinfo CPU totals are Mach absolute time (ticks on Apple Silicon, where the
+        # timebase is 125/3): read as nanoseconds they would be about 42x too small, and
+        # converted twice about 42x too large.
+        deadline = time.process_time() + .3
+        while time.process_time() < deadline:
+            pass
+        info = self.darwin.pid_info(os.getpid(), self.darwin.PROC_PIDTASKINFO, self.darwin.TaskInfo)
+        used = time.process_time()
+        sampled = self.darwin.mach_seconds(info.pti_total_user + info.pti_total_system)
+        self.assertAlmostEqual(sampled, used, delta=max(.05, .2 * used))
+
     def test_an_unreadable_live_process_is_an_accounting_error(self):
         for error in (OSError(5, 'broken'), OSError(errno.EPERM, 'not permitted')):
             with self.subTest(error=error), \
