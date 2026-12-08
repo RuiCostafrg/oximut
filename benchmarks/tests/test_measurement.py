@@ -101,6 +101,30 @@ class ProcessStatsTests(unittest.TestCase):
         self.assertEqual(set(runner.process_tree(reparented, 10, known, 999)), {12})
 
 
+class LostProcessTests(unittest.TestCase):
+    """macOS cannot wait4 a tree process reparented to launchd; these are the ones it adds."""
+
+    def test_a_process_reparented_to_launchd_is_lost(self):
+        sightings = {(10, 1): (5, 7), (20, 2): (1, None)}
+        self.assertEqual(runner.lost_processes(sightings, 10), {(20, 2)})
+
+    def test_a_descendant_of_a_lost_process_is_lost(self):
+        sightings = {(10, 1): (5, 7), (20, 2): (1, None), (21, 3): (20, 2), (22, 4): (21, 3)}
+        self.assertEqual(runner.lost_processes(sightings, 10), {(20, 2), (21, 3), (22, 4)})
+
+    def test_the_root_is_never_lost(self):
+        self.assertEqual(runner.lost_processes({(10, 1): (1, None)}, 10), set())
+
+    def test_an_unrelated_process_is_not_lost(self):
+        sightings = {(10, 1): (5, 7), (21, 3): (20, 2), (30, 4): (5, 7)}
+        self.assertEqual(runner.lost_processes(sightings, 10), set())
+
+    def test_pid_reuse_with_a_different_starttime_is_not_lost(self):
+        # The old (20, 2) was orphaned; the new (20, 9) is a child of a still-rooted process.
+        sightings = {(10, 1): (5, 7), (20, 2): (1, None), (20, 9): (21, 3), (21, 3): (10, 1)}
+        self.assertEqual(runner.lost_processes(sightings, 10), {(20, 2)})
+
+
 class DarwinSamplingTests(unittest.TestCase):
     """The macOS libproc path, with the kernel answers faked so it is checked on every platform."""
     darwin = runner.darwin_process
@@ -152,9 +176,41 @@ class DarwinSamplingTests(unittest.TestCase):
         with mock.patch.object(self.darwin, 'pid_info',
                                side_effect=lambda pid, flavor, structure: structure(pti_resident_size=pid * 100)), \
              mock.patch.object(self.darwin, 'process_stat', side_effect=stats.get), \
-             mock.patch.object(self.darwin, 'physical_footprint', side_effect=lambda pid: None if pid == 2 else 7):
+             mock.patch.object(self.darwin, 'physical_footprint', side_effect=lambda pid: None if pid == 2 else 7), \
+             mock.patch.object(self.darwin, 'mach_seconds', side_effect=lambda value: value / 1e9):
             self.assertEqual(self.darwin.aggregate_resident(tree, None, extras), (300, []))
         self.assertIsNone(extras['footprint_bytes'])
+
+    def test_cpu_totals_are_reported_for_each_identity_checked_process(self):
+        stats = {1: {'starttime': 10, 'state': 'R', 'ppid': 0, 'comm': 'node'}}
+        extras = {}
+        with mock.patch.object(
+                self.darwin, 'pid_info',
+                side_effect=lambda pid, flavor, structure: structure(
+                    pti_resident_size=100, pti_total_user=2_000_000_000, pti_total_system=1_000_000_000)), \
+             mock.patch.object(self.darwin, 'process_stat', side_effect=stats.get), \
+             mock.patch.object(self.darwin, 'physical_footprint', return_value=7), \
+             mock.patch.object(self.darwin, 'mach_seconds', side_effect=lambda value: value / 1e9):
+            self.assertEqual(self.darwin.aggregate_resident({1: {'starttime': 10}}, None, extras), (100, []))
+        self.assertEqual(extras['cpu'], {(1, 10): (2., 1.)})
+
+    def test_mach_absolute_time_is_converted_with_the_timebase(self):
+        with mock.patch.object(self.darwin, 'mach_timebase', return_value=(125, 3)):
+            self.assertAlmostEqual(self.darwin.mach_seconds(1_000_000_000), 125 / 3)
+            self.assertAlmostEqual(self.darwin.mach_seconds(24), 24 * 125 / 3 / 1e9)
+
+    @unittest.skipUnless(runner.DARWIN, 'reads this process through libproc')
+    def test_task_cpu_totals_are_mach_time_and_convert_to_process_time(self):
+        # proc_taskinfo CPU totals are Mach absolute time (ticks on Apple Silicon, where the
+        # timebase is 125/3): read as nanoseconds they would be about 42x too small, and
+        # converted twice about 42x too large.
+        deadline = time.process_time() + .3
+        while time.process_time() < deadline:
+            pass
+        info = self.darwin.pid_info(os.getpid(), self.darwin.PROC_PIDTASKINFO, self.darwin.TaskInfo)
+        used = time.process_time()
+        sampled = self.darwin.mach_seconds(info.pti_total_user + info.pti_total_system)
+        self.assertAlmostEqual(sampled, used, delta=max(.05, .2 * used))
 
     def test_an_unreadable_live_process_is_an_accounting_error(self):
         for error in (OSError(5, 'broken'), OSError(errno.EPERM, 'not permitted')):

@@ -121,8 +121,17 @@ def summarize_cell(cell):
     summary['oximut']['full_suite_reasons'] = oximut[0].get('full_suite_reasons')
     summary['oximut']['admission_pauses'] = max(run.get('admission_pauses') or 0 for run in oximut)
     summary['oximut']['phase_wall_ms'] = oximut[0].get('phase_wall_ms')
+    # Per-round share: round 1's phase over the median wall would mix rounds and can exceed 100%.
+    summary['oximut']['mutation_phase_share'] = median(
+        (run.get('phase_wall_ms') or {})['mutationExecution'] / (1000 * run['wall_seconds'])
+        for run in oximut
+        if run.get('wall_seconds') and (run.get('phase_wall_ms') or {}).get('mutationExecution') is not None)
     summary['oximut']['diagnostics'] = oximut[0].get('diagnostics')
     summary['stryker']['log'] = stryker[0].get('log')
+    summary['stryker']['mutation_phase_share'] = median(
+        (run.get('log') or {})['mutation_phase_seconds'] / run['wall_seconds']
+        for run in stryker
+        if run.get('wall_seconds') and (run.get('log') or {}).get('mutation_phase_seconds') is not None)
     plain_failures = [run for run in cell['runs'] if run['tool'] == 'vitest' and not run['valid']]
     summary['vitest'] = {'wall_seconds': median(run['wall_seconds'] for run in vitest),
                          'tests': vitest[0].get('tests') if vitest else None}
@@ -220,21 +229,20 @@ def diagnostics_rows(summaries):
         if summary['status'] != 'ok':
             continue
         oximut, stryker = summary['oximut'], summary['stryker']
-        phases = oximut.get('phase_wall_ms') or {}
-        execution = phases.get('mutationExecution')
         wall_ms = 1000 * oximut['wall_seconds']
+        share = oximut.get('mutation_phase_share')
         stryker_log = stryker.get('log') or {}
         modes = oximut.get('selection_modes')
         rows.append([
             summary['project'], str(summary['workers']),
             seconds(summary['vitest']['wall_seconds']),
-            f'{100 * execution / wall_ms:.0f}%' if execution is not None and wall_ms else 'n/a',
+            f'{100 * share:.0f}%' if share is not None else 'n/a',
             str(modes.get('full', 0)) if modes is not None else 'n/a',
             str(oximut['counts'].get('timeout', 0)),
             f"{wall_ms / oximut['mutants']:.0f}", f"{1000 * stryker['wall_seconds'] / stryker['mutants']:.0f}",
             seconds(stryker_log.get('initial_run_seconds')),
-            f"{100 * stryker_log['mutation_phase_seconds'] / summary['stryker']['wall_seconds']:.0f}%"
-            if stryker_log.get('mutation_phase_seconds') is not None else 'n/a',
+            f"{100 * stryker['mutation_phase_share']:.0f}%"
+            if stryker.get('mutation_phase_share') is not None else 'n/a',
         ])
     return rows
 
@@ -292,8 +300,9 @@ def render_markdown(summaries):
                 'process, so these memory ratios must not be compared with Linux Pss ratios. The footprint ratio '
                 '(summed phys_footprint, which leaves out shared clean file-backed pages) is an additional '
                 'figure, not the memory target. CPU is the `wait4` '
-                'rusage of the root process and the descendants reaped within its tree; CPU of orphaned processes '
-                'is not counted.', '']
+                'rusage of the root process and the descendants reaped within its tree, plus the last-sampled CPU '
+                'of processes reparented to launchd or descended from one: a lower bound, since use after the last '
+                'sample and processes never sampled are missed.', '']
     for kind in KIND_ORDER:
         group = [summary for summary in summaries if summary['kind'] == kind]
         if group:

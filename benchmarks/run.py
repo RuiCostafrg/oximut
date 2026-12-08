@@ -31,8 +31,10 @@ LINUX_KERNEL = sys.platform.startswith('linux') or sys.platform == 'android'
 DARWIN = sys.platform == 'darwin'
 MEMORY_METHOD = 'sum-live-libproc-resident-size' if DARWIN else 'sum-live-smaps_rollup-rss'
 # Linux adopts orphans, so every descendant's rusage reaches the harness. macOS has no subreaper:
-# the root's rusage holds what its reaped descendants used, and an orphan's CPU is lost.
-CPU_METHOD = ('wait4-rusage-of-root-and-its-reaped-descendants' if DARWIN
+# the root's rusage holds what its reaped descendants used, and CPU of a process reparented to
+# launchd is added from the last sample that read it (a lower bound: use after that sample and
+# processes never sampled are missed).
+CPU_METHOD = ('wait4-rusage-of-root-and-its-reaped-descendants-plus-last-sampled-cpu-of-orphans' if DARWIN
               else 'wait4-rusage-of-root-and-subreaper-adopted-descendants')
 FIXTURE_TEST_SCOPE = {
     'pure': (7, {'fixtures/pure/test/logic.test.ts'}),
@@ -80,6 +82,28 @@ def process_tree(snapshot: dict[int, dict], root: int, known: dict[int, int],
         selected.update(children)
     known.update({pid: stat['starttime'] for pid, stat in selected.items()})
     return selected
+
+
+def lost_processes(sightings: dict[tuple[int, int], tuple[int, int | None]],
+                   root_pid: int) -> set[tuple[int, int]]:
+    """Tree processes whose CPU the root's wait4 rusage cannot include, as last seen.
+
+    `sightings` maps each process identity to its last (ppid, parent starttime). A process
+    reparented to launchd (ppid 1) is outside the root's tree at exit, and so is every
+    descendant of a lost process: a lost process's reaped children carried their CPU into
+    its rusage, which the harness never reads. The root is never lost.
+    """
+    lost = {key for key, (ppid, _) in sightings.items() if ppid == 1 and key[0] != root_pid}
+    changed = True
+    while changed:
+        changed = False
+        for key, (ppid, parent_starttime) in sightings.items():
+            if key in lost or key[0] == root_pid:
+                continue
+            if parent_starttime is not None and (ppid, parent_starttime) in lost:
+                lost.add(key)
+                changed = True
+    return lost
 
 
 def parse_rollup_rss(value: str) -> int:
@@ -222,8 +246,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
         'peak_aggregate_rss_bytes': 0, 'peak_aggregate_pss_bytes': 0, 'peak_process_count': 0,
         'observed_process_count': 0, 'samples': 0,
         'memory_method': MEMORY_METHOD, 'cpu_method': CPU_METHOD,
-        # Linux: CPU the harness got from orphans it adopted, which macOS accounting would miss.
-        # macOS: tree processes seen orphaned (reparented to launchd), whose CPU is not counted.
+        # Linux: CPU the harness got from orphans it adopted (from wait4).
+        # macOS: last-sampled CPU of processes seen orphaned or descended from one; a lower bound.
         'cpu_orphaned_seconds': None if DARWIN else 0.,
         'orphaned_process_count': 0 if DARWIN else None,
         'memory_errors': [],
@@ -255,6 +279,9 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
     selector.register(proc.stdout, selectors.EVENT_READ)
     known: dict[int, int] = {}
     orphans: set[tuple[int, int]] = set()
+    # macOS: last-seen parent identity of every tree process and its last sampled cumulative CPU.
+    sightings: dict[tuple[int, int], tuple[int, int | None]] = {}
+    sampled_cpu: dict[tuple[int, int], tuple[float, float]] = {}
     root_reaped_at = None
     terminating_at = None
     root_done = False
@@ -271,6 +298,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
             if DARWIN:
                 orphans.update((pid, stat['starttime']) for pid, stat in tree.items()
                                if stat['ppid'] == 1 and pid != proc.pid)
+                sightings.update({(pid, stat['starttime']): (stat['ppid'], known.get(stat['ppid']))
+                                  for pid, stat in tree.items()})
             live = {pid: stat for pid, stat in tree.items() if stat['state'] != 'Z'}
             result['samples'] += 1
             memory_started = time.monotonic()
@@ -280,6 +309,8 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
                                   else aggregate_rollup_rss(live, details, extras))
             result['max_memory_sample_seconds'] = max(
                 result['max_memory_sample_seconds'], time.monotonic() - memory_started)
+            if DARWIN:
+                sampled_cpu.update(extras.get('cpu') or {})
             # Bound diagnostics without accepting an incomplete memory sample.
             result['memory_errors'] = (result['memory_errors'] + memory_errors)[:20]
             if rss > result['peak_aggregate_rss_bytes']:
@@ -360,6 +391,15 @@ def run_command(command: list[str], cwd: Path, log_path: Path,
             selector.select(sample_interval)
     selector.close()
     proc.stdout.close()
+    if DARWIN:
+        # Lower bound: a lost process's CPU after its last sample, and a lost process never
+        # sampled, are not observed; its reaped descendants' CPU went into its rusage.
+        lost = lost_processes(sightings, proc.pid)
+        orphan_user = sum(sampled_cpu[key][0] for key in lost if key in sampled_cpu)
+        orphan_system = sum(sampled_cpu[key][1] for key in lost if key in sampled_cpu)
+        result['cpu_user_seconds'] += orphan_user
+        result['cpu_system_seconds'] += orphan_system
+        result['cpu_orphaned_seconds'] = orphan_user + orphan_system
     result.update(
         wall_seconds=time.monotonic() - started,
         cpu_seconds=result['cpu_user_seconds'] + result['cpu_system_seconds'],

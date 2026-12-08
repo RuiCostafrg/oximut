@@ -7,25 +7,35 @@
 A target is `met` when the whole 95% interval is at or below it, `missed` when the whole interval is
 above it, and `inconclusive` otherwise (the rule of benchmarks/targets.py).
 """
+import html
 import json
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 import multi_project_report as report  # noqa: E402
+import targets  # noqa: E402
 
 PLATFORMS = {'linux-x64': 'Linux x64 (`ubuntu-24.04`, 4 vCPUs)',
              'linux-arm64': 'Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)',
              'macos-arm64': 'macOS arm64 (`macos-15`, 3 CPUs)'}
-TARGETS = {'wall': .50, 'cpu': .80, 'pss': None, 'rss': .80}  # Pss is reference only
+TARGETS = {'wall': targets.THRESHOLDS['wall_seconds'], 'cpu': targets.THRESHOLDS['cpu_seconds'],
+           'pss': None,  # Pss is reference only
+           'rss': targets.THRESHOLDS['peak_aggregate_rss_bytes']}
 NAMES = {'wall': 'Wall', 'cpu': 'CPU', 'pss': 'Memory (Pss)', 'rss': 'Memory (summed RSS)'}
 
 
 def collect(cells, platform):
+    cells = Path(cells)
+    if not cells.is_dir():
+        raise SystemExit(f'cells directory not found: {cells}')
+    loaded = report.load_cells(cells)
+    if not loaded:
+        raise SystemExit(f'no cell.json under {cells}')
     destination = HERE / platform
     destination.mkdir(exist_ok=True)
-    loaded = report.load_cells(cells)
     summaries = sorted((report.summarize_cell(cell) for cell in loaded), key=report.sort_key)
     (destination / 'summary.json').write_text(json.dumps(summaries, indent=1, sort_keys=True) + '\n')
     (destination / 'summary.md').write_text(report.render_markdown(summaries).rstrip('\n') + '\n')
@@ -56,10 +66,15 @@ def shown(summary, metric, interval=True):
     return f'**{text}**' if state == 'missed' else f'{text} ?' if state == 'inconclusive' else text
 
 
+def plain(text):
+    """Artifact text as one inert table line: no line breaks, Markdown or HTML markup."""
+    text = ' '.join(str(text).split())
+    return html.escape(re.sub(r'([\\`*_\[\]#!~])', r'\\\1', text), quote=False)
+
+
 def load(platform):
     path = HERE / platform / 'summary.json'
-    summaries = json.loads(path.read_text()) if path.exists() else []
-    return [s for s in summaries if s['status'] == 'ok']
+    return json.loads(path.read_text()) if path.exists() else []
 
 
 def memory_metrics(platform):
@@ -72,6 +87,11 @@ def evidence_table(platform):
               'CPU [95% CI]', *[f'{NAMES[m]} [95% CI]' for m in memory], 'n', 'CPU model']
     rows = []
     for s in load(platform):
+        if s['status'] != 'ok':
+            note = plain(s['status'] + (f": {s['error']}" if s.get('error') else ''))
+            rows.append([s['project'], str(s['workers']), note, *[''] * (len(header) - 4),
+                         s.get('cpu_model') or ''])
+            continue
         o, t, c = s['oximut'], s['stryker'], s['scope_comparison']
         rows.append([s['project'], str(s['workers']), f"{o['mutants']} / {t['mutants']}",
                      f"{c['shared']} ({c['shared_agree']})", f"{o['wall_seconds']:.1f} / {t['wall_seconds']:.1f}",
@@ -88,33 +108,52 @@ def short_table(platform):
     metrics = ['wall', 'cpu', *memory]
     labels = {'wall': 'Wall', 'cpu': 'CPU', 'pss': 'Pss', 'rss': 'RSS'}
     header = ['Project', *[f'{labels[m]} {w}w' for m in metrics for w in workers]]
-    rows = [[project, *[shown(cells[project, w], m, interval=False) if (project, w) in cells else 'not run'
-                        for m in metrics for w in workers]]
+
+    def value(project, worker, metric):
+        cell = cells.get((project, worker))
+        if cell is None:
+            return 'not run'
+        if cell['status'] != 'ok':
+            return plain(cell['status'])
+        return shown(cell, metric, interval=False)
+
+    rows = [[project, *[value(project, w, m) for m in metrics for w in workers]]
             for project in sorted({s['project'] for s in summaries})]
     return report.markdown_table_with(header, rows)
 
 
 def verdicts(platform):
     summaries = load(platform)
+    measured = [s for s in summaries if s['status'] == 'ok']
+    missing = [s for s in summaries if s['status'] != 'ok']
+    missing_text = ', '.join(f"{s['project']} {s['workers']}w" for s in missing)
+    suffix = f'; not measured: {missing_text}' if missing else ''
+    count = f'{len(measured)} measured cells' if missing else f'{len(measured)} cells'
     lines = []
     for metric in ['wall', 'cpu', *memory_metrics(platform)]:
         if TARGETS[metric] is None:
             continue
-        groups = {'met': [], 'missed': [], 'inconclusive': []}
-        for s in summaries:
-            groups[verdict(s['ratios'][metric], TARGETS[metric])].append(f"{s['project']} {s['workers']}w")
-        text = f"{NAMES[metric]} <= {TARGETS[metric]:.2f}x: met in {len(groups['met'])} of {len(summaries)} cells"
-        text += ''.join(f"; {state}: {', '.join(groups[state])}" for state in ('missed', 'inconclusive')
+        groups = {'met': [], 'missed': [], 'inconclusive': [], 'no ratio': []}
+        for s in measured:
+            ratio = s['ratios'].get(metric)
+            state = 'no ratio' if ratio is None else verdict(ratio, TARGETS[metric])
+            groups[state].append(f"{s['project']} {s['workers']}w")
+        text = f"{NAMES[metric]} <= {TARGETS[metric]:.2f}x: met in {len(groups['met'])} of {count}"
+        text += ''.join(f"; {state}: {', '.join(groups[state])}" for state in ('missed', 'inconclusive', 'no ratio')
                         if groups[state])
-        lines.append(f'- {text}.')
+        lines.append(f'- {text}{suffix}.')
     return '\n'.join(lines)
 
 
 def sampler_share(platform):
     path = HERE / platform / 'rounds.json'
     shares = [run['harness_cpu_seconds'] / run['wall_seconds']
-              for cell in json.loads(path.read_text()) for run in cell['runs']
-              if run['tool'] != 'vitest' and not run['warmup'] and run.get('harness_cpu_seconds') is not None]
+              for cell in json.loads(path.read_text()) if cell.get('status') == 'ok'
+              for run in cell['runs']
+              if (run['tool'] != 'vitest' and not run['warmup'] and run.get('valid')
+                  and run.get('harness_cpu_seconds') is not None)]
+    if not shares:
+        return 'n/a'
     return f'{min(shares):.2f} to {max(shares):.2f} of one core'
 
 

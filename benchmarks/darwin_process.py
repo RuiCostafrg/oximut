@@ -28,6 +28,11 @@ SZOMB = 5
 GONE = (0, errno.ESRCH)
 
 
+class MachTimebaseInfo(ctypes.Structure):
+    """struct mach_timebase_info (mach/mach_time.h), two uint32."""
+    _fields_ = [('numer', ctypes.c_uint32), ('denom', ctypes.c_uint32)]
+
+
 class BsdInfo(ctypes.Structure):
     """struct proc_bsdinfo (sys/proc_info.h), 136 bytes."""
     _fields_ = [
@@ -67,6 +72,7 @@ class RusageInfoV2(ctypes.Structure):
 
 
 _libproc = None
+_mach_timebase = None
 
 
 def libproc():
@@ -82,6 +88,25 @@ def libproc():
         library.proc_pid_rusage.restype = ctypes.c_int
         _libproc = library
     return _libproc
+
+
+def mach_timebase():
+    """(numer, denom) converting Mach absolute-time units to nanoseconds, cached."""
+    global _mach_timebase
+    if _mach_timebase is None:
+        library = ctypes.CDLL(None, use_errno=True)
+        info = MachTimebaseInfo()
+        result = library.mach_timebase_info(ctypes.byref(info))
+        if result != 0:
+            raise OSError(result, 'mach_timebase_info failed')
+        _mach_timebase = (info.numer, info.denom)
+    return _mach_timebase
+
+
+def mach_seconds(value: int) -> float:
+    """`value` Mach absolute-time units in seconds (numer / denom / 1e9)."""
+    numer, denom = mach_timebase()
+    return value * numer / denom / 1e9
 
 
 def pid_info(pid: int, flavor: int, structure):
@@ -153,10 +178,13 @@ def aggregate_resident(tree: dict[int, dict], details: list | None = None,
     """Summed resident bytes of the tree's live processes, with the identity checked after each read.
 
     `extras['footprint_bytes']` receives the summed physical footprint of the same processes, or
-    None when a live one has no reading.
+    None when a live one has no reading. `extras['cpu']` receives each identity-checked live
+    process's cumulative (user_seconds, system_seconds), for the last-sampled CPU of orphans.
     """
     total, errors = 0, []
     footprint, footprint_complete = 0, True
+    if extras is not None:
+        extras['cpu'] = {}
     for pid, expected in tree.items():
         try:
             info = pid_info(pid, PROC_PIDTASKINFO, TaskInfo)
@@ -169,6 +197,9 @@ def aggregate_resident(tree: dict[int, dict], details: list | None = None,
                 or current['state'] == 'Z'):
             continue
         total += info.pti_resident_size
+        if extras is not None:
+            extras['cpu'][(pid, current['starttime'])] = (
+                mach_seconds(info.pti_total_user), mach_seconds(info.pti_total_system))
         if physical is None:
             footprint_complete = False
         else:

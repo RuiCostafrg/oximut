@@ -29,13 +29,13 @@ On macOS the memory target is summed RSS (there is no Pss): a page shared by for
 
 | Project | Workers | Vitest suite s | Oximut mutation-phase share of wall | Oximut mutants on the whole suite | Oximut timeouts | Oximut ms/mutant (wall) | Stryker ms/mutant (wall) | Stryker initial run s | Stryker mutation-phase share of wall |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| hookable | 2 | 0.6 | 84% | 8 | 1 | 15 | 59 | 0.0 | 96% |
-| pathe | 2 | 0.7 | 86% | 30 | 4 | 35 | 104 | 0.0 | 107% |
-| std-env | 2 | 0.5 | 68% | 82 | 0 | 45 | 89 | 0.0 | 89% |
-| tslog | 2 | 2.1 | 99% | 0 | 19 | 61 | 126 | 1.0 | 56% |
-| ufo | 2 | 2.3 | 98% | 0 | 0 | 28 | 101 | 1.0 | 85% |
-| es-toolkit | 2 | 31.1 | 70% | 7 | 132 | 73 | 248 | 28.0 | 96% |
-| es-toolkit-no-globalthis | 2 | 34.9 | 76% | 0 | 132 | 79 | 289 | 53.0 | 107% |
+| hookable | 2 | 0.6 | 84% | 8 | 1 | 15 | 59 | 0.0 | 97% |
+| pathe | 2 | 0.7 | 93% | 30 | 4 | 35 | 104 | 0.0 | 96% |
+| std-env | 2 | 0.5 | 80% | 82 | 0 | 45 | 89 | 0.0 | 87% |
+| tslog | 2 | 2.1 | 94% | 0 | 19 | 61 | 126 | 1.0 | 56% |
+| ufo | 2 | 2.3 | 85% | 0 | 0 | 28 | 101 | 1.0 | 85% |
+| es-toolkit | 2 | 31.1 | 76% | 7 | 132 | 73 | 248 | 28.0 | 96% |
+| es-toolkit-no-globalthis | 2 | 34.9 | 75% | 0 | 132 | 79 | 289 | 53.0 | 98% |
 
 ### Mutant overlap and agreement
 

@@ -56,9 +56,13 @@ move, update the sentinel locations in the validator along with the fixture.
 CPU is `wait4` user + system rusage for the command and adopted descendants. Linux
 subreaper mode allows the harness to reap orphan descendants. A child's rusage
 includes descendants it has already reaped; those descendants are not separately
-summed. This avoids counting sampled cumulative CPU multiple times. Descendants
-that escape observation or are not reaped can undercount usage. Metadata gathering
-and the Python harness itself are excluded from workload CPU and memory.
+summed. This avoids counting sampled cumulative CPU multiple times. On macOS, where
+there is no subreaper, CPU of processes reparented to launchd (and of their
+descendants) is added from the last sample that read their cumulative task CPU; this
+is a lower bound, because use after that sample and processes never sampled are
+missed. Descendants that escape observation or are not reaped can undercount usage.
+Metadata gathering and the Python harness itself are excluded from workload CPU and
+memory.
 
 Memory is the maximum sampled sum of `/proc/PID/smaps_rollup` Rss across
 the observed process tree, sampled every 20 ms by default. Shared pages count in

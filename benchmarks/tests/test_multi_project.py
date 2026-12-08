@@ -548,6 +548,27 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(row[3], '10%')       # 500 ms of mutation phase in a 5 s run
         self.assertEqual(row[6:8], ['500', '1000'])
 
+    def test_the_mutation_phase_share_is_the_per_round_median_not_round_one_over_the_median_wall(self):
+        # Oximut shares 80%, 20%, 30%: median 30%, mean 43%, round 1 over the median wall 200%,
+        # median phase over median wall 20%. Stryker shares 90%, 25%, 50%: median 50%, mean 55%.
+        runs = [run('oximut', 1, 10., phase_wall_ms={'mutationExecution': 8000}),
+                run('oximut', 2, 4., phase_wall_ms={'mutationExecution': 800}),
+                run('oximut', 3, 2., phase_wall_ms={'mutationExecution': 600}),
+                run('stryker', 1, 10., log={'mutation_phase_seconds': 9}),
+                run('stryker', 2, 4., log={'mutation_phase_seconds': 1}),
+                run('stryker', 3, 2., log={'mutation_phase_seconds': 1})]
+        summary = report.summarize_cell(cell(runs))
+        self.assertAlmostEqual(summary['oximut']['mutation_phase_share'], .3)
+        self.assertAlmostEqual(summary['stryker']['mutation_phase_share'], .5)
+        row = report.diagnostics_rows([summary])[0]
+        self.assertEqual(row[3], '30%')
+        self.assertEqual(row[-1], '50%')
+
+    def test_the_mutation_phase_share_is_none_without_a_timed_round(self):
+        summary = report.summarize_cell(cell([run('oximut', 1, 4., phase_wall_ms=None), run('stryker', 1, 8.)]))
+        self.assertIsNone(summary['oximut']['mutation_phase_share'])
+        self.assertEqual(report.diagnostics_rows([summary])[0][3], 'n/a')
+
     def test_whole_suite_reads_zero_when_selection_modes_exists_without_a_full_key(self):
         missing = report.summarize_cell(cell(paired_runs(
             [5.] * 3, [10.] * 3, oximut={'selection_modes': {'files': 10}})))
