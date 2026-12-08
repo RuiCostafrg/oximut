@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<title id="t">CPU time: Oximut / Stryker</title>
+<desc id="d">Oximut / Stryker CPU time of the process tree at 2 workers (lower is better). Dashed line: target 0.80.</desc>
+<rect width="760" height="396" rx="8" fill="#191919"/>
+<text x="20" y="30" font-size="17" font-weight="600" fill="#efefef">CPU time</text>
+<text x="20" y="50" font-size="12" fill="#9c9c9c">Oximut / Stryker CPU time of the process tree at 2 workers (lower is better)</text>
+<circle cx="25" cy="70" r="5" fill="#338ced"/>
+<text x="35" y="74" font-size="12" fill="#9c9c9c">Linux x64</text>
+<circle cx="127" cy="70" r="5" fill="#e76624"/>
+<text x="137" y="74" font-size="12" fill="#9c9c9c">Linux arm64</text>
+<circle cx="245" cy="70" r="5" fill="#00a888"/>
+<text x="255" y="74" font-size="12" fill="#9c9c9c">macOS arm64</text>
+<rect x="196" y="104" width="332.3" height="246" fill="#222222"/>
+<line x1="196.0" y1="104" x2="196.0" y2="350" stroke="#303030" stroke-width="1"/>
+<text x="196.0" y="368" font-size="11" fill="#9c9c9c" text-anchor="middle" style="font-variant-numeric: tabular-nums">0.00</text>
+<line x1="299.8" y1="104" x2="299.8" y2="350" stroke="#303030" stroke-width="1"/>
+<text x="299.8" y="368" font-size="11" fill="#9c9c9c" text-anchor="middle" style="font-variant-numeric: tabular-nums">0.25</text>
+<line x1="403.7" y1="104" x2="403.7" y2="350" stroke="#303030" stroke-width="1"/>
+<text x="403.7" y="368" font-size="11" fill="#9c9c9c" text-anchor="middle" style="font-variant-numeric: tabular-nums">0.50</text>
+<line x1="507.5" y1="104" x2="507.5" y2="350" stroke="#303030" stroke-width="1"/>
+<text x="507.5" y="368" font-size="11" fill="#9c9c9c" text-anchor="middle" style="font-variant-numeric: tabular-nums">0.75</text>
+<line x1="611.4" y1="104" x2="611.4" y2="350" stroke="#303030" stroke-width="1"/>
+<text x="611.4" y="368" font-size="11" fill="#9c9c9c" text-anchor="middle" style="font-variant-numeric: tabular-nums">1.00</text>
+<line x1="715.2" y1="104" x2="715.2" y2="350" stroke="#303030" stroke-width="1"/>
+<text x="715.2" y="368" font-size="11" fill="#9c9c9c" text-anchor="middle" style="font-variant-numeric: tabular-nums">1.25</text>
+<line x1="611.4" y1="104" x2="611.4" y2="350" stroke="#474747" stroke-width="1"/>
+<text x="615.4" y="100" font-size="11" fill="#9c9c9c">parity with Stryker</text>
+<line x1="528.3" y1="104" x2="528.3" y2="350" stroke="#efefef" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="524.3" y="100" font-size="11" fill="#efefef" text-anchor="end">target 0.80</text>
+<text x="466.0" y="388" font-size="11" fill="#9c9c9c" text-anchor="middle">Oximut / Stryker ratio (shaded: target met)</text>
+<text x="184" y="129.0" font-size="12" fill="#efefef" text-anchor="end">hookable</text>
+<g><title>Linux x64, hookable: 0.225 [0.219, 0.233]</title><line x1="287.2" y1="117.0" x2="293.0" y2="117.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="289.5" cy="117.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, hookable: 0.235 [0.226, 0.236]</title><line x1="289.9" y1="125.0" x2="294.1" y2="125.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="293.7" cy="125.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, hookable: 0.226 [0.204, 0.231]</title><line x1="280.8" y1="133.0" x2="292.1" y2="133.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="290.0" cy="133.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+<text x="184" y="163.0" font-size="12" fill="#efefef" text-anchor="end">ufo</text>
+<g><title>Linux x64, ufo: 0.287 [0.283, 0.299]</title><line x1="313.7" y1="151.0" x2="320.3" y2="151.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="315.3" cy="151.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, ufo: 0.306 [0.302, 0.325]</title><line x1="321.6" y1="159.0" x2="330.9" y2="159.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="322.9" cy="159.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, ufo: 0.264 [0.232, 0.293]</title><line x1="292.3" y1="167.0" x2="317.6" y2="167.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="305.5" cy="167.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+<text x="184" y="197.0" font-size="12" fill="#efefef" text-anchor="end">pathe</text>
+<g><title>Linux x64, pathe: 0.270 [0.267, 0.276]</title><line x1="306.7" y1="185.0" x2="310.5" y2="185.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="308.0" cy="185.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, pathe: 0.347 [0.332, 0.358]</title><line x1="334.0" y1="193.0" x2="344.6" y2="193.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="340.0" cy="193.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, pathe: 0.313 [0.251, 0.375]</title><line x1="300.2" y1="201.0" x2="351.9" y2="201.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="326.1" cy="201.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+<text x="184" y="231.0" font-size="12" fill="#efefef" text-anchor="end">tslog</text>
+<g><title>Linux x64, tslog: 0.358 [0.356, 0.365]</title><line x1="343.9" y1="219.0" x2="347.5" y2="219.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="344.7" cy="219.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, tslog: 0.410 [0.379, 0.420]</title><line x1="353.5" y1="227.0" x2="370.3" y2="227.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="366.1" cy="227.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, tslog: 0.407 [0.365, 0.416]</title><line x1="347.8" y1="235.0" x2="368.9" y2="235.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="365.0" cy="235.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+<text x="184" y="265.0" font-size="12" fill="#efefef" text-anchor="end">std-env</text>
+<g><title>Linux x64, std-env: 0.527 [0.524, 0.535]</title><line x1="413.8" y1="253.0" x2="418.4" y2="253.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="415.0" cy="253.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, std-env: 0.462 [0.456, 0.462]</title><line x1="385.5" y1="261.0" x2="388.1" y2="261.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="387.9" cy="261.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, std-env: 0.438 [0.391, 0.644]</title><line x1="358.4" y1="269.0" x2="463.4" y2="269.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="378.0" cy="269.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+<text x="184" y="299.0" font-size="12" fill="#efefef" text-anchor="end">es-toolkit</text>
+<g><title>Linux x64, es-toolkit: 0.247 [0.245, 0.250]</title><line x1="297.7" y1="287.0" x2="299.9" y2="287.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="298.8" cy="287.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, es-toolkit: 0.218 [0.217, 0.224]</title><line x1="286.1" y1="295.0" x2="289.0" y2="295.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="286.6" cy="295.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, es-toolkit: 0.248 [0.245, 0.287]</title><line x1="297.6" y1="303.0" x2="315.2" y2="303.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="299.2" cy="303.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+<text x="184" y="333.0" font-size="12" fill="#efefef" text-anchor="end">es-toolkit-no-globalthis</text>
+<g><title>Linux x64, es-toolkit-no-globalthis: 0.206 [0.205, 0.209]</title><line x1="281.1" y1="321.0" x2="282.7" y2="321.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/><circle cx="281.6" cy="321.0" r="4.5" fill="#338ced" stroke="#191919" stroke-width="2"/></g>
+<g><title>Linux arm64, es-toolkit-no-globalthis: 0.212 [0.209, 0.214]</title><line x1="282.7" y1="329.0" x2="284.8" y2="329.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/><circle cx="284.2" cy="329.0" r="4.5" fill="#e76624" stroke="#191919" stroke-width="2"/></g>
+<g><title>macOS arm64, es-toolkit-no-globalthis: 0.238 [0.225, 0.260]</title><line x1="289.3" y1="337.0" x2="304.2" y2="337.0" stroke="#00a888" stroke-width="2" stroke-linecap="round"/><circle cx="295.1" cy="337.0" r="4.5" fill="#00a888" stroke="#191919" stroke-width="2"/></g>
+</svg>
