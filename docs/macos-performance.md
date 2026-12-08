@@ -136,6 +136,93 @@ scheduler 40 to 80 MiB each. Stryker runs three Node processes. The next candida
 general zygote when every remaining lane has a template (70 MiB, at the price of restarting it) and
 the controller.
 
+### The controller
+
+Measured on 2026-12-07 (Node 26.5.0, 2 workers). The controller, one Node process holding Vitest,
+Vite and the adapter, was 255 to 290 MiB on ufo and 270 to 336 MiB on tslog. By `vmmap`, resident MiB at
+a sample near the peak:
+
+| | ufo (~255) | tslog (~308) |
+|---|---|---|
+| V8 heap and V8 mappings (`Memory Tag 255`) | 108 | 146 |
+| `node` binary: code / data and link tables | 40 / 17 | 40 / 17 |
+| link tables of other libraries | 18 | 19 |
+| rolldown's allocator (shown as `IOAccelerator`; 10 to 16 dirty) | 22 | 28 |
+| `MALLOC_MEDIUM` (1 to 4 dirty) | 25 | 26 |
+| `MALLOC_SMALL` | 15 | 19 |
+| rolldown binding code, V8 code | 11 / 5 | 11 / 5 |
+| other malloc and VM regions | 8 | 11 |
+
+Only V8's share had much to give. Its heap was 80 to 140 MiB while a full collection left 31 to 42 MiB
+live, and about 25 to 30 MiB of the process was the WebAssembly TypeScript stripper that Node loads
+to run the adapter's `.ts` files and never unloads. The closed baseline Vitest keeps only 1 to
+2 MiB. So:
+
+* **The adapter is loaded already stripped.** The install step writes stripped copies
+  (`strip-adapter.mjs`) and the controller preloads `prestrip.mjs`, which serves a copy only while it
+  matches the source's bytes and the Node version. Stripping blanks the types, so stack traces keep
+  their lines and columns.
+* **The controller collects between lanes.** After a rolling lane's result, at most every 2 s and
+  never for more than 1% of the time (0.25% after 1000 lanes), it runs a last-resort collection, the
+  kind that compacts and returns pages. It takes about 20 to 30 ms on ufo and tslog while the other
+  slot is busy. This applies on every platform.
+
+Paired on one runner, alternating order, 8 rounds, against neither change
+([run](https://github.com/RuiCostafrg/oximut/actions/runs/47843489289)), identical outcomes. The
+measured build collected on a fixed 2 s interval. std-env's mutants do not run as rolling lanes,
+so it never collects and its gain is the stripped adapter alone:
+
+| project | summed RSS | wall | CPU | controller's median RSS |
+|---|---|---|---|---|
+| ufo | 0.912 [0.892, 0.943] | 1.011 [0.953, 1.068] | 1.014 [0.945, 1.093] | 246 → 184 MiB |
+| tslog | 0.926 [0.855, 0.989] | 1.001 [0.898, 1.076] | 0.988 [0.884, 1.088] | 285 → 192 MiB |
+| std-env | 0.912 [0.902, 0.927] | 1.015 [0.981, 1.130] | 1.013 [0.973, 1.110] | 163 → 138 MiB |
+
+The peak moves less than the median: part of the controller's peak is V8's own scratch memory while
+it creates the lane projects, before the first lane.
+
+A large heap makes a collection dear. On es-toolkit-no-globalthis (4283 mutants), against no
+collection, five paired rounds on Linux x64 with 4 workers
+([run](https://github.com/RuiCostafrg/oximut/actions/runs/47882382124)):
+
+| share of the time | collections | wall | CPU | summed RSS |
+|---|---|---|---|---|
+| 1% | 23 (1.7 s of 227 s) | 1.030 [0.998, 1.035] | 1.020 [1.006, 1.025] | 0.973 [0.927, 1.017] |
+| 0.25% | 5 | 1.011 [1.003, 1.023] | 1.008 [0.995, 1.016] | 1.014 [0.979, 1.048] |
+
+The collections gain no measurable peak there, because the lanes make it. On ufo and tslog a 0.25%
+share throughout gave up most of the gain (summed RSS 0.98x and 0.96x against 0.94x and 0.89x at 1%),
+so the share drops only after 1000 lanes.
+
+Against StrykerJS, multi-project benchmark, matched scope, 2 workers
+([run](https://github.com/RuiCostafrg/oximut/actions/runs/47856816730); the code before the 1000-lane
+rule). "Before" is `main` from an earlier campaign on other runners:
+
+| project | summed RSS before | with both changes | wall | CPU |
+|---|---|---|---|---|
+| hookable | 0.687 | **0.628** [0.592, 0.648] | 0.237 | 0.201 |
+| pathe | 0.688 | **0.641** [0.596, 0.654] | 0.371 | 0.315 |
+| tslog | 0.826 [0.748, 0.866] | 0.728 [0.699, 0.871] | 0.462 | 0.389 |
+| ufo | 0.879 [0.852, 0.950] | 0.793 [0.792, 0.815] | 0.323 | 0.281 |
+| std-env | 0.923 [0.919, 0.929] | 0.837 [0.830, 0.860] | 0.488 | 0.421 |
+| es-toolkit-no-globalthis | 0.882 [0.870, 0.900] | 0.874 [0.777, 0.941] | 0.314 | 0.269 |
+| es-toolkit | 0.819 [0.636, 0.843] | 0.893 [0.853, 0.912] | 0.323 | 0.281 |
+
+In that run only hookable and pathe had their whole interval at or under 0.80.
+
+Then `main` gained the fork-peak changes below (#151). With both on top of them:
+
+* Against `main`, paired ([performance gate](https://github.com/RuiCostafrg/oximut/actions/runs/47904899062),
+  8 rounds): summed RSS 0.910 [0.876, 0.942] on ufo and 0.832 [0.786, 0.925] on tslog, wall 1.006 and
+  0.934, CPU 1.001 and 0.940.
+* Against StrykerJS ([run](https://github.com/RuiCostafrg/oximut/actions/runs/47903977508), 5 rounds):
+  summed RSS 0.736 [0.716, 0.747] on ufo and 0.666 [0.629, 0.697] on tslog, both now under 0.80 over
+  the whole interval.
+* es-toolkit-no-globalthis against `main`
+  ([run](https://github.com/RuiCostafrg/oximut/actions/runs/47905689088), 3 rounds): summed RSS 0.919
+  [0.902, 0.939], at wall 1.018 [1.011, 1.045] and CPU 1.025 [1.013, 1.037]; on Linux wall 1.007, CPU
+  1.010 and no change in memory. This small cost of the collections remains.
+
 Not changed: memory admission counts a running controller twice in shared code, which #142 works
 around on macOS only. A Linux host short of memory could degrade the same way; nothing here
 measured it.
@@ -175,3 +262,9 @@ Two causes were fixed.
 | `OXIMUT_MAX_SEMI_SPACE_MIB=4` | no clear gain; Linux already rejected it |
 | V8 flags for the code range (`--no-short-builtin-calls`, `--no-opt --no-sparkplug --no-maglev`) | `fork()` cost unchanged; there is no flag for the range's size |
 | `MallocNanoZone=0`, `MallocSpaceEfficient=1` for Node | `fork()` cost unchanged |
+| `malloc_zone_pressure_relief` in the controller | released 0 bytes |
+| `MIMALLOC_PURGE_DELAY=0` for rolldown | no change |
+| 2 MiB semi-space for the controller | no gain or slightly worse |
+| `--optimize-for-size`, `--heap-growing-percent=50` for the controller | smaller effect than the collection |
+| A regular full collection instead of a last-resort one | keeps most pages: summed RSS 0.98x (ufo, tslog) |
+| A Node compile cache for the adapter's TypeScript, without prestripping | lower at start, then the V8 heap grew into the room |
