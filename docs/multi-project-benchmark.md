@@ -100,7 +100,7 @@ Pull requests always use `ubuntu-24.04`.
 | | Linux (`ubuntu-24.04`, `ubuntu-24.04-arm`) | macOS (`macos-15`, arm64) |
 |---|---|---|
 | Process tree | `/proc`, with the harness as subreaper | libproc (`benchmarks/darwin_process.py`): process group, parent links and identities seen before |
-| CPU | `wait4` rusage of the root and of adopted orphans | `wait4` rusage of the root, which includes every descendant reaped within the tree; CPU of an orphaned process is **not** counted |
+| CPU | `wait4` rusage of the root and of adopted orphans | `wait4` rusage of the root, which includes every descendant reaped within the tree, plus the last-sampled CPU of orphans (reparented to launchd or descended from one); a lower bound |
 | Memory | peak summed RSS and peak summed Pss (`smaps_rollup`) | peak summed RSS (`pti_resident_size`, as `ps -o rss=`); there is **no Pss**. Peak summed `phys_footprint` (`proc_pid_rusage`) is recorded beside it |
 | 4 workers | run (4 vCPUs) | recorded as skipped (3 CPUs) |
 
@@ -108,11 +108,13 @@ A macOS memory ratio counts a page shared by forks once per process, so it is no
 Pss ratio. The report also gives a macOS footprint ratio: `phys_footprint` is what Activity Monitor calls
 Memory. It charges a process its dirty and compressed anonymous memory, IOKit and non-volatile purgeable
 memory and its page tables, and not the clean file-backed pages it shares (node's own code, libraries). It is not Pss either, and it is a reference figure: the memory target is
-judged on summed RSS. How much the missing orphan CPU can matter is recorded: Linux runs store
-`cpu_orphaned_seconds` (CPU that reached the harness only because it adopted an orphan) and macOS runs
-`orphaned_process_count` (tree processes seen reparented to launchd). A detached process that starts and
-loses its parent between two samples is not seen on macOS at all. `harness_cpu_seconds` records what the
-sampler itself used next to the measured run.
+judged on summed RSS. Orphan CPU is recorded in `cpu_orphaned_seconds`: on Linux it is what `wait4`
+returned for orphans the harness adopted, and on macOS it is the last-sampled cumulative CPU of processes
+seen reparented to launchd and of their descendants. The macOS figure is a lower bound: CPU used after the
+last sample, and CPU of a process never sampled, is missed. macOS also records `orphaned_process_count`
+(tree processes seen reparented to launchd). A detached process that starts and loses its parent between
+two samples is not seen on macOS at all. `harness_cpu_seconds` records what the sampler itself used next
+to the measured run.
 
 ## Results table
 

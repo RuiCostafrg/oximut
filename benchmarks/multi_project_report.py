@@ -296,8 +296,9 @@ def render_markdown(summaries):
                 'process, so these memory ratios must not be compared with Linux Pss ratios. The footprint ratio '
                 '(summed phys_footprint, which leaves out shared clean file-backed pages) is an additional '
                 'figure, not the memory target. CPU is the `wait4` '
-                'rusage of the root process and the descendants reaped within its tree; CPU of orphaned processes '
-                'is not counted.', '']
+                'rusage of the root process and the descendants reaped within its tree, plus the last-sampled CPU '
+                'of processes reparented to launchd or descended from one: a lower bound, since use after the last '
+                'sample and processes never sampled are missed.', '']
     for kind in KIND_ORDER:
         group = [summary for summary in summaries if summary['kind'] == kind]
         if group:
