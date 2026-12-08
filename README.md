@@ -69,8 +69,8 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
   0.51x. colord-scale, with identical outcomes for all 206 mutants, runs in 0.29x (2 workers) and 0.24x (4 workers).
 - **Much less CPU work:** 0.18x–0.58x of Stryker's CPU time in all 35 measured cells (Stryker uses 1.7x–5.5x
   more CPU), meeting the 0.80x target everywhere.
-- **Less memory on Linux:** peak summed RSS meets the 0.80x target in 24 of 28 Linux cells, down to 0.14x
-  (es-toolkit-no-globalthis, 4 workers).
+- **Less memory:** peak summed RSS meets the 0.80x target in 30 of 35 cells: 6 of 7 on macOS (0.43x–0.72x)
+  and 24 of 28 on Linux, down to 0.14x (es-toolkit-no-globalthis, 4 workers). Only std-env misses.
 - **Not there yet:** std-env misses summed RSS everywhere (0.84x–1.07x) and wall on Linux x64 at 2 and 4
   workers (0.57x–0.64x); its Linux arm64 and macOS 2-worker wall intervals straddle 0.50x, as does tslog's
   on macOS. It has one test file, most of its mutants run at module load and need the whole suite, and
@@ -78,8 +78,9 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
   and Linux arm64 (0.77x).
 
 Since the [2026-12-06 campaign](benchmarks/results/2026-12-06-three-platforms/README.md), summed RSS cells
-meeting the target went from 11/14 to 12/14 on each Linux platform and from 2/7 to 6/7 on macOS; the wall and
-CPU verdicts are unchanged. colord-scale stayed inside every target: 0.285/0.244 wall, 0.256/0.211 CPU and
+meeting the target went from 11/14 to 12/14 on each Linux platform and from 2/7 to 6/7 on macOS; CPU is met in
+every cell as before, and the wall verdicts are unchanged except std-env at 2 workers on Linux x64, which went
+from inconclusive to a miss (0.569 [0.560, 0.615]). colord-scale stayed inside every target: 0.285/0.244 wall, 0.256/0.211 CPU and
 0.700/0.548 RSS at 2 and 4 workers (2026-12-06: 0.277/0.246, 0.251/0.214, 0.709/0.612).
 
 All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
