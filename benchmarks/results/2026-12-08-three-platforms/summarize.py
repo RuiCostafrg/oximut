@@ -7,8 +7,10 @@
 A target is `met` when the whole 95% interval is at or below it, `missed` when the whole interval is
 above it, and `inconclusive` otherwise (the rule of benchmarks/targets.py).
 """
+import html
 import json
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -64,6 +66,12 @@ def shown(summary, metric, interval=True):
     return f'**{text}**' if state == 'missed' else f'{text} ?' if state == 'inconclusive' else text
 
 
+def plain(text):
+    """Artifact text as one inert table line: no line breaks, Markdown or HTML markup."""
+    text = ' '.join(str(text).split())
+    return html.escape(re.sub(r'([\\`*_\[\]#!~])', r'\\\1', text), quote=False)
+
+
 def load(platform):
     path = HERE / platform / 'summary.json'
     return json.loads(path.read_text()) if path.exists() else []
@@ -80,7 +88,7 @@ def evidence_table(platform):
     rows = []
     for s in load(platform):
         if s['status'] != 'ok':
-            note = s['status'] + (f": {s['error']}" if s.get('error') else '')
+            note = plain(s['status'] + (f": {s['error']}" if s.get('error') else ''))
             rows.append([s['project'], str(s['workers']), note, *[''] * (len(header) - 4),
                          s.get('cpu_model') or ''])
             continue
@@ -106,7 +114,7 @@ def short_table(platform):
         if cell is None:
             return 'not run'
         if cell['status'] != 'ok':
-            return cell['status']
+            return plain(cell['status'])
         return shown(cell, metric, interval=False)
 
     rows = [[project, *[value(project, w, m) for m in metrics for w in workers]]
@@ -125,11 +133,13 @@ def verdicts(platform):
     for metric in ['wall', 'cpu', *memory_metrics(platform)]:
         if TARGETS[metric] is None:
             continue
-        groups = {'met': [], 'missed': [], 'inconclusive': []}
+        groups = {'met': [], 'missed': [], 'inconclusive': [], 'no ratio': []}
         for s in measured:
-            groups[verdict(s['ratios'][metric], TARGETS[metric])].append(f"{s['project']} {s['workers']}w")
+            ratio = s['ratios'].get(metric)
+            state = 'no ratio' if ratio is None else verdict(ratio, TARGETS[metric])
+            groups[state].append(f"{s['project']} {s['workers']}w")
         text = f"{NAMES[metric]} <= {TARGETS[metric]:.2f}x: met in {len(groups['met'])} of {count}"
-        text += ''.join(f"; {state}: {', '.join(groups[state])}" for state in ('missed', 'inconclusive')
+        text += ''.join(f"; {state}: {', '.join(groups[state])}" for state in ('missed', 'inconclusive', 'no ratio')
                         if groups[state])
         lines.append(f'- {text}{suffix}.')
     return '\n'.join(lines)

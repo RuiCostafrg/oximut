@@ -5,8 +5,8 @@
 
 One dot plot per metric: a row per project at 2 workers (the only worker count every platform
 ran), one dot per platform at the median Oximut / Stryker ratio, a whisker for its 95% interval
-and a dashed line at the target. Lower is better. Pure standard library, so the SVGs can be
-regenerated anywhere and diffed.
+and a dashed line at the target. Lower is better. Pure standard library; the targets come from
+benchmarks/targets.py, which imports the POSIX benchmark harness, so regenerate on Linux or macOS.
 """
 import json
 from pathlib import Path
@@ -51,6 +51,8 @@ def load():
         for cell in json.loads(path.read_text()):
             if cell.get('workers') != WORKERS:
                 continue
+            if (key, cell['project']) in data:
+                raise SystemExit(f'duplicate {WORKERS}-worker cell in {path}: {cell["project"]!a}')
             if cell.get('status') != 'ok':
                 skipped.append((key, cell['project'], cell.get('status')))
                 data[(key, cell['project'])] = None  # a cell exists, but it has no ratios
@@ -113,10 +115,9 @@ def chart(metric, theme, data):
             ratios = data.get((key, project)) or {}
             y = cy + offsets[i]
             if metric not in ratios:
-                if present:  # a cell was run but did not finish ok
-                    out.append(f'<text x="{LEFT + 6}" y="{y + 4:.1f}" font-size="10" fill="{t["series"][i]}">not measured</text>')
-                else:
-                    out.append(f'<text x="{LEFT + 6}" y="{y + 4:.1f}" font-size="10" fill="{t["ink2"]}">{esc(name)}: not measured</text>')
+                failed = present and data[(key, project)] is None  # run, but did not finish ok
+                colour = t['series'][i] if failed else t['ink2']
+                out.append(f'<text x="{LEFT + 6}" y="{y + 4:.1f}" font-size="10" fill="{colour}">{esc(name)}: not measured</text>')
                 continue
             v = ratios[metric]
             lo, hi, med = v['low'], v['high'], v['median']
@@ -131,7 +132,7 @@ def main():
     data, skipped = load()
     if skipped:
         print('warning: not plotting non-ok 2-worker cells: '
-              + ', '.join(f'{key} {project} ({status})' for key, project, status in skipped), file=sys.stderr)
+              + ', '.join(f'{key} {project!a} ({status!a})' for key, project, status in skipped), file=sys.stderr)
     OUT.mkdir(exist_ok=True)
     for metric in METRICS:
         for theme in THEMES:

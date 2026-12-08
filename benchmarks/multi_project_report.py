@@ -128,6 +128,10 @@ def summarize_cell(cell):
         if run.get('wall_seconds') and (run.get('phase_wall_ms') or {}).get('mutationExecution') is not None)
     summary['oximut']['diagnostics'] = oximut[0].get('diagnostics')
     summary['stryker']['log'] = stryker[0].get('log')
+    summary['stryker']['mutation_phase_share'] = median(
+        (run.get('log') or {})['mutation_phase_seconds'] / run['wall_seconds']
+        for run in stryker
+        if run.get('wall_seconds') and (run.get('log') or {}).get('mutation_phase_seconds') is not None)
     plain_failures = [run for run in cell['runs'] if run['tool'] == 'vitest' and not run['valid']]
     summary['vitest'] = {'wall_seconds': median(run['wall_seconds'] for run in vitest),
                          'tests': vitest[0].get('tests') if vitest else None}
@@ -237,8 +241,8 @@ def diagnostics_rows(summaries):
             str(oximut['counts'].get('timeout', 0)),
             f"{wall_ms / oximut['mutants']:.0f}", f"{1000 * stryker['wall_seconds'] / stryker['mutants']:.0f}",
             seconds(stryker_log.get('initial_run_seconds')),
-            f"{100 * stryker_log['mutation_phase_seconds'] / summary['stryker']['wall_seconds']:.0f}%"
-            if stryker_log.get('mutation_phase_seconds') is not None else 'n/a',
+            f"{100 * stryker['mutation_phase_share']:.0f}%"
+            if stryker.get('mutation_phase_share') is not None else 'n/a',
         ])
     return rows
 

@@ -34,9 +34,9 @@ Platform: Linux x86_64.
 
 | Project | Workers | Vitest suite s | Oximut mutation-phase share of wall | Oximut mutants on the whole suite | Oximut timeouts | Oximut ms/mutant (wall) | Stryker ms/mutant (wall) | Stryker initial run s | Stryker mutation-phase share of wall |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| hookable | 2 | 0.8 | 86% | 8 | 1 | 25 | 100 | 0.0 | 98% |
+| hookable | 2 | 0.8 | 86% | 8 | 1 | 25 | 100 | 0.0 | 95% |
 | hookable | 4 | 0.5 | 82% | 8 | 1 | 12 | 57 | 0.0 | 94% |
-| pathe | 2 | 0.6 | 93% | 30 | 4 | 28 | 90 | 0.0 | 99% |
+| pathe | 2 | 0.6 | 93% | 30 | 4 | 28 | 90 | 0.0 | 98% |
 | pathe | 4 | 0.6 | 92% | 30 | 4 | 23 | 79 | 0.0 | 96% |
 | std-env | 2 | 0.6 | 87% | 82 | 0 | 69 | 120 | 0.0 | 91% |
 | std-env | 4 | 0.6 | 86% | 82 | 0 | 73 | 112 | 0.0 | 89% |
@@ -44,10 +44,10 @@ Platform: Linux x86_64.
 | tslog | 4 | 1.2 | 94% | 0 | 19 | 36 | 93 | 1.0 | 76% |
 | ufo | 2 | 1.9 | 87% | 0 | 0 | 29 | 96 | 1.0 | 89% |
 | ufo | 4 | 2.3 | 87% | 0 | 0 | 29 | 103 | 2.0 | 82% |
-| es-toolkit | 2 | 37.7 | 78% | 7 | 132 | 88 | 336 | 40.0 | 100% |
+| es-toolkit | 2 | 37.7 | 78% | 7 | 132 | 88 | 336 | 40.0 | 97% |
 | es-toolkit | 4 | 30.2 | 79% | 7 | 132 | 58 | 190 | 30.0 | 96% |
-| es-toolkit-no-globalthis | 2 | 26.1 | 77% | 0 | 132 | 56 | 229 | 27.0 | 93% |
-| es-toolkit-no-globalthis | 4 | 38.2 | 78% | 0 | 132 | 69 | 236 | 40.0 | 96% |
+| es-toolkit-no-globalthis | 2 | 26.1 | 77% | 0 | 132 | 56 | 229 | 27.0 | 99% |
+| es-toolkit-no-globalthis | 4 | 38.2 | 78% | 0 | 132 | 69 | 236 | 40.0 | 98% |
 
 ### Mutant overlap and agreement
 

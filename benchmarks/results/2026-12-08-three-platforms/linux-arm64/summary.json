@@ -138,6 +138,7 @@
     "mutation_phase_seconds": 24
    },
    "mutants": 336,
+   "mutation_phase_share": 0.9554125759687312,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "bb534c65bf48e47fd262fec695aa3f3d7bfca5d1bb0e2541dfc161034aa02489",
@@ -295,6 +296,7 @@
     "mutation_phase_seconds": 18
    },
    "mutants": 336,
+   "mutation_phase_share": 0.9344079219831218,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "bb534c65bf48e47fd262fec695aa3f3d7bfca5d1bb0e2541dfc161034aa02489",
@@ -461,6 +463,7 @@
     "mutation_phase_seconds": 46
    },
    "mutants": 484,
+   "mutation_phase_share": 0.9737934275298233,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "a5521d7d299716c6a5c7341379336b4b0b6860bc38648e4baa250157f98b5664",
@@ -627,6 +630,7 @@
     "mutation_phase_seconds": 23
    },
    "mutants": 484,
+   "mutation_phase_share": 0.9821808311591539,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "a5521d7d299716c6a5c7341379336b4b0b6860bc38648e4baa250157f98b5664",
@@ -875,6 +879,7 @@
     "mutation_phase_seconds": 5
    },
    "mutants": 100,
+   "mutation_phase_share": 0.7614079653969434,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "92fdf93bf83685d228b7d47560d737701287fd078e6edb8ff1f92905dc7eb419",
@@ -1123,6 +1128,7 @@
     "mutation_phase_seconds": 6
    },
    "mutants": 100,
+   "mutation_phase_share": 0.8218089660384892,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "92fdf93bf83685d228b7d47560d737701287fd078e6edb8ff1f92905dc7eb419",
@@ -1277,6 +1283,7 @@
     "mutation_phase_seconds": 60
    },
    "mutants": 846,
+   "mutation_phase_share": 0.5913037555776164,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "5569a41abf35dd40f8bff1c1ef15cacaa6ac0a4f17bff336d43891aaf0fde4af",
@@ -1431,6 +1438,7 @@
     "mutation_phase_seconds": 60
    },
    "mutants": 846,
+   "mutation_phase_share": 0.7554773434490445,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "5569a41abf35dd40f8bff1c1ef15cacaa6ac0a4f17bff336d43891aaf0fde4af",
@@ -1583,6 +1591,7 @@
     "mutation_phase_seconds": 60
    },
    "mutants": 706,
+   "mutation_phase_share": 0.919719751202539,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "89a5d51eff0f64aac87c66f3534b371a386ffff49715f29aea342ec6800166b3",
@@ -1735,6 +1744,7 @@
     "mutation_phase_seconds": 45
    },
    "mutants": 706,
+   "mutation_phase_share": 0.9758448125395947,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "89a5d51eff0f64aac87c66f3534b371a386ffff49715f29aea342ec6800166b3",
@@ -1909,6 +1919,7 @@
     "mutation_phase_seconds": 660
    },
    "mutants": 4287,
+   "mutation_phase_share": 0.9781516730131203,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "2171442f5a06fccbb33fd9380470246e8d7bdc07bad696723fb7f0e83e4ec238",
@@ -2108,6 +2119,7 @@
     "mutation_phase_seconds": 720
    },
    "mutants": 4287,
+   "mutation_phase_share": 0.9342949722597963,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "ea59b083c40bb077d0e5db754f9ece740ba2d8a71f4d94cf900eff20c1bf52f5",
@@ -2275,6 +2287,7 @@
     "mutation_phase_seconds": 720
    },
    "mutants": 4250,
+   "mutation_phase_share": 0.9264546863506787,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "a3aa3a8d47eab9a5af2a2e8c43882a8d2b49030e272895651f34375c19e0c072",
@@ -2466,6 +2479,7 @@
     "mutation_phase_seconds": 480
    },
    "mutants": 4250,
+   "mutation_phase_share": 0.9671894510575582,
    "orphaned_cpu_share": 0.0,
    "orphaned_processes": null,
    "outcome_sha256": "34da2e72e30bfc5290c61e867eb6500ac82c262211917ea172d7f88b5b478efa",
