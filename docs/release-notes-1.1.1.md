@@ -20,8 +20,8 @@ for prerequisites and limits.
   exits with an error that names the missing package.
 - **Vitest 5.1.2 is required.** The adapter accepts exactly one Vitest version,
   so upgrade `vitest` and `@vitest/coverage-v8` together to 5.1.2.
-- **A rolling lane now has a hit limit.** A mutant that takes its mutated branch
-  more than `max(100 x baseline evaluations, 100000)` times exits at once and is
+- **A rolling lane now has a hit limit.** A mutant lexically inside a loop
+  (`for`, `while`, `do while` and similar) that takes its mutated branch more than `max(100 x baseline evaluations, 100000)` times exits at once and is
   reported as a `timeout` with `Hit limit reached`, as StrykerJS does with its
   hit limit. Before, an infinite-loop mutant held its lane for the 1 s CPU
   budget or the wall-clock deadline. The outcome class is unchanged.
@@ -32,9 +32,11 @@ for prerequisites and limits.
   final outcome maps were equal; the full-suite fallbacks are unchanged.
 - **macOS lane forks and zygote exits have opt-outs.** On macOS arm64 a lane
   fork leaves V8's JIT code range out of the child and rebuilds it at the same
-  address; `OXIMUT_JIT_FORK=0` turns it off. A zygote worker now exits at its
-  result instead of running the stop handshake; `OXIMUT_ZYGOTE_FAST_EXIT=off`
-  restores the stock stop. Linux behavior is unchanged.
+  address; `OXIMUT_JIT_FORK=0` turns it off, and Linux forks are unchanged. On
+  every platform, a zygote worker on the one-controller-per-worker path (the
+  mutants that need the whole suite) now exits at its result instead of running
+  the stop handshake; `OXIMUT_ZYGOTE_FAST_EXIT=off` restores the stock stop
+  there. Shared rolling-lane workers already exited at their result.
 
 ## Changes since 1.1.0
 
@@ -58,8 +60,10 @@ for prerequisites and limits.
   The macOS arm64 lane fork now leaves that range out of the child and rebuilds
   it at the same address from the pages in use (20 to 46 per fork), falling back
   to a plain fork. The CLI returns freed memory to the system, macOS keeps no
-  idle precollect templates (Linux keeps two), and benchmarks report macOS
-  `phys_footprint` beside summed RSS. Paired on one runner, the JIT fork alone
+  idle precollect templates (Linux kept two until #147 reduced it to one), and
+  benchmarks report macOS `phys_footprint` (dirty and compressed anonymous memory,
+  without shared clean file-backed pages) beside summed RSS as a reference
+  figure; the memory target stays summed RSS. Paired on one runner, the JIT fork alone
   was 0.937 wall, 0.935 CPU and 0.757 system CPU of the plain fork; the whole
   change set was 0.996 wall and 0.979 CPU of `main` plus #142, with peak summed
   RSS at 0.78x to 0.89x. As a whole, it buys memory and system CPU, not
