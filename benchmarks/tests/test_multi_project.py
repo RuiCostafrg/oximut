@@ -548,6 +548,21 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(row[3], '10%')       # 500 ms of mutation phase in a 5 s run
         self.assertEqual(row[6:8], ['500', '1000'])
 
+    def test_the_mutation_phase_share_is_the_per_round_median_not_round_one_over_the_median_wall(self):
+        # Round 1 is the long round: 5000 ms of a 10 s run is 50%, over three times the 1 s median wall.
+        runs = [run('oximut', 1, 10., phase_wall_ms={'mutationExecution': 5000}),
+                run('oximut', 2, 1., phase_wall_ms={'mutationExecution': 500}),
+                run('oximut', 3, 1., phase_wall_ms={'mutationExecution': 500}),
+                run('stryker', 1, 10.), run('stryker', 2, 1.), run('stryker', 3, 1.)]
+        summary = report.summarize_cell(cell(runs))
+        self.assertAlmostEqual(summary['oximut']['mutation_phase_share'], .5)
+        self.assertEqual(report.diagnostics_rows([summary])[0][3], '50%')
+
+    def test_the_mutation_phase_share_is_none_without_a_timed_round(self):
+        summary = report.summarize_cell(cell([run('oximut', 1, 4., phase_wall_ms=None), run('stryker', 1, 8.)]))
+        self.assertIsNone(summary['oximut']['mutation_phase_share'])
+        self.assertEqual(report.diagnostics_rows([summary])[0][3], 'n/a')
+
     def test_whole_suite_reads_zero_when_selection_modes_exists_without_a_full_key(self):
         missing = report.summarize_cell(cell(paired_runs(
             [5.] * 3, [10.] * 3, oximut={'selection_modes': {'files': 10}})))

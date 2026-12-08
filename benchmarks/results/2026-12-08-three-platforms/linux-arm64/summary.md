@@ -35,18 +35,18 @@ Platform: Linux aarch64.
 | Project | Workers | Vitest suite s | Oximut mutation-phase share of wall | Oximut mutants on the whole suite | Oximut timeouts | Oximut ms/mutant (wall) | Stryker ms/mutant (wall) | Stryker initial run s | Stryker mutation-phase share of wall |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | hookable | 2 | 0.6 | 86% | 8 | 1 | 19 | 75 | 0.0 | 96% |
-| hookable | 4 | 0.7 | 80% | 8 | 1 | 15 | 59 | 0.0 | 91% |
-| pathe | 2 | 0.7 | 89% | 30 | 4 | 38 | 99 | 0.0 | 96% |
-| pathe | 4 | 0.4 | 90% | 30 | 4 | 16 | 48 | 0.0 | 98% |
-| std-env | 2 | 0.3 | 85% | 82 | 0 | 29 | 53 | 0.0 | 95% |
-| std-env | 4 | 0.5 | 80% | 82 | 0 | 40 | 73 | 0.0 | 82% |
-| tslog | 2 | 1.4 | 88% | 0 | 19 | 56 | 120 | 1.0 | 59% |
-| tslog | 4 | 1.5 | 101% | 0 | 19 | 42 | 94 | 1.0 | 76% |
-| ufo | 2 | 2.0 | 86% | 0 | 0 | 30 | 92 | 1.0 | 92% |
+| hookable | 4 | 0.7 | 82% | 8 | 1 | 15 | 59 | 0.0 | 91% |
+| pathe | 2 | 0.7 | 94% | 30 | 4 | 38 | 99 | 0.0 | 96% |
+| pathe | 4 | 0.4 | 91% | 30 | 4 | 16 | 48 | 0.0 | 98% |
+| std-env | 2 | 0.3 | 84% | 82 | 0 | 29 | 53 | 0.0 | 95% |
+| std-env | 4 | 0.5 | 82% | 82 | 0 | 40 | 73 | 0.0 | 82% |
+| tslog | 2 | 1.4 | 95% | 0 | 19 | 56 | 120 | 1.0 | 59% |
+| tslog | 4 | 1.5 | 94% | 0 | 19 | 42 | 94 | 1.0 | 76% |
+| ufo | 2 | 2.0 | 88% | 0 | 0 | 30 | 92 | 1.0 | 92% |
 | ufo | 4 | 2.0 | 86% | 0 | 0 | 20 | 70 | 2.0 | 92% |
 | es-toolkit | 2 | 19.7 | 80% | 7 | 132 | 46 | 170 | 21.0 | 90% |
-| es-toolkit | 4 | 32.4 | 77% | 7 | 132 | 54 | 180 | 36.0 | 93% |
-| es-toolkit-no-globalthis | 2 | 20.5 | 81% | 0 | 132 | 44 | 168 | 21.0 | 101% |
+| es-toolkit | 4 | 32.4 | 80% | 7 | 132 | 54 | 180 | 36.0 | 93% |
+| es-toolkit-no-globalthis | 2 | 20.5 | 79% | 0 | 132 | 44 | 168 | 21.0 | 101% |
 | es-toolkit-no-globalthis | 4 | 20.6 | 79% | 0 | 132 | 31 | 117 | 22.0 | 97% |
 
 ### Mutant overlap and agreement
