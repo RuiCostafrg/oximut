@@ -106,7 +106,9 @@ macOS has no Pss: its memory figure is summed RSS.
 
 ## colord-scale (Linux x64 only)
 
-206 mutants. Both tools ran the identical mutant set with identical outcomes, and the correctness and
+206 mutants from 20 declared production mutation files (arithmetic families), with all 41 source files and
+all 102 upstream tests available; this is not the full colord mutation scope. Both tools ran the identical
+mutant set with identical outcomes, and the correctness and
 build-integrity gates passed; 5 measured rounds after 1 warmup. Memory is summed RSS (this harness has no
 Pss figure).
 
@@ -122,6 +124,9 @@ Pss figure).
 | Linux x64 | 12/14 → 12/14 | 14/14 → 14/14 | 11/14 → 12/14 |
 | Linux arm64 | 12/14 → 12/14 | 14/14 → 14/14 | 11/14 → 12/14 |
 | macOS arm64 | 5/7 → 5/7 | 7/7 → 7/7 | 2/7 → 6/7 |
+
+The cell counts hide three std-env wall verdicts that moved: Linux x64 2w from inconclusive to missed
+(0.569 [0.560, 0.615]), and Linux arm64 2w and 4w from missed to inconclusive.
 
 The two campaigns ran on different days and runners, so cell-to-cell differences carry runner variance;
 the per-change effects are the paired measurements in each PR.

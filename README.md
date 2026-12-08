@@ -64,7 +64,7 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
 
 - **Half of Stryker's wall time or less on 6 of 7 projects** (each tool runs its own, slightly different
   mutant set; see above): on Linux, hookable, ufo, pathe, tslog and both
-  es-toolkit scopes run in 0.21x–0.40x of Stryker's wall time at 2 and 4 workers (es-toolkit, 4,300 mutants:
+  es-toolkit scopes run in 0.21x–0.46x of Stryker's wall time at 2 and 4 workers (es-toolkit, 4,300 mutants:
   0.27x–0.32x). On macOS the same projects run in 0.27x–0.35x, except tslog at 0.49x, whose interval reaches
   0.51x. colord-scale, with identical outcomes for all 206 mutants, runs in 0.29x (2 workers) and 0.24x (4 workers).
 - **Much less CPU work:** 0.18x–0.58x of Stryker's CPU time in all 35 measured cells (Stryker uses 1.7x–5.5x
@@ -79,8 +79,9 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
 
 Since the [2026-12-06 campaign](benchmarks/results/2026-12-06-three-platforms/README.md), summed RSS cells
 meeting the target went from 11/14 to 12/14 on each Linux platform and from 2/7 to 6/7 on macOS; CPU is met in
-every cell as before, and the wall verdicts are unchanged except std-env at 2 workers on Linux x64, which went
-from inconclusive to a miss (0.569 [0.560, 0.615]). colord-scale stayed inside every target: 0.285/0.244 wall, 0.256/0.211 CPU and
+every cell as before, and the wall cell counts are unchanged. Three std-env wall verdicts moved within them: on Linux x64 at 2
+workers from inconclusive to a miss (0.569 [0.560, 0.615]), and on Linux arm64 at 2 and 4 workers from misses
+to inconclusive. colord-scale stayed inside every target: 0.285/0.244 wall, 0.256/0.211 CPU and
 0.700/0.548 RSS at 2 and 4 workers (2026-12-06: 0.277/0.246, 0.251/0.214, 0.709/0.612).
 
 All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
