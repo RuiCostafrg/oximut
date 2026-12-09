@@ -125,7 +125,11 @@ deliberately in its own commit with the reason.
 ### P1 — Instrument once: one validated instrumented baseline
 
 - Oxc emits a combined transform per switched file:
-  `((globalThis.__oximut_active__ ??= process.env.OXIMUT_ACTIVE_MUTANT ?? "") === "id" ? (replacement) : (globalThis.__oximut_m3_hit__?.("id"), (original)))`.
+  `((globalThis.__oximut_active__ ??= globalThis.process.env.OXIMUT_ACTIVE_MUTANT ?? "") === "id" ? (replacement) : (globalThis.__oximut_m3_hit__?.("id"), (original)))`.
+  The selector names `globalThis.process`, so a module's own `process` binding
+  (`import process from "node:process"`, a parameter) is still switched; a file
+  falls back to static mutants when it writes the identifier `process`, replaces
+  or deletes `globalThis.process` or a `process.env`, or has a `with` scope.
   Files where switching falls back (static mutants) keep probe-only coverage
   code. Files that cannot carry probes (a shadowed or reassigned `globalThis`, a
   `with` scope) keep switch-only code; only that file's mutants run the full suite
