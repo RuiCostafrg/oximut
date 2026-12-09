@@ -56,10 +56,11 @@ Review the [release checklist](maintenance.md) against the final revision.
    verifies each tarball's release attestation and manifest (the main
    package must pin exactly the three runtime packages at this version), and
    stages the platform packages first and the main package last. A package
-   already published with identical integrity is skipped. The maintainer
-   account uses device 2FA and npm routes publishes through staging, so the
-   maintainer approves each staged package on npmjs.com, the three runtime
-   packages before the main package. npm provenance identifies the tag and
+   already published with identical integrity is skipped. The workflow signs
+   in to npm through npm trusted publishing (GitHub OIDC, no token) and can
+   only stage; the maintainer approves each staged package on npmjs.com, the
+   three runtime packages before the main package. See
+   [trusted publishers](npm-packaging.md#trusted-publishers). npm provenance identifies the tag and
    commit used for the staging run. The first release that uses these names
    needs a one-time manual first publish of each new runtime package; see
    [npm packaging](npm-packaging.md#first-publish-of-the-platform-packages).
