@@ -123,11 +123,14 @@ settings, Trusted publishing, GitHub Actions) for user `RuiCostafrg`,
 repository `oximut`, workflow file `npm-publish.yml` and environment `release`.
 `npm stage publish` is always allowed for a trusted publisher; leave "Allow npm
 publish" and "Allow npm dist-tag" off so every version still needs the
-maintainer's approval. From the CLI (npm 12), signed in as the maintainer:
+maintainer's approval. From the CLI (npm 12), signed in as the maintainer,
+add the entry to all four packages:
 
 ```sh
-npm trust github @lotinha/oximut --repo RuiCostafrg/oximut \
-  --file npm-publish.yml --env release --allow-stage-publish
+for package in oximut oximut-linux-x64 oximut-linux-arm64 oximut-darwin-arm64; do
+  npm trust github "@lotinha/$package" --repo RuiCostafrg/oximut \
+    --file npm-publish.yml --env release --allow-stage-publish
+done
 ```
 
 A new package needs the same entry before the workflow can stage it. Without
