@@ -95,9 +95,10 @@ verifies each attestation and manifest (the main package must pin exactly the
 three runtime packages at this version), and runs `npm stage publish` for the
 platform packages first and the main package last. A package whose version is
 already published with the same integrity is skipped; one published with
-different bytes fails the run. The maintainer account uses device 2FA and npm
-routes publishes through staging, so the maintainer approves each staged
-package on npmjs.com, the platform packages before `@lotinha/oximut`.
+different bytes fails the run. The workflow has no npm token: it signs in to
+npm through GitHub's OIDC identity (npm trusted publishing), so it can only
+stage, never publish directly. The maintainer then approves each staged package
+on npmjs.com with 2FA, the platform packages before `@lotinha/oximut`.
 
 ### First publish of the platform packages
 
@@ -115,8 +116,23 @@ anything else can be automated:
    all four.
 3. Only then open each package's settings on npmjs.com.
 
-To replace the manual approval path with npm trusted publishing (OIDC), open the
-settings of each of the four packages on npmjs.com, add a trusted publisher for
-the GitHub repository `RuiCostafrg/oximut` with workflow file `npm-publish.yml`
-(and the `release` environment), then adjust the workflow to publish with the
-trusted identity. Nothing in this repository enables it.
+### Trusted publishers
+
+Each of the four packages has a trusted publisher on npmjs.com (package
+settings, Trusted publishing, GitHub Actions) for user `RuiCostafrg`,
+repository `oximut`, workflow file `npm-publish.yml` and environment `release`.
+`npm stage publish` is always allowed for a trusted publisher; leave "Allow npm
+publish" and "Allow npm dist-tag" off so every version still needs the
+maintainer's approval. From the CLI (npm 12), signed in as the maintainer,
+add the entry to all four packages:
+
+```sh
+for package in oximut oximut-linux-x64 oximut-linux-arm64 oximut-darwin-arm64; do
+  npm trust github "@lotinha/$package" --repo RuiCostafrg/oximut \
+    --file npm-publish.yml --env release --allow-stage-publish
+done
+```
+
+A new package needs the same entry before the workflow can stage it. Without
+one, the run fails to authenticate and stages nothing for that package.
+Version 1.1.1 was the first release staged this way.

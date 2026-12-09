@@ -9,11 +9,10 @@ name: Npm publication
 # the four attested release tarballs and stages them, platform packages first
 # and the main package last.
 #
-# The maintainer account uses device 2FA and npm routes publishes through
-# staging, so this workflow only stages the packages; the maintainer then
-# approves each on npmjs.com (platform packages before the main package). npm
-# trusted publishing (OIDC) can replace that manual login once it is configured
-# for each package in its settings; see docs/npm-packaging.md.
+# It has no npm token: npm trusted publishing (GitHub OIDC, configured on each
+# package for this workflow and the `release` environment) lets it stage only.
+# The maintainer then approves each staged package on npmjs.com with 2FA
+# (platform packages before the main package); see docs/npm-packaging.md.
 on:
   workflow_dispatch:
     inputs:

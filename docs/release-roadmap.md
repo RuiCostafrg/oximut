@@ -23,22 +23,21 @@ prerequisites and limits.
   It also adds the regex mutator family, lowers controller memory, and gives
   macOS a four-second controller close budget. See the
   [1.1.0 release notes](release-notes-1.1.0.md).
+- **1.1.1** — lower macOS memory, Vitest 5.1.2 and other fixes; see the
+  [1.1.1 release notes](release-notes-1.1.1.md). It is the first release staged
+  on npm through trusted publishing (GitHub OIDC, no token); the maintainer
+  still approves each staged package with 2FA.
 
 ## Next
 
 - **Verify process cleanup on macOS.** The M5 reaping assertion checks
   `/proc/<pid>`, so it does not exercise macOS cleanup. Add a macOS-equivalent
   check and record its result on the supported macOS release.
-- **Keep Vitest current.** `main` now pins Vitest 5.1.2; outcome parity matched
-  the 5.1.1 results on every corpus project. It ships in the next release.
+- **Keep Vitest current.** 1.1.1 requires Vitest 5.1.2; check each new Vitest
+  release against the outcome parity corpus before moving the pin.
 - **Investigate the macOS adapter hang.** A macOS adapter hang has not been
   reproduced. The adapter test run now has an explicit per-test timeout so a
   hanging test fails by name; find and fix the underlying cause.
-- **Publish npm packages with trusted publishing.** Configure npm trusted
-  publishing (OIDC) with provenance for `@lotinha/oximut` and the three
-  platform packages, and change the workflow to publish with the trusted
-  identity. Today the workflow stages packages and a maintainer approves them
-  after a manual login; the change applies from 1.1.1 on.
 
 ## Not planned unless requested
 
