@@ -1356,7 +1356,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     }
     diagnostics.push(match options.execution {
         Execution::Fresh => "execution=fresh; isolation=fresh-controller-and-test-process".into(),
-        Execution::Persistent => format!("execution=persistent; isolation={}; controller reuse only; baseline={}{}{}{}", if options.original_baseline { "original-and-instrumented" } else { "instrumented-first" }, if options.isolation == Isolation::FreshThread { "fresh-test-threads" } else { "fresh-test-forks" }, match (options.zygote, &options.zygote_off_reason) { (true, _) => "; zygote=on".to_string(), (false, Some(reason)) => format!("; zygote=off ({reason})"), (false, None) => "; zygote=off".to_string() }, if options.zygote_precollect { "; zygote-precollect=on" } else { "" }, if options.rolling_lanes { "; rolling-lanes=on" } else { "" }),
+        Execution::Persistent => format!("execution=persistent; isolation={}; controller reuse only; baseline={}{}{}{}", if options.isolation == Isolation::FreshThread { "fresh-test-threads" } else { "fresh-test-forks" }, if options.original_baseline { "original-and-instrumented" } else { "instrumented-first" }, match (options.zygote, &options.zygote_off_reason) { (true, _) => "; zygote=on".to_string(), (false, Some(reason)) => format!("; zygote=off ({reason})"), (false, None) => "; zygote=off".to_string() }, if options.zygote_precollect { "; zygote-precollect=on" } else { "" }, if options.rolling_lanes { "; rolling-lanes=on" } else { "" }),
     });
     diagnostics.push(format!(
         "workers={} ({})",
