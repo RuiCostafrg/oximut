@@ -26,7 +26,7 @@ use std::{
 
 /// The reason an adapter gives for dropping coverage that does not fit a response.
 const COVERAGE_TOO_LARGE: &str = "coverage-payload-too-large";
-const HELP: &str = "Usage: oximut [--root DIR] [--config FILE] --source FILE [--source FILE ...]\n  --version           Print the Cargo package version\n  --report FILE       JSON report (- for stdout)\n  --timeout-ms N      Fixed deadline in ms for every job (baselines and mutants); by default mutant deadlines are derived from the baseline: the time of the test files the mutant runs * --timeout-factor + --timeout-constant-ms\n  --baseline-timeout-ms N Deadline of each baseline run (default 600000 ms; --timeout-ms when that is given)\n  --timeout-factor F  Multiplier of the baseline time of a mutant's tests in its derived deadline (default 1.5)\n  --timeout-constant-ms N Added to every derived mutant deadline for worker start-up and collection (default 10000 ms; 5000 ms for a mutant that runs as a rolling lane of the shared controller, whose clock starts when its worker runs; such a mutant is also stopped once its worker has used its tests' time * --timeout-factor + 1000 ms of CPU, unless this flag or --timeout-ms is given)\n  --workers N|auto    Maximum simultaneous mutation jobs / persistent baseline files, 1..1024 (default auto: the CPUs this process may use, per the affinity mask and any cgroup quota, minus one above four, as StrykerJS does; held to what the memory budget carries at about 512 MiB a worker; memory admission can still lower it at run time). The resolved count is in the modes line and the report diagnostics\n  --memory-budget-mib N Aggregate sampled RSS budget in MiB (1 MiB = 1048576 bytes); default host/container limit\n  --memory-reserve-mib N Reserved admission headroom in MiB (default 64)\n  --execution MODE   persistent (default: one reused controller; every mutant still runs in a fresh process) or fresh (a new controller per mutant, the reference for CI)\n  --isolation MODE   fresh-process (default) or fresh-thread (requires persistent)\n  --zygote            Fork Vitest mutant workers from one warm Node process; on by default for persistent runs on Linux with fresh-process isolation and the reference persistent adapter (explicit --zygote errors if those do not hold)\n  --zygote-precollect Fork a mutant's worker from a warm process that already collected its one test file; mutants evaluated at module load keep the ordinary zygote path. On by default when the zygote, test selection and the shared controller are active; explicit --zygote-precollect errors without the zygote or test selection\n  --rolling-lanes     Keep every lane slot busy and start the next mutant as soon as a lane's worker has exited, instead of waiting for the slowest lane of a batch. On by default with the shared controller; explicit --rolling-lanes errors without it\n  --no-zygote         Opt out of the zygote and use normal workers\n  --no-zygote-precollect Opt out of precollected templates\n  --no-rolling-lanes  Opt out of rolling lanes and run lanes in barrier batches\n  --no-shared-controller Use one Vitest controller per worker instead of the default shared controller\n  --test-selection    Collect baseline hits and select the tests that cover each mutant (default)\n  --test-selection-granularity MODE test (default: run only the covering tests of each hit file, as StrykerJS perTest does) or file (run every test of each hit file, the conservative reference)\n  --no-test-selection Run the whole suite for every mutant\n  --mutators FAMILIES Repeatable comma-separated union: arithmetic,array-declaration,arrow-function,assignment-operator,block-statement,boolean-literal,comparison-boundary,conditional-expression,equality-operator,logical-operator,method-expression,object-literal,optional-chaining,regex,string-literal,unary-operator,update-operator (default: all)\n  --order-seed N     Deterministically shuffle mutant execution order\n  --adapter FILE      Node adapter entry point override (an m2-runner.mjs beside m2-worker.ts runs natively)\n  --cache             Cache instrumentation; outcomes require --cache-inputs-complete\n  --cache-policy MODE  auto (default) learns whether outcome caching saves work; always validates/reuses eligible outcomes\n  --cache-inputs-complete Assert all nondeterministic/external inputs are declared\n  --cache-input FILE  Additional input file/directory (repeatable)\n  --cache-env NAME    Additional environment input (repeatable; values stay private)\n  --no-cache, --force Bypass all cache reads and writes\n  --list              Generate mutants as JSON without executing tests\n  --baseline-only     Run original sources without mutants\nExit: 0 complete/no survivors; 1 survivors/no coverage; 2 incomplete/error.\nScore: (killed+timeout)/(killed+timeout+survived+no-coverage)*100, as StrykerJS; empty denominator => null. A timeout (the tests hang or run past the deadline) counts as detected and stays its own outcome; the cache never reuses it.\nInvalid/infrastructure-error/resource-exhausted/skipped are excluded and make a run incomplete.";
+const HELP: &str = "Usage: oximut [--root DIR] [--config FILE] --source FILE [--source FILE ...]\n  --version           Print the Cargo package version\n  --report FILE       JSON report (- for stdout)\n  --timeout-ms N      Fixed deadline in ms for every job (baselines and mutants); by default mutant deadlines are derived from the baseline: the time of the test files the mutant runs * --timeout-factor + --timeout-constant-ms\n  --baseline-timeout-ms N Deadline of each baseline run (default 600000 ms; --timeout-ms when that is given)\n  --timeout-factor F  Multiplier of the baseline time of a mutant's tests in its derived deadline (default 1.5)\n  --timeout-constant-ms N Added to every derived mutant deadline for worker start-up and collection (default 10000 ms; 5000 ms for a mutant that runs as a rolling lane of the shared controller, whose clock starts when its worker runs; such a mutant is also stopped once its worker has used its tests' time * --timeout-factor + 1000 ms of CPU, unless this flag or --timeout-ms is given)\n  --workers N|auto    Maximum simultaneous mutation jobs / persistent baseline files, 1..1024 (default auto: the CPUs this process may use, per the affinity mask and any cgroup quota, minus one above four, as StrykerJS does; held to what the memory budget carries at about 512 MiB a worker; memory admission can still lower it at run time). The resolved count is in the modes line and the report diagnostics\n  --memory-budget-mib N Aggregate sampled RSS budget in MiB (1 MiB = 1048576 bytes); default host/container limit\n  --memory-reserve-mib N Reserved admission headroom in MiB (default 64)\n  --execution MODE   persistent (default: one reused controller; every mutant still runs in a fresh process) or fresh (a new controller per mutant, the reference for CI)\n  --isolation MODE   fresh-process (default) or fresh-thread (requires persistent)\n  --zygote            Fork Vitest mutant workers from one warm Node process; on by default for persistent runs on Linux with fresh-process isolation and the reference persistent adapter (explicit --zygote errors if those do not hold)\n  --zygote-precollect Fork a mutant's worker from a warm process that already collected its one test file; mutants evaluated at module load keep the ordinary zygote path. On by default when the zygote, test selection and the shared controller are active; explicit --zygote-precollect errors without the zygote or test selection\n  --rolling-lanes     Keep every lane slot busy and start the next mutant as soon as a lane's worker has exited, instead of waiting for the slowest lane of a batch. On by default with the shared controller; explicit --rolling-lanes errors without it\n  --no-zygote         Opt out of the zygote and use normal workers\n  --no-zygote-precollect Opt out of precollected templates\n  --no-rolling-lanes  Opt out of rolling lanes and run lanes in barrier batches\n  --no-shared-controller Use one Vitest controller per worker instead of the default shared controller\n  --test-selection    Collect baseline hits and select the tests that cover each mutant (default)\n  --test-selection-granularity MODE test (default: run only the covering tests of each hit file, as StrykerJS perTest does) or file (run every test of each hit file, the conservative reference)\n  --no-test-selection Run the whole suite for every mutant\n  --mutators FAMILIES Repeatable comma-separated union: arithmetic,array-declaration,arrow-function,assignment-operator,block-statement,boolean-literal,comparison-boundary,conditional-expression,equality-operator,logical-operator,method-expression,object-literal,optional-chaining,regex,string-literal,unary-operator,update-operator (default: all)\n  --order-seed N     Deterministically shuffle mutant execution order\n  --adapter FILE      Node adapter entry point override (an m2-runner.mjs beside m2-worker.ts runs natively)\n  --cache             Cache instrumentation; outcomes require --cache-inputs-complete\n  --cache-policy MODE  auto (default) learns whether outcome caching saves work; always validates/reuses eligible outcomes\n  --cache-inputs-complete Assert all nondeterministic/external inputs are declared\n  --cache-input FILE  Additional input file/directory (repeatable)\n  --cache-env NAME    Additional environment input (repeatable; values stay private)\n  --no-cache, --force Bypass all cache reads and writes\n  --list              Generate mutants as JSON without executing tests\n  --baseline-only     Run original sources without mutants\n  --original-baseline Run the uninstrumented suite before the instrumented baseline (default: only when the instrumented baseline fails)\nExit: 0 complete/no survivors; 1 survivors/no coverage; 2 incomplete/error.\nScore: (killed+timeout)/(killed+timeout+survived+no-coverage)*100, as StrykerJS; empty denominator => null. A timeout (the tests hang or run past the deadline) counts as detected and stays its own outcome; the cache never reuses it.\nInvalid/infrastructure-error/resource-exhausted/skipped are excluded and make a run incomplete.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Execution {
@@ -60,6 +60,10 @@ struct Options {
     adapter: PathBuf,
     list: bool,
     baseline_only: bool,
+    /// `--original-baseline`: run the uninstrumented suite before the instrumented
+    /// baseline instead of only when the instrumented one fails.
+    #[serde(default)]
+    original_baseline: bool,
     execution: Execution,
     #[serde(default)]
     isolation: Isolation,
@@ -156,6 +160,7 @@ fn parse_options_on(
     let mut order_seed = None;
     let mut list = false;
     let mut baseline_only = false;
+    let mut original_baseline = false;
     let mut test_selection = modes::Choice::Auto;
     let mut granularity = None;
     let mut cache = false;
@@ -206,6 +211,7 @@ fn parse_options_on(
                 rolling_lanes.request("rolling-lanes", arg == "--rolling-lanes")?
             }
             "--baseline-only" => baseline_only = true,
+            "--original-baseline" => original_baseline = true,
             "--test-selection" | "--no-test-selection" => {
                 test_selection.request("test-selection", arg == "--test-selection")?
             }
@@ -490,6 +496,7 @@ fn parse_options_on(
         adapter,
         list,
         baseline_only,
+        original_baseline,
         execution: modes.execution,
         isolation,
         order_seed,
@@ -1349,7 +1356,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     }
     diagnostics.push(match options.execution {
         Execution::Fresh => "execution=fresh; isolation=fresh-controller-and-test-process".into(),
-        Execution::Persistent => format!("execution=persistent; isolation={}; controller reuse only; baseline=original-and-instrumented{}{}{}", if options.isolation == Isolation::FreshThread { "fresh-test-threads" } else { "fresh-test-forks" }, match (options.zygote, &options.zygote_off_reason) { (true, _) => "; zygote=on".to_string(), (false, Some(reason)) => format!("; zygote=off ({reason})"), (false, None) => "; zygote=off".to_string() }, if options.zygote_precollect { "; zygote-precollect=on" } else { "" }, if options.rolling_lanes { "; rolling-lanes=on" } else { "" }),
+        Execution::Persistent => format!("execution=persistent; isolation={}; controller reuse only; baseline={}{}{}{}{}", if options.original_baseline { "original-and-instrumented" } else { "instrumented-first" }, if options.isolation == Isolation::FreshThread { "fresh-test-threads" } else { "fresh-test-forks" }, match (options.zygote, &options.zygote_off_reason) { (true, _) => "; zygote=on".to_string(), (false, Some(reason)) => format!("; zygote=off ({reason})"), (false, None) => "; zygote=off".to_string() }, if options.zygote_precollect { "; zygote-precollect=on" } else { "" }, if options.rolling_lanes { "; rolling-lanes=on" } else { "" }),
     });
     diagnostics.push(format!(
         "workers={} ({})",
@@ -1433,20 +1440,38 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         preparation_started.elapsed().as_secs_f64() * 1000.0,
     );
     let baseline_started = Instant::now();
-    let mut baseline = scheduler.execute(&request);
+    // The instrumented baseline (inactive switching, probes) runs the same suite
+    // against the same code every mutant runs. It alone settles a passing project;
+    // the uninstrumented suite is run only to classify a failure, so a project that
+    // fails without instrumentation is still reported by the original baseline.
+    let instrumented_first = !options.original_baseline
+        && !options.baseline_only
+        && !mutants.is_empty()
+        && !groups.is_empty();
+    let mut baseline = if instrumented_first {
+        let mut pending = infrastructure(&request, "instrumented baseline did not run");
+        pending.outcome = TestOutcome::Passed;
+        pending.errors.clear();
+        pending
+    } else {
+        scheduler.execute(&request)
+    };
+    let mut original_pending = instrumented_first;
     // How often the instrumented baseline evaluated the mutants it evaluated very often;
     // `None` when that is unknown, so that no hit limit is derived.
     let mut hit_counts: Option<BTreeMap<String, u64>> = None;
     phase_wall_ms.insert(
         "originalBaseline",
-        baseline_started.elapsed().as_secs_f64() * 1000.0,
+        if instrumented_first { 0.0 } else { baseline_started.elapsed().as_secs_f64() * 1000.0 },
     );
     // What the baselines say about how long the suite, and each test file, takes:
     // mutant deadlines are derived from it.
     let mut suite_timings = deadlines::SuiteTimings::new(options.workers);
-    if baseline.outcome == TestOutcome::Passed {
+    if baseline.outcome == TestOutcome::Passed && !original_pending {
         suite_timings.observe(&baseline, baseline_started.elapsed().as_secs_f64() * 1000.0);
     }
+    let diagnostics_before = diagnostics.len();
+    let validation_runs_before = disabled_validation_runs.len();
     // Instrumented runs validate inactive switching for the exact module groups
     // mutant jobs serve and, with selection, collect per-test coverage from the
     // same code. Normally one group and one run; groups split only to keep each
@@ -1579,7 +1604,16 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         if collected.outcome == TestOutcome::Passed {
             suite_timings.observe(&collected, started.elapsed().as_secs_f64() * 1000.0);
         }
-        if collected.outcome == TestOutcome::Passed
+        if collected.outcome == TestOutcome::Passed && original_pending {
+            // The first passing instrumented run is the baseline's oracle: the
+            // tests, timings and errors of the suite that mutants will run.
+            baseline = Response {
+                coverage: None,
+                coverage_file: None,
+                ..collected.clone()
+            };
+            original_pending = false;
+        } else if collected.outcome == TestOutcome::Passed
             && (collected.tests.passed != baseline.tests.passed
                 || collected.tests.failed != baseline.tests.failed
                 || collected.tests.skipped != baseline.tests.skipped)
@@ -1668,6 +1702,33 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         request.collect_coverage = None;
         request.coverage_dir = None;
         request.resident = None;
+    }
+    if original_pending || (instrumented_first && baseline.outcome != TestOutcome::Passed) {
+        // Either no instrumented run was needed or it failed: the uninstrumented
+        // suite decides how the failure is reported. When it fails too, the run
+        // reports it alone, as when the original baseline runs first.
+        request.generation += 1;
+        request.job_id = "baseline".into();
+        request.kind = "baseline".into();
+        request.mutation = None;
+        request.resident = None;
+        request.collect_coverage = None;
+        request.coverage_dir = None;
+        let original_started = Instant::now();
+        let original = scheduler.execute(&request);
+        phase_wall_ms.insert(
+            "originalBaseline",
+            original_started.elapsed().as_secs_f64() * 1000.0,
+        );
+        if original.outcome != TestOutcome::Passed {
+            diagnostics.truncate(diagnostics_before);
+            disabled_validation_runs.truncate(validation_runs_before);
+            baseline = original;
+        } else if original_pending {
+            suite_timings.observe(&original, original_started.elapsed().as_secs_f64() * 1000.0);
+            baseline = original;
+        }
+        original_pending = false;
     }
     if collect && !coverage_fits && baseline.outcome == TestOutcome::Passed {
         // Coverage cannot be transported; every mutant runs its full suite.
