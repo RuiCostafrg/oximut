@@ -1759,7 +1759,6 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             suite_timings.observe(&original, original_started.elapsed().as_secs_f64() * 1000.0);
             baseline = original;
         }
-        original_pending = false;
     }
     if collect && !coverage_fits && baseline.outcome == TestOutcome::Passed {
         // Coverage cannot be transported; every mutant runs its full suite.
