@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { performance } from 'node:perf_hooks';
 import { isMainThread } from 'node:worker_threads';
 import { TestRunner } from 'vitest';
 
@@ -57,19 +58,64 @@ export default class LaneRunner extends TestRunner {
     mark('runner_created');
     this.onBeforeCollect = () => mark('collect_begin');
     this.onCollected = () => mark('collect_end');
-    this.onBeforeRunFiles = () => mark('execute_begin');
+    const counts = { passed: 0, failed: 0, filesStarted: 0, failedAfterMs: null, firstFile: null };
+    let begun = 0;
+    this.oximutCounts = counts;
+    this.onBeforeRunFiles = (files) => {
+      begun = performance.now();
+      const total = [];
+      for (const file of files ?? []) {
+        let n = 0;
+        const walk = (t) => {
+          if (t.type === 'test') n += t.mode === 'run' ? 1 : 0;
+          else for (const c of t.tasks ?? []) walk(c);
+        };
+        walk(file);
+        total.push(n);
+      }
+      trace.emit('worker', 'execute_begin', {
+        mutant: process.env.OXIMUT_ACTIVE_MUTANT,
+        warm: process.env.OXIMUT_ZYGOTE_WARM === '1',
+        templated: !!process.env.OXIMUT_ZYGOTE_TEMPLATE && process.env.OXIMUT_ZYGOTE_WARM !== '1',
+        fileCount: total.length,
+        testsPerFile: total,
+      });
+    };
+    const beforeSuite = this.onBeforeRunSuite?.bind(this);
+    this.onBeforeRunSuite = (suite) => {
+      if (suite.filepath) counts.filesStarted++;
+      return beforeSuite?.(suite);
+    };
     const after = this.onAfterRunFiles.bind(this);
     this.onAfterRunFiles = (...rest) => {
       try {
         return after(...rest);
       } finally {
         mark('execute_end');
+        trace.emit('worker', 'execute_stats', {
+          mutant: process.env.OXIMUT_ACTIVE_MUTANT,
+          passed: counts.passed,
+          filesStarted: counts.filesStarted,
+        });
       }
     };
   }
 
   onAfterRunTask(task) {
     super.onAfterRunTask(task);
-    if (task.result?.state === 'fail') this.cancel('test-failure');
+    if (task.result?.state === 'fail') {
+      if (trace && this.oximutCounts && this.oximutCounts.failedAfterMs === null) {
+        this.oximutCounts.failedAfterMs = performance.now();
+        trace.emit('worker', 'first_failure', {
+          mutant: process.env.OXIMUT_ACTIVE_MUTANT,
+          filesStarted: this.oximutCounts.filesStarted,
+          passedBefore: this.oximutCounts.passed,
+          testMs: task.result?.duration ?? null,
+          file: task.file?.filepath,
+          name: task.name,
+        });
+      }
+      this.cancel('test-failure');
+    } else if (task.result?.state === 'pass' && this.oximutCounts) this.oximutCounts.passed++;
   }
 }

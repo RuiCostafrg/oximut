@@ -489,11 +489,17 @@ def run_cell(args, project, checkout):
             if tool == 'stryker':
                 write_stryker_config(project_dir, config)
             env = {**os.environ, 'CI': 'true', 'NO_COLOR': '1', 'OXIMUT_BENCH_REPORT': str(report)}
+            if tool == 'oximut' and os.environ.get('OXIMUT_BENCH_TIMELINE'):
+                env['OXIMUT_TRACE_TIMELINE'] = str(directory / 'timeline')
             command = tool_command(tool, args.binary, project_dir, files, args.workers, report)
             print(f'round {index}{" (warmup)" if warmup else ""}: {tool}', flush=True)
             row = measurement.run_command(command, project_dir, directory / 'output.log',
                                           args.timeout, .02, 16_777_216, env)
             save_memory_profile(row, directory, tool)
+            if 'OXIMUT_TRACE_TIMELINE' in env and (directory / 'timeline').is_dir():
+                subprocess.run([sys.executable, str(HERE / 'profiling/first_failure.py'), str(directory / 'timeline'),
+                                str(directory / 'first-failure.json')], check=False, stdout=subprocess.DEVNULL)
+                shutil.rmtree(directory / 'timeline', ignore_errors=True)
             try:
                 extra = analyze(tool, row, report, project_dir, args.workers)
             except BenchmarkError as error:

@@ -196,6 +196,7 @@ jobs:
           SCOPE: ${{ needs.plan.outputs.scope }}
           TOOL_TIMEOUT: ${{ inputs.tool_timeout || '1800' }}
           OXIMUT_PROFILE_MEMORY: ${{ needs.plan.outputs.memory_profile }}
+          OXIMUT_BENCH_TIMELINE: '1'
         run: |
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
           python3 -c 'import sys; sys.path.insert(0, "benchmarks"); import multi_project as m; print(m.machine_record())'
