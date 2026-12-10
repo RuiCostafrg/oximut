@@ -864,7 +864,7 @@ class NativeCoordinator(unittest.TestCase):
         for mode in ('nonblocking-end', 'nonblocking-fail'):
             with self.subTest(mode=mode):
                 result, report, events = self.run_cli(
-                    mode, extra_args=('--workers', '2'), full=True)
+                    mode, extra_args=('--workers', '2', '--original-baseline'), full=True)
                 self.require_spare_capacity(report)
                 self.assertEqual(report['baseline']['outcome'],
                                  'failed' if mode.endswith('fail') else 'passed', result.stderr)
