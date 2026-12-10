@@ -79,6 +79,7 @@ export default class LaneRunner extends TestRunner {
         templated: !!process.env.OXIMUT_ZYGOTE_TEMPLATE && process.env.OXIMUT_ZYGOTE_WARM !== '1',
         fileCount: total.length,
         testsPerFile: total,
+        file: files?.[0]?.filepath,
       });
     };
     const beforeSuite = this.onBeforeRunSuite?.bind(this);

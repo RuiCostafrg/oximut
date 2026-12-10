@@ -53,6 +53,10 @@ def analyze(directory):
         res, ex = first('controller', 'lane_result'), first('controller', 'lane_exit')
         row = {
             'mutant': m,
+            'order': [eb.get('file') for eb in ebs],
+            'exec_each': [round(ee['t'] - eb['t'], 2) for eb, ee in zip(ebs, ees)],
+            'collect_each': [round(ce['t'] - cb['t'], 2) for cb, ce in zip(cbs, ces)],
+            'kill_file': ff.get('file') if ff else None,
             'killed': bool(ff),
             'job_ms': end['t'] - begin['t'],
             'to_exec_ms': ebs[0]['t'] - begin['t'],
