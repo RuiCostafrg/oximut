@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 90
     env:
       # Main 7297840 (after #63, colord-scale workload); diagnostic clocks and peak attribution stay off here.
-      BEFORE_COMMIT: 7297840df3996c9e6098afbe6d37db41b294ee0b
+      BEFORE_COMMIT: 9b4a9ec59f6608590922747590e8f62344d4e15c
       BUILD_FLAGS: --locked --release -p oximut-cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
