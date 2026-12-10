@@ -1,6 +1,6 @@
 # Compatibility and support boundary
 
-Oximut 1.1.1 targets Ubuntu 24.04 Linux x86-64 with the pinned toolchain
+Oximut 1.2.0 targets Ubuntu 24.04 Linux x86-64 with the pinned toolchain
 and one Node Vitest project. The runtime matrix also names historical
 developer and release-candidate environments. Linux arm64 and macOS arm64
 (Apple Silicon) are supported runtimes with their own CI jobs; see
