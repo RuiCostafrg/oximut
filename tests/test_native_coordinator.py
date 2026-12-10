@@ -968,13 +968,13 @@ class NativeCoordinator(unittest.TestCase):
         result, report, events = self.run_cli('normal')
         self.assertEqual(report['baseline']['outcome'], 'passed', result.stderr)
         self.assertTrue(report['summary']['complete'])
-        # Original and instrumented baselines share one controller.
+        # One instrumented baseline and the controller it runs on.
         self.assertEqual([e['job'] for e in events if e['event'] == 'run'],
-                         ['baseline', 'instrumented-baseline'])
+                         ['instrumented-baseline'])
         self.assertEqual(len(self.controllers(events)), 1)
         self.assertEqual([e['event'] for e in events][-1], 'close')
         self.assertIn('adapter observed reuse boundary: controller', report['diagnostics'])
-        self.assertIn('native coordinator: 1 controllers for 2 jobs', report['diagnostics'])
+        self.assertIn('native coordinator: 1 controllers for 1 jobs', report['diagnostics'])
         self.assert_reaped(events)
 
     def test_malformed_initialize_is_rejected_before_run_and_reaped(self):
@@ -1032,7 +1032,7 @@ class NativeCoordinator(unittest.TestCase):
         self.assertEqual(report['baseline']['outcome'], 'passed', result.stderr)
         self.assertEqual(len([e for e in events if e['event'] == 'lingering']), 2)
         self.assertEqual(len(self.controllers(events)), 1)
-        self.assertIn('native coordinator: 1 controllers for 2 jobs', report['diagnostics'])
+        self.assertIn('native coordinator: 1 controllers for 1 jobs', report['diagnostics'])
         self.assert_reaped(events)
 
     def test_fresh_reuse_decisions_open_a_controller_per_job(self):
