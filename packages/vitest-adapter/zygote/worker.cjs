@@ -86,6 +86,19 @@ if (addonPath) {
       // Vitest's message listener predates this channel, so hold a reference.
       process.channel.ref();
       if (trace) process.once('message', () => trace.emit('worker', 'first_message', { id }));
+      if (trace) {
+        const sendOut = process.send;
+        process.send = function (message, ...rest) {
+          try {
+            trace.emit('worker', 'send', {
+              mutant: process.env.OXIMUT_ACTIVE_MUTANT,
+              type: message?.type,
+              m: message?.m,
+            });
+          } catch {}
+          return sendOut.call(this, message, ...rest);
+        };
+      }
       process.on('exit', (code) => addon._exitNow(code | 0));
     });
     process.disconnect();
