@@ -64,6 +64,10 @@ on:
           - matched
           - full
         description: 'matched: Stryker limited to the operators matching Oximut families; full: each tool runs all its default operators'
+      trace_timeline:
+        type: boolean
+        default: false
+        description: 'Set OXIMUT_TRACE_TIMELINE for the cell and upload the trace plus a zygote_timeline summary (diagnostic; not for timing)'
       memory_profile:
         type: boolean
         default: false
@@ -196,6 +200,7 @@ jobs:
           SCOPE: ${{ needs.plan.outputs.scope }}
           TOOL_TIMEOUT: ${{ inputs.tool_timeout || '1800' }}
           OXIMUT_PROFILE_MEMORY: ${{ needs.plan.outputs.memory_profile }}
+          OXIMUT_TRACE_TIMELINE: ${{ inputs.trace_timeline && format('{0}/trace', runner.temp) || '' }}
         run: |
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
           python3 -c 'import sys; sys.path.insert(0, "benchmarks"); import multi_project as m; print(m.machine_record())'
@@ -203,6 +208,11 @@ jobs:
             --scope "$SCOPE" --warmups "$WARMUPS" --rounds "$ROUNDS" --timeout "$TOOL_TIMEOUT" \
             --binary "$RUNNER_TEMP/oximut-binary/oximut" --skip-oversubscribed \
             --output "$RUNNER_TEMP/cell"
+      - name: Summarize the timeline trace
+        if: always() && inputs.trace_timeline
+        run: |
+          python3 benchmarks/profiling/zygote_timeline.py "$RUNNER_TEMP/trace" --json "$RUNNER_TEMP/cell/timeline-summary.json" | tee "$RUNNER_TEMP/cell/timeline-summary.txt" || true
+          tar czf "$RUNNER_TEMP/cell/trace.tgz" -C "$RUNNER_TEMP" trace || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
