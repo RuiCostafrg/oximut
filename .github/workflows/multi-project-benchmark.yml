@@ -202,7 +202,7 @@ jobs:
           python3 -c 'import sys; sys.path.insert(0, "benchmarks"); import multi_project as m; print(m.machine_record())'
           python3 benchmarks/multi_project.py --projects "$PROJECT" --workers "$WORKERS" \
             --scope "$SCOPE" --warmups "$WARMUPS" --rounds "$ROUNDS" --timeout "$TOOL_TIMEOUT" \
-            --binary "$RUNNER_TEMP/oximut-binary/oximut" --skip-oversubscribed \
+            --binary "$RUNNER_TEMP/oximut-binary/oximut" --skip-oversubscribed --tools oximut \
             --output "$RUNNER_TEMP/cell"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
