@@ -54,115 +54,117 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 ## Performance
 
 Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.2, on hosted GitHub
-runners, 2026-12-08, `main` at `16156bc`. Stryker runs in the matched scope: limited to the operators
+runners, 2026-12-10, `main` at `938562b`. Stryker runs in the matched scope: limited to the operators
 that match Oximut's families, which excludes its `CallExpression` mutants. The tools still generate
 slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (below 1 is better). Targets: wall
 <= 0.50, CPU <= 0.80, memory (peak summed RSS) <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
 `2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
-[evidence page](benchmarks/results/2026-12-08-three-platforms/README.md).
+[evidence page](benchmarks/results/2026-12-10-three-platforms/README.md).
 
 ### Highlights
 
-- **Half of Stryker's wall time or less on 6 of 7 projects** (each tool runs its own, slightly different
-  mutant set; see above): on Linux, hookable, ufo, pathe, tslog and both
-  es-toolkit scopes run in 0.21x–0.46x of Stryker's wall time at 2 and 4 workers (es-toolkit, 4,300 mutants:
-  0.27x–0.32x). On macOS the same projects run in 0.27x–0.35x, except tslog at 0.49x, whose interval reaches
-  0.51x. colord-scale, with identical outcomes for all 206 mutants, runs in 0.29x (2 workers) and 0.24x (4 workers).
-- **Much less CPU work:** 0.18x–0.58x of Stryker's CPU time in all 35 measured cells (Stryker uses 1.7x–5.5x
-  more CPU), meeting the 0.80x target everywhere.
-- **Less memory:** peak summed RSS meets the 0.80x target in 30 of 35 cells: 6 of 7 on macOS (0.43x–0.72x)
-  and 24 of 28 on Linux, down to 0.14x (es-toolkit-no-globalthis, 4 workers). Only std-env misses.
-- **Not there yet:** std-env misses summed RSS everywhere (0.84x–1.07x) and wall on Linux x64 at 2 and 4
-  workers (0.57x–0.64x); its Linux arm64 and macOS 2-worker wall intervals straddle 0.50x, as does tslog's
-  on macOS. It has one test file, most of its mutants run at module load and need the whole suite, and
-  Stryker runs no test for 20 of its 100 mutants. ufo at 2 workers now meets summed RSS on Linux x64 (0.74x)
-  and Linux arm64 (0.77x).
+- **Half of Stryker's wall time or less on 7 of 7 projects on Linux** (each tool runs its own, slightly
+  different mutant set; see above): hookable, ufo, pathe, tslog, std-env and both es-toolkit scopes run in
+  0.24x–0.48x of Stryker's wall time at 2 and 4 workers (es-toolkit, 4,300 mutants: 0.27x–0.33x). On macOS
+  every project is at or below 0.46x; std-env's 0.45x interval still reaches 0.57x. colord-scale, unchanged
+  since 2026-12-08, runs in 0.29x (2 workers) and 0.24x (4 workers).
+- **Much less CPU work:** 0.21x–0.43x of Stryker's CPU time in all 35 measured cells (Stryker uses 2.3x–4.7x
+  more CPU); the 0.80x target is met in 34 of 35, the exception being ufo at 4 workers on arm64, whose
+  0.29x interval one outlier round widened to 1.00x.
+- **Less memory:** peak summed RSS meets the 0.80x target in 34 of 35 cells: 7 of 7 on macOS (0.38x–0.74x),
+  14 of 14 on Linux x64 and 13 of 14 on Linux arm64, down to 0.12x (es-toolkit-no-globalthis, 4 workers).
+- **Not there yet:** ufo on Linux arm64 at 2 workers has a summed RSS interval that just crosses 0.80x
+  (0.779 [0.723, 0.803]), and at 4 workers its wall and CPU intervals reach 0.95x and 1.00x because one
+  outlier round widened them (point estimates 0.31x and 0.29x). std-env's macOS wall interval (0.453
+  [0.371, 0.573]) still straddles 0.50x on the noisy 3-CPU VM. std-env now meets every goal on Linux
+  (x64 wall 0.400x/0.367x, summed RSS 0.547x/0.437x), down from 0.569x/0.643x wall and 0.877x/1.068x RSS.
 
-Since the [2026-12-06 campaign](benchmarks/results/2026-12-06-three-platforms/README.md), summed RSS cells
-meeting the target went from 11/14 to 12/14 on each Linux platform and from 2/7 to 6/7 on macOS; CPU is met in
-every cell as before, and the wall cell counts are unchanged. Three std-env wall verdicts moved within them: on Linux x64 at 2
-workers from inconclusive to a miss (0.569 [0.560, 0.615]), and on Linux arm64 at 2 and 4 workers from misses
-to inconclusive. colord-scale stayed inside every target: 0.285/0.244 wall, 0.256/0.211 CPU and
-0.700/0.548 RSS at 2 and 4 workers (2026-12-06: 0.277/0.246, 0.251/0.214, 0.709/0.612).
+Since the [2026-12-08 campaign](benchmarks/results/2026-12-08-three-platforms/README.md), wall cells meeting
+the target went from 12/14 to 14/14 on Linux x64, 12/14 to 13/14 on Linux arm64 and 5/7 to 6/7 on macOS;
+summed RSS went from 12/14 to 14/14, 12/14 to 13/14 and 6/7 to 7/7. CPU stays met almost everywhere; the one
+arm64 cell that left the count (ufo 4 workers, 0.293 [0.287, 1.003]) is an outlier interval, not a slower
+point estimate. colord-scale was not rerun and stayed inside every target at its
+[2026-12-08 numbers](benchmarks/results/2026-12-08-three-platforms/README.md#colord-scale-linux-x64-only):
+0.285/0.244 wall, 0.256/0.211 CPU and 0.700/0.548 RSS at 2 and 4 workers.
 
 All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-08-three-platforms/charts/wall-dark.svg">
-  <img alt="Wall time, Oximut / Stryker, at 2 workers on Linux x64, Linux arm64 and macOS arm64" src="benchmarks/results/2026-12-08-three-platforms/charts/wall-light.svg" width="760">
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-10-three-platforms/charts/wall-dark.svg">
+  <img alt="Wall time, Oximut / Stryker, at 2 workers on Linux x64, Linux arm64 and macOS arm64" src="benchmarks/results/2026-12-10-three-platforms/charts/wall-light.svg" width="760">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-08-three-platforms/charts/cpu-dark.svg">
-  <img alt="CPU time, Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-08-three-platforms/charts/cpu-light.svg" width="760">
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-10-three-platforms/charts/cpu-dark.svg">
+  <img alt="CPU time, Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-10-three-platforms/charts/cpu-light.svg" width="760">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-08-three-platforms/charts/rss-dark.svg">
-  <img alt="Peak memory (summed RSS), Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-08-three-platforms/charts/rss-light.svg" width="760">
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-10-three-platforms/charts/rss-dark.svg">
+  <img alt="Peak memory (summed RSS), Oximut / Stryker, at 2 workers on three platforms" src="benchmarks/results/2026-12-10-three-platforms/charts/rss-light.svg" width="760">
 </picture>
 
 Pss (Linux only) splits each shared page among the processes that map it. It is shown for reference;
 the memory target is judged on summed RSS, which counts a page once per process that maps it.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-08-three-platforms/charts/pss-dark.svg">
-  <img alt="Peak memory (Pss), Oximut / Stryker, at 2 workers on Linux x64 and arm64" src="benchmarks/results/2026-12-08-three-platforms/charts/pss-light.svg" width="760">
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-10-three-platforms/charts/pss-dark.svg">
+  <img alt="Peak memory (Pss), Oximut / Stryker, at 2 workers on Linux x64 and arm64" src="benchmarks/results/2026-12-10-three-platforms/charts/pss-light.svg" width="760">
 </picture>
 
 The charts are generated from the committed summaries by
-[`charts.py`](benchmarks/results/2026-12-08-three-platforms/charts.py); the tables below have every cell,
+[`charts.py`](benchmarks/results/2026-12-10-three-platforms/charts.py); the tables below have every cell,
 including 4 workers.
 
 ### Linux x64 (`ubuntu-24.04`, 4 vCPUs)
 
 | Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| es-toolkit | 0.267 | 0.321 | 0.247 | 0.291 | 0.125 | 0.114 | 0.151 | 0.148 |
-| es-toolkit-no-globalthis | 0.248 | 0.299 | 0.206 | 0.274 | 0.149 | 0.101 | 0.174 | 0.138 |
-| hookable | 0.248 | 0.211 | 0.225 | 0.182 | 0.471 | 0.414 | 0.625 | 0.534 |
-| pathe | 0.315 | 0.293 | 0.270 | 0.286 | 0.474 | 0.397 | 0.598 | 0.493 |
-| std-env | **0.569** | **0.643** | 0.527 | 0.578 | 0.632 | 0.698 | **0.877** | **1.068** |
-| tslog | 0.401 | 0.391 | 0.358 | 0.355 | 0.582 | 0.541 | 0.645 | 0.592 |
-| ufo | 0.308 | 0.296 | 0.287 | 0.285 | 0.616 | 0.464 | 0.738 | 0.574 |
+| es-toolkit | 0.272 | 0.326 | 0.226 | 0.297 | 0.156 | 0.110 | 0.181 | 0.143 |
+| es-toolkit-no-globalthis | 0.274 | 0.308 | 0.243 | 0.274 | 0.145 | 0.115 | 0.156 | 0.125 |
+| hookable | 0.236 | 0.241 | 0.215 | 0.215 | 0.506 | 0.423 | 0.639 | 0.539 |
+| pathe | 0.312 | 0.300 | 0.265 | 0.293 | 0.472 | 0.388 | 0.577 | 0.489 |
+| std-env | 0.400 | 0.367 | 0.359 | 0.351 | 0.456 | 0.344 | 0.547 | 0.437 |
+| tslog | 0.396 | 0.390 | 0.334 | 0.356 | 0.563 | 0.546 | 0.619 | 0.589 |
+| ufo | 0.314 | 0.300 | 0.291 | 0.289 | 0.631 | 0.460 | 0.761 | 0.561 |
 
-- Wall <= 0.50x: met in 12 of 14 cells; missed: std-env 2w, std-env 4w.
+- Wall <= 0.50x: met in 14 of 14 cells.
 - CPU <= 0.80x: met in 14 of 14 cells.
-- Memory (summed RSS) <= 0.80x: met in 12 of 14 cells; missed: std-env 2w, std-env 4w.
+- Memory (summed RSS) <= 0.80x: met in 14 of 14 cells.
 
 ### Linux arm64 (`ubuntu-24.04-arm`, 4 vCPUs)
 
 | Project | Wall 2w | Wall 4w | CPU 2w | CPU 4w | Pss 2w | Pss 4w | RSS 2w | RSS 4w |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| es-toolkit | 0.270 | 0.313 | 0.218 | 0.270 | 0.170 | 0.144 | 0.193 | 0.175 |
-| es-toolkit-no-globalthis | 0.263 | 0.270 | 0.212 | 0.224 | 0.162 | 0.155 | 0.185 | 0.187 |
-| hookable | 0.260 | 0.259 | 0.235 | 0.221 | 0.532 | 0.427 | 0.658 | 0.547 |
-| pathe | 0.388 | 0.334 | 0.347 | 0.325 | 0.484 | 0.394 | 0.588 | 0.485 |
-| std-env | 0.528 ? | 0.543 ? | 0.462 | 0.533 | 0.626 | 0.695 | **0.867** | **1.060** |
-| tslog | 0.462 | 0.454 | 0.410 | 0.417 | 0.562 | 0.557 | 0.621 | 0.599 |
-| ufo | 0.334 | 0.296 | 0.306 | 0.276 | 0.626 | 0.475 | 0.773 | 0.580 |
+| es-toolkit | 0.289 | 0.330 | 0.233 | 0.290 | 0.169 | 0.146 | 0.192 | 0.179 |
+| es-toolkit-no-globalthis | 0.275 | 0.300 | 0.223 | 0.269 | 0.153 | 0.111 | 0.163 | 0.120 |
+| hookable | 0.262 | 0.271 | 0.228 | 0.237 | 0.515 | 0.420 | 0.645 | 0.541 |
+| pathe | 0.366 | 0.344 | 0.323 | 0.335 | 0.495 | 0.390 | 0.572 | 0.487 |
+| std-env | 0.440 | 0.380 | 0.396 | 0.358 | 0.466 | 0.351 | 0.548 | 0.445 |
+| tslog | 0.459 | 0.478 | 0.389 | 0.425 | 0.535 | 0.551 | 0.591 | 0.595 |
+| ufo | 0.335 | 0.314 ? | 0.305 | 0.293 ? | 0.638 | 0.477 | 0.779 ? | 0.586 |
 
-- Wall <= 0.50x: met in 12 of 14 cells; inconclusive: std-env 2w, std-env 4w.
-- CPU <= 0.80x: met in 14 of 14 cells.
-- Memory (summed RSS) <= 0.80x: met in 12 of 14 cells; missed: std-env 2w, std-env 4w.
+- Wall <= 0.50x: met in 13 of 14 cells; inconclusive: ufo 4w.
+- CPU <= 0.80x: met in 13 of 14 cells; inconclusive: ufo 4w.
+- Memory (summed RSS) <= 0.80x: met in 13 of 14 cells; inconclusive: ufo 2w.
 
 ### macOS arm64 (`macos-15`, 3 CPUs)
 
 | Project | Wall 2w | CPU 2w | RSS 2w |
 | --- | --- | --- | --- |
-| es-toolkit | 0.290 | 0.248 | 0.465 |
-| es-toolkit-no-globalthis | 0.275 | 0.238 | 0.430 |
-| hookable | 0.266 | 0.226 | 0.600 |
-| pathe | 0.346 | 0.313 | 0.538 |
-| std-env | 0.507 ? | 0.438 | **0.839** |
-| tslog | 0.490 ? | 0.407 | 0.642 |
-| ufo | 0.308 | 0.264 | 0.716 |
+| es-toolkit | 0.348 | 0.307 | 0.426 |
+| es-toolkit-no-globalthis | 0.336 | 0.297 | 0.382 |
+| hookable | 0.270 | 0.225 | 0.594 |
+| pathe | 0.336 | 0.293 | 0.533 |
+| std-env | 0.453 ? | 0.401 | 0.492 |
+| tslog | 0.457 | 0.378 | 0.638 |
+| ufo | 0.308 | 0.265 | 0.741 |
 
-- Wall <= 0.50x: met in 5 of 7 cells; inconclusive: std-env 2w, tslog 2w.
+- Wall <= 0.50x: met in 6 of 7 cells; inconclusive: std-env 2w.
 - CPU <= 0.80x: met in 7 of 7 cells.
-- Memory (summed RSS) <= 0.80x: met in 6 of 7 cells; missed: std-env 2w.
+- Memory (summed RSS) <= 0.80x: met in 7 of 7 cells.
 
-### Linux x64, `colord-scale` (206 identical mutants)
+### Linux x64, `colord-scale` (206 identical mutants, 2026-12-08)
 
 | Workers | Wall | CPU | RSS |
 | --- | --- | --- | --- |
