@@ -5,9 +5,10 @@
 Mutation testing for JavaScript and TypeScript, designed around a Rust + Oxc
 instrumentation engine and a thin Vitest adapter.
 
-The [1.1.1 release notes](docs/release-notes-1.1.1.md) describe the current
+The [1.2.0 release notes](docs/release-notes-1.2.0.md) describe the current
 Linux x86-64, Linux arm64 and macOS arm64 distribution; the
-[1.1.0 notes](docs/release-notes-1.1.0.md) describe the previous one, and the
+[1.1.1 notes](docs/release-notes-1.1.1.md) describe the previous one, and the
+[1.1.0 notes](docs/release-notes-1.1.0.md),
 [1.0.1 notes](docs/release-notes-1.0.1.md) and
 [1.0.0 notes](docs/release-notes-1.0.0.md) the earlier ones.
 The repository generates JS/TS mutants with Oxc and executes them with bounded worker concurrency, with text and JSON reports. Persistent
@@ -78,6 +79,11 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
   outlier round widened them (point estimates 0.31x and 0.29x). std-env's macOS wall interval (0.453
   [0.371, 0.573]) still straddles 0.50x on the noisy 3-CPU VM. std-env now meets every goal on Linux
   (x64 wall 0.400x/0.367x, summed RSS 0.547x/0.437x), down from 0.569x/0.643x wall and 0.877x/1.068x RSS.
+- **ufo on arm64, rerun on the same commit:** a 5-round rerun of both ufo cells on Linux arm64
+  ([run 48503519351](https://github.com/RuiCostafrg/oximut/actions/runs/48503519351)) had no outlier round and
+  met every target: wall 0.331x [0.326, 0.335] / 0.311x [0.305, 0.317], CPU 0.291x / 0.289x [0.283, 0.298] and
+  summed RSS 0.740x [0.711, 0.765] / 0.581x at 2 / 4 workers. The 2-worker RSS margin stays small; the table
+  below keeps the original run.
 
 Since the [2026-12-08 campaign](benchmarks/results/2026-12-08-three-platforms/README.md), wall cells meeting
 the target went from 12/14 to 14/14 on Linux x64, 12/14 to 13/14 on Linux arm64 and 5/7 to 6/7 on macOS;

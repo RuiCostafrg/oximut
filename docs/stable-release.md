@@ -17,7 +17,7 @@ Review the [release checklist](maintenance.md) against the final revision.
    validate the candidate archive and installed prefix. Record the run URLs and
    results before tagging; the tag workflow requires a successful `ci.yml` and
    `outcome-parity.yml` run on the tagged commit.
-3. Push the annotated `vX.Y.Z` tag (for 1.1.1, `v1.1.1`) for the reviewed commit. The tag workflow
+3. Push the annotated `vX.Y.Z` tag (for 1.2.0, `v1.2.0`) for the reviewed commit. The tag workflow
    confirms the matching green `ci.yml` and `outcome-parity.yml` runs on `main`
    and builds the source archive once. A matrix of native runners then validates
    that same archive: `ubuntu-24.04` (linux-x64), `ubuntu-24.04-arm`
