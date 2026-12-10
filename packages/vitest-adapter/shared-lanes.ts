@@ -282,7 +282,7 @@ export class SharedLanes {
       )
         throw new Error('Shared lanes require the resident instrumented module');
     }
-    const changed = JSON.stringify([...modules]) !== JSON.stringify([...this.modules]);
+    const changed = residentsDiffer(modules, this.modules);
     this.modules = modules;
     // A stable lane count keeps the context across a smaller final batch.
     const width = rolling ? slots : Math.max(slots, jobs.length);
@@ -863,6 +863,7 @@ export class SharedLanes {
       }
     };
     try {
+      if (this.finishedLanes === 0) this.collect(true);
       // A batch with no lane for the zygote retires the one an earlier batch left.
       retireZygote();
       await Promise.all(Array.from({ length: slots }, (_, index) => slot(index)));
@@ -908,9 +909,20 @@ export class SharedLanes {
    */
   private collectGarbage(): void {
     this.finishedLanes++;
+    this.collect(false);
+  }
+
+  /**
+   * One last-resort collection, unless `force` is false and the last was too recent. The batch
+   * setup (a Vitest context with a Vite server per slot, the resident modules, the test file
+   * plans) leaves the controller's heap full of garbage, and the first lane result is what
+   * would otherwise collect it, after the first lanes and templates have started: the
+   * run's peak. A forced collection before the first slot starts takes it earlier.
+   */
+  private collect(force: boolean): void {
     const { gc } = globalThis as { gc?: Collect };
     const started = performance.now();
-    if (!gc || started < this.nextCollection) return;
+    if (!gc || (!force && started < this.nextCollection)) return;
     gc({ type: 'major', execution: 'sync', flavor: 'last-resort' });
     const ms = performance.now() - started;
     const share =
@@ -1386,6 +1398,25 @@ export class SharedLanes {
  * A response's error messages share one budget, so eight errors per lane
  * escaped stay well under the 1 MiB response limit however many lanes it holds.
  */
+/** Whether two sets of resident modules differ, without serializing either. */
+function residentsDiffer(
+  next: Map<string, NonNullable<Request['mutation']>>,
+  previous: Map<string, NonNullable<Request['mutation']>>,
+): boolean {
+  if (next.size !== previous.size) return true;
+  const paths = [...previous.keys()];
+  let index = 0;
+  for (const [path, module] of next) {
+    // JSON.stringify of the entries compared them in order; keep the order sensitivity.
+    if (paths[index++] !== path) return true;
+    const old = previous.get(path)!;
+    if (module.id !== old.id || module.file !== old.file || module.code !== old.code) return true;
+    if (module.map !== old.map && JSON.stringify(module.map) !== JSON.stringify(old.map))
+      return true;
+  }
+  return false;
+}
+
 function fitMessages(lanes: Response[]): Response[] {
   const count = lanes.reduce((sum, lane) => sum + lane.errors.length, 0);
   const limit = Math.min(2048, Math.floor((128 * 1024) / Math.max(1, count)));
