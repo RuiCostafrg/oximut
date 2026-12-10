@@ -101,6 +101,21 @@ export default class LaneRunner extends TestRunner {
     };
   }
 
+  // A lane's job ends at its first failing test, and Vitest's worker loop still takes the
+  // lane's remaining files one by one: it sets up and imports each, only to skip every
+  // test of it (`cancelRun`). Their imports and setup files are what a killed mutant
+  // pays for after its verdict, so they are not imported. A file without tests would
+  // fail as "No test suite found"; it is skipped, as the cancelled run skips its tests.
+  stopAfterFailure() {
+    this.oximutStopped = true;
+    this.config.passWithNoTests = true;
+  }
+
+  async importFile(filepath, source) {
+    if (this.oximutStopped) return undefined;
+    return super.importFile(filepath, source);
+  }
+
   onAfterRunTask(task) {
     super.onAfterRunTask(task);
     if (task.result?.state === 'fail') {
@@ -116,6 +131,7 @@ export default class LaneRunner extends TestRunner {
         });
       }
       this.cancel('test-failure');
+      this.stopAfterFailure();
     } else if (task.result?.state === 'pass' && this.oximutCounts) this.oximutCounts.passed++;
   }
 }
