@@ -17,8 +17,9 @@ every mutant still runs in a fresh test process (StrykerJS likewise reuses its t
 `--execution fresh` opts out and remains the correctness reference used in CI.
 
 When switched modules need validation, Oximut runs the suite with instrumentation
-enabled and no active mutant. If validation fails, Oximut runs the original suite
-to identify the cause and skips all mutants. Use `--original-baseline` to always
+enabled and no active mutant. If validation fails, Oximut skips all mutants and
+keeps that failure in the report. It reruns the original suite for context only.
+The first run may have changed files or databases. Use `--original-baseline` to
 run the original suite first and compare test counts. The default can miss a
 failure or test count change that only appears when comparing both suites.
 

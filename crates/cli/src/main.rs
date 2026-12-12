@@ -1354,19 +1354,15 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     if let Some(seed) = options.order_seed {
         shuffle(&mut mutants, seed);
     }
+    let execution_diagnostic = diagnostics.len();
     diagnostics.push(match options.execution {
         Execution::Fresh => "execution=fresh; isolation=fresh-controller-and-test-process".into(),
         Execution::Persistent => format!(
-            "execution=persistent; isolation={}; controller reuse only; baseline={}{}{}{}",
+            "execution=persistent; isolation={}; controller reuse only{}{}{}",
             if options.isolation == Isolation::FreshThread {
                 "fresh-test-threads"
             } else {
                 "fresh-test-forks"
-            },
-            if options.original_baseline {
-                "original-and-instrumented"
-            } else {
-                "instrumented-first"
             },
             match (options.zygote, &options.zygote_off_reason) {
                 (true, _) => "; zygote=on".to_string(),
@@ -1467,10 +1463,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         preparation_started.elapsed().as_secs_f64() * 1000.0,
     );
     let baseline_started = Instant::now();
-    // The instrumented baseline (inactive switching, probes) runs the same suite
-    // against the same code every mutant runs. It alone settles a passing project;
-    // the uninstrumented suite is run only to classify a failure, so a project that
-    // fails without instrumentation is still reported by the original baseline.
+    // A passing inactive switch run can serve as the control for its mutants.
     let instrumented_first = !options.original_baseline
         && !options.baseline_only
         && !mutants.is_empty()
@@ -1496,8 +1489,6 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     {
         suite_timings.observe(original, baseline_started.elapsed().as_secs_f64() * 1000.0);
     }
-    let diagnostics_before = diagnostics.len();
-    let validation_runs_before = disabled_validation_runs.len();
     // Instrumented runs validate inactive switching for the exact module groups
     // mutant jobs serve and, with selection, collect per-test coverage from the
     // same code. Normally one group and one run; groups split only to keep each
@@ -1563,6 +1554,13 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         }
         runs.extend((0..groups.len()).map(|index| (Some(index), false)));
     }
+    diagnostics[execution_diagnostic].push_str(if instrumented_first {
+        "; baseline=instrumented-first"
+    } else if runs.is_empty() {
+        "; baseline=original-only"
+    } else {
+        "; baseline=original-and-instrumented"
+    });
     for (run, &(group, coverage)) in runs.iter().enumerate() {
         if baseline
             .as_ref()
@@ -1737,8 +1735,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     );
     let mut baseline = baseline.ok_or("no baseline was executed")?;
     if instrumented_first && baseline.outcome != TestOutcome::Passed {
-        // A passing original suite cannot clear a failed validation. Only
-        // replace the failure if the uninstrumented project also fails.
+        // The failed tests may have modified external state. A rerun can
+        // provide context but cannot establish what failed on clean inputs.
         request.generation += 1;
         request.job_id = "baseline".into();
         let original_started = Instant::now();
@@ -1747,11 +1745,11 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             "originalBaseline",
             original_started.elapsed().as_secs_f64() * 1000.0,
         );
-        if original.outcome != TestOutcome::Passed {
-            diagnostics.truncate(diagnostics_before);
-            disabled_validation_runs.truncate(validation_runs_before);
-            baseline = original;
-        }
+        diagnostics.push(format!(
+            "original suite after failed validation: {:?}. External state may have changed. \
+             To check the original suite first, restore test state and use --original-baseline.",
+            original.outcome
+        ));
     }
     if collect && !coverage_fits && baseline.outcome == TestOutcome::Passed {
         // Coverage cannot be transported; every mutant runs its full suite.

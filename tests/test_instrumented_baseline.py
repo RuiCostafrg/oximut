@@ -43,7 +43,7 @@ def encoded(value):
 
 
 class InstrumentedBaseline(unittest.TestCase):
-    def run_cli(self, mode='', selection=False, budget=None, extra=()):
+    def run_cli(self, mode='', selection=False, budget=None, extra=(), sources=SOURCES):
         with tempfile.TemporaryDirectory(prefix='oximut-instrumented-') as directory:
             adapter = Path(directory) / 'adapter.mjs'
             adapter.write_text(ADAPTER)
@@ -53,7 +53,7 @@ class InstrumentedBaseline(unittest.TestCase):
                 '--execution', 'persistent', '--adapter', str(adapter), '--report', '-',
                 '--timeout-ms', '5000', '--no-cache', '--workers', '1', *extra,
             ]
-            for source in SOURCES:
+            for source in sources:
                 command += ['--source', str(source)]
             command.append('--test-selection' if selection else '--no-test-selection')
             env = {**os.environ, 'OXIMUT_FAKE_MODE': mode, 'OXIMUT_FAKE_LOG': str(log)}
@@ -107,6 +107,7 @@ class InstrumentedBaseline(unittest.TestCase):
     def test_one_validation_run_serves_every_switched_module_to_every_mutant(self):
         report, requests = self.run_cli()
         self.assertEqual(report['baseline']['outcome'], 'passed')
+        self.assertIn('baseline=instrumented-first', ' '.join(report['diagnostics']))
         self.assertEqual(requests[0]['jobId'], 'instrumented-baseline')
         instrumented = requests[0]
         self.assertEqual(sum(r['jobId'] == 'baseline' for r in requests), 0)
@@ -235,7 +236,17 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assertIn('changed baseline test counts', json.dumps(report))
         self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
 
-    def test_a_project_that_fails_uninstrumented_is_reported_by_the_original_baseline(self):
+    def test_baseline_only_reports_original_order(self):
+        for sources, jobs, order in [
+            ((), ['baseline'], 'original-only'),
+            (SOURCES, ['baseline', 'instrumented-baseline'], 'original-and-instrumented'),
+        ]:
+            with self.subTest(order=order):
+                report, requests = self.run_cli(extra=('--baseline-only',), sources=sources)
+                self.assertEqual([r['jobId'] for r in requests], jobs)
+                self.assertIn(f'baseline={order}', ' '.join(report['diagnostics']))
+
+    def test_failing_rerun_cannot_replace_the_first_failure(self):
         for mode, extra in (('both', ()), ('original', ('--original-baseline',))):
             with self.subTest(mode=mode):
                 report, requests = self.run_cli(mode, extra=extra)
@@ -244,9 +255,13 @@ class InstrumentedBaseline(unittest.TestCase):
                 self.assertFalse(report['summary']['complete'])
                 self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
                 if mode == 'both':
-                    # As when the original baseline runs first: the instrumented run leaves no trace.
-                    self.assertNotIn('instrumented baseline failed', json.dumps(report['diagnostics']))
-                    self.assertEqual(report['resources']['disabledValidationRuns'], [])
+                    self.assertEqual(report['baseline']['jobId'], 'instrumented-baseline')
+                    self.assertIn('original suite after failed validation: Failed',
+                                  ' '.join(report['diagnostics']))
+                    self.assertTrue(report['resources']['disabledValidationRuns'])
+                else:
+                    self.assertEqual(report['baseline']['jobId'], 'baseline')
+                    self.assertIn('baseline=original-and-instrumented', ' '.join(report['diagnostics']))
 
 
 if __name__ == '__main__':

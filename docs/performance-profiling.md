@@ -167,7 +167,7 @@ capture rather than preventing diagnostic-summary publication.
 Controller commands require unique safe-integer IDs and alternating request/reply
 events, so reordered or replayed exchanges cannot satisfy completeness. Their
 mutant and baseline counts must also match the independent qualification report:
-every executed mutant, one original baseline, every disabled-validation run and
+every executed mutant, the original baseline when present, every disabled-validation run and
 any separate coverage-only run,
 plus one initialize/close pair per controller. Losing an entire exchange cannot
 pass by leaving a shorter, self-consistent trace. Each mutant request also records
@@ -175,8 +175,10 @@ its bounded 64-character mutant digest, with no source/test payload. The capture
 IDs must exactly match the qualification report's unique executed-mutant IDs;
 equal totals cannot hide a repeated mutant replacing another. Captures lacking
 this identity evidence fail current validation, even if an older count-only gate
-passed. Every run also records bounded `jobId` and `runId` identities. The original
-baseline must match the report's `baseline` job; disabled-validation jobs must
+passed. Every run also records bounded `jobId` and `runId` identities. A report
+with control job ID `baseline` requires one original job. An instrumented-first
+report must name the first instrumented job and excludes the original job from
+the expected capture. In both cases disabled-validation jobs must
 match the CLI's single `instrumented-baseline` or indexed
 `instrumented-baseline-N` names. Complete qualified coverage with no group record
 marked `coverage: true` proves a separate coverage-only baseline, which precedes
