@@ -864,7 +864,7 @@ class NativeCoordinator(unittest.TestCase):
         for mode in ('nonblocking-end', 'nonblocking-fail'):
             with self.subTest(mode=mode):
                 result, report, events = self.run_cli(
-                    mode, extra_args=('--workers', '2'), full=True)
+                    mode, extra_args=('--workers', '2', '--original-baseline'), full=True)
                 self.require_spare_capacity(report)
                 self.assertEqual(report['baseline']['outcome'],
                                  'failed' if mode.endswith('fail') else 'passed', result.stderr)
@@ -896,7 +896,7 @@ class NativeCoordinator(unittest.TestCase):
 
     def test_spares_overlap_baseline_and_are_ready_before_mutants(self):
         self.require_two_workers()
-        result, report, events = self.run_cli('warm-order', extra_args=('--workers', '2'), full=True)
+        result, report, events = self.run_cli('warm-order', extra_args=('--workers', '2', '--original-baseline'), full=True)
         self.require_spare_capacity(report)
         self.assertTrue(report['summary']['complete'], result.stdout + result.stderr)
         names = [e['event'] for e in events]
@@ -944,7 +944,7 @@ class NativeCoordinator(unittest.TestCase):
 
     def test_baseline_failure_cleans_warm_spares(self):
         self.require_two_workers()
-        result, report, events = self.run_cli('baseline-fail-warm', extra_args=('--workers', '2'), full=True)
+        result, report, events = self.run_cli('baseline-fail-warm', extra_args=('--workers', '2', '--original-baseline'), full=True)
         self.require_spare_capacity(report)
         self.assertEqual(report['baseline']['outcome'], 'failed', result.stderr)
         self.assertTrue(any(e['event'] == 'warm' for e in events))

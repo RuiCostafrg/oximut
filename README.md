@@ -15,6 +15,14 @@ The repository generates JS/TS mutants with Oxc and executes them with bounded w
 execution is the default: it shares transformed code and one Vitest controller across mutants while
 every mutant still runs in a fresh test process (StrykerJS likewise reuses its test-runner process).
 `--execution fresh` opts out and remains the correctness reference used in CI.
+
+When switched modules need validation, Oximut runs the suite with instrumentation
+enabled and no active mutant. If validation fails, Oximut skips all mutants and
+keeps that failure in the report. It reruns the original suite for context only.
+The first run may have changed files or databases. Use `--original-baseline` to
+run the original suite first and compare test counts. The default can miss a
+failure or test count change that only appears when comparing both suites.
+
 Test selection is on by default: it collects baseline mutant hits and runs only the covering
 tests of each hit file, as StrykerJS `coverageAnalysis: perTest` does, with full-suite fallbacks
 when attribution is uncertain (`--no-test-selection` opts out; `--test-selection-granularity file`
