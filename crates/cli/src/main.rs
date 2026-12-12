@@ -1475,15 +1475,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         && !options.baseline_only
         && !mutants.is_empty()
         && !groups.is_empty();
-    let mut baseline = if instrumented_first {
-        let mut pending = infrastructure(&request, "instrumented baseline did not run");
-        pending.outcome = TestOutcome::Passed;
-        pending.errors.clear();
-        pending
-    } else {
-        scheduler.execute(&request)
-    };
-    let mut original_pending = instrumented_first;
+    let mut baseline = (!instrumented_first).then(|| scheduler.execute(&request));
     // How often the instrumented baseline evaluated the mutants it evaluated very often;
     // `None` when that is unknown, so that no hit limit is derived.
     let mut hit_counts: Option<BTreeMap<String, u64>> = None;
@@ -1498,8 +1490,11 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     // What the baselines say about how long the suite, and each test file, takes:
     // mutant deadlines are derived from it.
     let mut suite_timings = deadlines::SuiteTimings::new(options.workers);
-    if baseline.outcome == TestOutcome::Passed && !original_pending {
-        suite_timings.observe(&baseline, baseline_started.elapsed().as_secs_f64() * 1000.0);
+    if let Some(original) = baseline
+        .as_ref()
+        .filter(|r| r.outcome == TestOutcome::Passed)
+    {
+        suite_timings.observe(original, baseline_started.elapsed().as_secs_f64() * 1000.0);
     }
     let diagnostics_before = diagnostics.len();
     let validation_runs_before = disabled_validation_runs.len();
@@ -1569,7 +1564,10 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         runs.extend((0..groups.len()).map(|index| (Some(index), false)));
     }
     for (run, &(group, coverage)) in runs.iter().enumerate() {
-        if baseline.outcome != TestOutcome::Passed {
+        if baseline
+            .as_ref()
+            .is_some_and(|r| r.outcome != TestOutcome::Passed)
+        {
             break;
         }
         let started = Instant::now();
@@ -1635,19 +1633,12 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         if collected.outcome == TestOutcome::Passed {
             suite_timings.observe(&collected, started.elapsed().as_secs_f64() * 1000.0);
         }
-        if collected.outcome == TestOutcome::Passed && original_pending {
-            // The first passing instrumented run is the baseline's oracle: the
-            // tests, timings and errors of the suite that mutants will run.
-            baseline = Response {
-                coverage: None,
-                coverage_file: None,
-                ..collected.clone()
-            };
-            original_pending = false;
-        } else if collected.outcome == TestOutcome::Passed
-            && (collected.tests.passed != baseline.tests.passed
-                || collected.tests.failed != baseline.tests.failed
-                || collected.tests.skipped != baseline.tests.skipped)
+        if collected.outcome == TestOutcome::Passed
+            && baseline.as_ref().is_some_and(|prior| {
+                collected.tests.passed != prior.tests.passed
+                    || collected.tests.failed != prior.tests.failed
+                    || collected.tests.skipped != prior.tests.skipped
+            })
         {
             collected = infrastructure(
                 &request,
@@ -1672,11 +1663,20 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 "coverage": coverage,
             }));
         }
+        request.collect_coverage = None;
+        request.coverage_dir = None;
+        request.resident = None;
         if collected.outcome != TestOutcome::Passed {
             diagnostics.push("instrumented baseline failed; mutation execution blocked".into());
-            baseline = collected;
-        } else if coverage {
-            let mut collected_coverage = collected.coverage.take().unwrap_or(Coverage {
+            baseline = Some(collected);
+            break;
+        }
+        // Keep the first passing suite as the control. Move its coverage
+        // separately so even a large inventory is never cloned.
+        let payload = collected.coverage.take();
+        let baseline = baseline.get_or_insert(collected);
+        if coverage {
+            let mut collected_coverage = payload.unwrap_or(Coverage {
                 complete: false,
                 tests: vec![],
                 hits: vec![],
@@ -1730,21 +1730,17 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             }
             baseline.coverage = Some(collected_coverage);
         }
-        request.collect_coverage = None;
-        request.coverage_dir = None;
-        request.resident = None;
     }
-    if original_pending || (instrumented_first && baseline.outcome != TestOutcome::Passed) {
-        // Either no instrumented run was needed or it failed: the uninstrumented
-        // suite decides how the failure is reported. When it fails too, the run
-        // reports it alone, as when the original baseline runs first.
+    phase_wall_ms.insert(
+        "instrumentedBaseline",
+        instrumented_started.elapsed().as_secs_f64() * 1000.0,
+    );
+    let mut baseline = baseline.ok_or("no baseline was executed")?;
+    if instrumented_first && baseline.outcome != TestOutcome::Passed {
+        // A passing original suite cannot clear a failed validation. Only
+        // replace the failure if the uninstrumented project also fails.
         request.generation += 1;
         request.job_id = "baseline".into();
-        request.kind = "baseline".into();
-        request.mutation = None;
-        request.resident = None;
-        request.collect_coverage = None;
-        request.coverage_dir = None;
         let original_started = Instant::now();
         let original = scheduler.execute(&request);
         phase_wall_ms.insert(
@@ -1754,9 +1750,6 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         if original.outcome != TestOutcome::Passed {
             diagnostics.truncate(diagnostics_before);
             disabled_validation_runs.truncate(validation_runs_before);
-            baseline = original;
-        } else if original_pending {
-            suite_timings.observe(&original, original_started.elapsed().as_secs_f64() * 1000.0);
             baseline = original;
         }
     }
@@ -1774,10 +1767,6 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             hit_counts: None,
         });
     }
-    phase_wall_ms.insert(
-        "instrumentedBaseline",
-        instrumented_started.elapsed().as_secs_f64() * 1000.0,
-    );
     if baseline.outcome == TestOutcome::Passed {
         baseline.file_timings = suite_timings.file_timings();
     }

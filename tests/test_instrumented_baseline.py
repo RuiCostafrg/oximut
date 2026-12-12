@@ -24,7 +24,7 @@ for (;;) {
   appendFileSync(process.env.OXIMUT_FAKE_LOG, JSON.stringify(request) + '\n');
   const instrumented = request.jobId.startsWith('instrumented-baseline');
   const failed = (instrumented && (mode === 'fail' || mode === 'both')) || (!instrumented && request.kind === 'baseline' && (mode === 'original' || mode === 'both'));
-  const passed = instrumented && mode === 'count' ? 2 : failed ? 0 : 1;
+  const passed = (instrumented && mode === 'count') || (mode === 'drift' && sequence === 1) ? 2 : failed ? 0 : 1;
   const acknowledged = request.resident && mode !== 'no-ack';
   const response = { protocol: request.protocol, runId: request.runId, jobId: request.jobId,
     generation: request.generation, ...(acknowledged ? { resident: request.resident.length } : {}),
@@ -222,6 +222,16 @@ class InstrumentedBaseline(unittest.TestCase):
                 self.assertFalse(report['summary']['complete'])
                 self.assertIn(message, json.dumps(report))
                 self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
+
+    def test_later_group_count_drift_blocks_mutants_even_if_original_passes(self):
+        modules = self.modules(selection=False)
+        budget = max(encoded(module) for module in modules.values()) + 64
+        report, requests = self.run_cli('drift', budget=budget)
+        self.assertEqual([r['jobId'] for r in requests],
+                         ['instrumented-baseline-0', 'instrumented-baseline-1', 'baseline'])
+        self.assertEqual(report['baseline']['outcome'], 'infrastructure-error')
+        self.assertIn('changed baseline test counts', json.dumps(report))
+        self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
 
     def test_a_project_that_fails_uninstrumented_is_reported_by_the_original_baseline(self):
         for mode, extra in (('both', ()), ('original', ('--original-baseline',))):

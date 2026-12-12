@@ -354,7 +354,7 @@ class IncrementalCache(unittest.TestCase):
         calls_before = len(self.read_calls())
         report = self.run_oximut(*args, env=base_env, success=False)
         current_calls = self.read_calls()[calls_before:]
-        self.assertEqual(current_calls.count("baseline:baseline"), 1, current_calls)
+        self.assertEqual(current_calls.count("baseline:instrumented-baseline"), 1, current_calls)
         self.assertFalse(report["summary"]["complete"], report)
         self.assertFalse(any("retrying once" in d for d in report["diagnostics"]),
                          report["diagnostics"])
@@ -376,7 +376,7 @@ class IncrementalCache(unittest.TestCase):
         calls_before = len(self.read_calls())
         retried = self.run_oximut(*args, env=base_env)
         current_calls = self.read_calls()[calls_before:]
-        self.assertEqual(current_calls.count("baseline:baseline"), 2, current_calls)
+        self.assertEqual(current_calls.count("baseline:instrumented-baseline"), 2, current_calls)
         self.assertTrue(any("retrying once" in d for d in retried["diagnostics"]),
                         retried["diagnostics"])
         self.assertTrue(retried["summary"]["complete"], retried)
