@@ -63,7 +63,9 @@ class InstrumentedBaseline(unittest.TestCase):
             result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=120)
             self.assertIn(result.returncode, (0, 1, 2), result.stderr)
             requests = [json.loads(line) for line in log.read_text().splitlines()]
-            return json.loads(result.stdout), requests
+            report = json.loads(result.stdout)
+            self.assertNotIn('resident', report['baseline'])
+            return report, requests
 
     def modules(self, selection):
         """The resident modules the CLI plans, from an unconstrained run."""

@@ -2099,6 +2099,9 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     {
         let _ = coverage.expand_ranges();
     }
+    // The scheduler already checked the adapter's resident module count.
+    // That acknowledgement belongs to the wire protocol, not the public report.
+    baseline.resident = None;
     let mut report = Report {
         schema_version: 1,
         run_id,
