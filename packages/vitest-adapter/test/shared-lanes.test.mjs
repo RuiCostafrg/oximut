@@ -275,7 +275,7 @@ import { test, expect } from 'vitest';
 import { appendFileSync } from 'node:fs';
 import { active, count } from './subject';
 appendFileSync(${JSON.stringify(join(s.root, 'events'))}, JSON.stringify({type:'other', id:active, pid:process.pid})+'\\n');
-test('other', () => expect(count()).toBe(0));
+test('other', () => { expect(count()).toBe(0); expect(active).not.toBe('killed'); });
 `,
   );
   const jobs = ['survived', 'killed', 'timeout', 'selected'].map(s.job);
@@ -296,11 +296,11 @@ test('other', () => expect(count()).toBe(0));
   const c = await s.controller();
   const result = await c.runCompact(compactBatch(jobs));
   // A killed mutant stops at its first failure, so how many tests passed before
-  // it depends on file order. Its outcome and failure count must still match.
+  // it depends on file order, and a lane does not even import the files after the
+  // failing one, so it counts no tests of theirs as skipped. Its outcome and failure
+  // count must still match.
   const comparable = (entry) =>
-    entry.outcome === 'failed'
-      ? { outcome: entry.outcome, failed: entry.tests.failed, skipped: entry.tests.skipped }
-      : entry;
+    entry.outcome === 'failed' ? { outcome: entry.outcome, failed: entry.tests.failed } : entry;
   assert.deepEqual(result.lanes.map(evidence).map(comparable), oracle.map(comparable));
   const events = await assertGone(s.root);
   for (const job of jobs) {
@@ -315,6 +315,9 @@ test('other', () => expect(count()).toBe(0));
         own.some((e) => e.type === 'other'),
         true,
       );
+    // Both files fail the killed mutant: the one that runs second is never imported.
+    if (job.jobId === 'killed')
+      assert.equal(own.filter((e) => e.type === 'enter' || e.type === 'other').length, 1);
     assert.equal(
       own.some((e) => e.type === 'after'),
       job.jobId === 'survived',
