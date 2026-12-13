@@ -1529,13 +1529,16 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         if !coverage {
             return Some(group.clone());
         }
+        // Mutant requests carry the maps. A lone module over the budget with its maps
+        // keeps its own run, which refuses it when no request can transport it.
+        let ignore_maps = maps_stripped && encoded_len(&**group) <= budget;
         let left: Vec<_> = group
             .iter()
             .filter(|module| {
                 !probe_transforms.iter().any(|probe| {
                     probe.file == module.file
                         && probe.code == module.code
-                        && (maps_stripped || probe.map == module.map)
+                        && (ignore_maps || probe.map == module.map)
                 })
             })
             .cloned()
@@ -1659,11 +1662,13 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 "instrumented baseline (inactive switching and probes) changed baseline test counts",
             );
         }
-        for index in group.into_iter().chain(covered.iter().copied()) {
-            let validated: Vec<_> = groups[index]
-                .iter()
-                .map(|module| module.file.clone())
-                .collect();
+        // One record per run, however many groups it validated.
+        let validated: Vec<_> = group
+            .iter()
+            .chain(covered)
+            .flat_map(|&index| groups[index].iter().map(|module| module.file.clone()))
+            .collect();
+        if !validated.is_empty() {
             for file in &validated {
                 diagnostics.push(format!(
                     "disabled switching validation: {file}: {:?}",
