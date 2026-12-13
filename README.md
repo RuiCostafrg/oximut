@@ -5,7 +5,8 @@
 Mutation testing for JavaScript and TypeScript, designed around a Rust + Oxc
 instrumentation engine and a thin Vitest adapter.
 
-The [2.0.0 release notes](docs/release-notes-2.0.0.md) explain the change to
+The [2.1.0 release notes](docs/release-notes-2.1.0.md) describe the current
+release. The [2.0.0 notes](docs/release-notes-2.0.0.md) explain the change to
 baseline validation and how to keep the 1.x behavior. Earlier releases include
 [1.2.0](docs/release-notes-1.2.0.md),
 [1.1.1](docs/release-notes-1.1.1.md),
@@ -86,8 +87,8 @@ slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (
 
 Since the [2026-12-10 campaign](benchmarks/results/2026-12-10-three-platforms/README.md), es-toolkit's wall
 ratio fell from 0.27x–0.35x to 0.21x–0.25x and ufo's from 0.30x–0.34x to 0.22x–0.28x across the three
-platforms. pathe did not get faster on arm64, and tslog uses somewhat more memory (within the target). These numbers
-include two changes made after the 2.0.0 release. colord-scale was not rerun; its
+platforms. pathe did not get faster on arm64, and tslog uses somewhat more memory (within the target). The measured
+code is the same as in release 2.1.0. colord-scale was not rerun; its
 [2026-12-08 numbers](benchmarks/results/2026-12-08-three-platforms/README.md#colord-scale-linux-x64-only)
 predate them.
 
