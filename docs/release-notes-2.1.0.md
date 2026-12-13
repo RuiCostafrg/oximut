@@ -48,4 +48,5 @@ on Ubuntu 24.04 x86-64 or arm64, or macOS 15 on Apple silicon.
 - Once the tap update lands, run `brew install RuiCostafrg/tap/oximut` for
   a new installation or `brew upgrade oximut` for an existing one.
 - On Ubuntu x86-64, pin the [GitHub Action](https://github.com/RuiCostafrg/oximut/blob/v2.1.0/docs/distribution.md#github-action)
-  to `RuiCostafrg/oximut@v2.1.0` and set its `version` input to `v2.1.0`.
+  to the full commit SHA of the `v2.1.0` tag and set its `version` input to
+  `2.1.0`.
