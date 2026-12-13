@@ -180,7 +180,8 @@ with control job ID `baseline` requires one original job. An instrumented-first
 report must name the first instrumented job and excludes the original job from
 the expected capture. In both cases disabled-validation jobs must
 match the CLI's single `instrumented-baseline` or indexed
-`instrumented-baseline-N` names. Complete qualified coverage with no group record
+`instrumented-baseline-N` names. One run is one record: a coverage run that
+validated several groups lists all their files. Complete qualified coverage with no group record
 marked `coverage: true` proves a separate coverage-only baseline, which precedes
 the group runs and is absent from `disabledValidationRuns`; count it when deriving
 these job IDs.

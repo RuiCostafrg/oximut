@@ -1502,6 +1502,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         .flat_map(|(index, group)| group.iter().map(move |module| (module.file.clone(), index)))
         .collect();
     let mut coverage_size = encoded_len(&probe_transforms);
+    // The coverage run below carries the probes without their source maps.
+    let mut maps_stripped = false;
     // The coverage run needs the probes' code, not their source maps, and a high
     // resolution map is several times the size of its module: a project with
     // thousands of mutants would otherwise lose test selection for want of a few
@@ -1519,6 +1521,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
              the coverage run carries their code without source maps ({stripped} bytes)"
         ));
         coverage_size = stripped;
+        maps_stripped = true;
     }
     let coverage_fits = coverage_size <= budget;
     // Resident modules identical to a coverage transform are not sent twice.
@@ -1526,13 +1529,16 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         if !coverage {
             return Some(group.clone());
         }
+        // Mutant requests carry the maps. A lone module over the budget with its maps
+        // keeps its own run, which refuses it when no request can transport it.
+        let ignore_maps = maps_stripped && encoded_len(&**group) <= budget;
         let left: Vec<_> = group
             .iter()
             .filter(|module| {
                 !probe_transforms.iter().any(|probe| {
                     probe.file == module.file
                         && probe.code == module.code
-                        && probe.map == module.map
+                        && (ignore_maps || probe.map == module.map)
                 })
             })
             .cloned()
@@ -1545,14 +1551,27 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         && coverage_size
             .saturating_add(residual(&groups[0], true).map_or(0, |left| encoded_len(&left)))
             <= budget;
-    let mut runs: Vec<(Option<usize>, bool)> = vec![];
+    // Each run: the module group it validates, whether it collects coverage, and the
+    // other groups whose code the coverage run already executed.
+    let mut runs: Vec<(Option<usize>, bool, Vec<usize>)> = vec![];
     if combined {
-        runs.push((Some(0), true));
+        runs.push((Some(0), true, vec![]));
     } else {
+        let mut covered = vec![];
         if collect && coverage_fits {
-            runs.push((None, true));
+            // The coverage transform is the exact shared module mutants execute, so a group
+            // whose modules are all in it was validated by that one inactive run; only the
+            // source maps differ when they were left out of the request.
+            covered = (0..groups.len())
+                .filter(|&index| residual(&groups[index], true).is_none())
+                .collect();
+            runs.push((None, true, covered.clone()));
         }
-        runs.extend((0..groups.len()).map(|index| (Some(index), false)));
+        runs.extend(
+            (0..groups.len())
+                .filter(|index| !covered.contains(index))
+                .map(|index| (Some(index), false, vec![])),
+        );
     }
     diagnostics[execution_diagnostic].push_str(if instrumented_first {
         "; baseline=instrumented-first"
@@ -1561,7 +1580,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     } else {
         "; baseline=original-and-instrumented"
     });
-    for (run, &(group, coverage)) in runs.iter().enumerate() {
+    for (run, (group, coverage, covered)) in runs.iter().map(|(g, c, v)| (*g, *c, v)).enumerate() {
         if baseline
             .as_ref()
             .is_some_and(|r| r.outcome != TestOutcome::Passed)
@@ -1643,11 +1662,13 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 "instrumented baseline (inactive switching and probes) changed baseline test counts",
             );
         }
-        if let Some(index) = group {
-            let validated: Vec<_> = groups[index]
-                .iter()
-                .map(|module| module.file.clone())
-                .collect();
+        // One record per run, however many groups it validated.
+        let validated: Vec<_> = group
+            .iter()
+            .chain(covered)
+            .flat_map(|&index| groups[index].iter().map(|module| module.file.clone()))
+            .collect();
+        if !validated.is_empty() {
             for file in &validated {
                 diagnostics.push(format!(
                     "disabled switching validation: {file}: {:?}",

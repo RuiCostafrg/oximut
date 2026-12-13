@@ -138,7 +138,7 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assert_mutants_serve(requests, coverage, grouped=True)
         self.assert_records(report, [FILES], coverage=True)
 
-    def test_oversized_groups_split_validation_and_keep_coverage_when_it_fits(self):
+    def test_one_coverage_run_validates_every_group_whose_modules_it_executes(self):
         modules = self.modules(selection=True)
         sizes = [encoded(modules[file]) for file in FILES]
         coverage = sum(sizes) + len(sizes) + 1
@@ -148,17 +148,12 @@ class InstrumentedBaseline(unittest.TestCase):
         report, requests = self.run_cli(selection=True, budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
-        self.assertEqual(jobs, ['instrumented-baseline-0',
-                                'instrumented-baseline-1', 'instrumented-baseline-2'])
-        coverage_run, *validations = requests[0:3]
-        self.assertEqual(sorted(m['file'] for m in coverage_run['collectCoverage']), FILES)
-        self.assertNotIn('resident', coverage_run)
-        for request, file in zip(validations, FILES):
-            self.assertNotIn('collectCoverage', request)
-            self.assertEqual([m['file'] for m in request['resident']], [file])
-            self.assertLessEqual(encoded(request['resident']), budget)
+        self.assertEqual(jobs, ['instrumented-baseline'])
+        self.assertEqual(sorted(m['file'] for m in requests[0]['collectCoverage']), FILES)
+        self.assertNotIn('resident', requests[0])
         self.assert_mutants_serve(requests, modules, grouped=False)
-        self.assert_records(report, [[file] for file in FILES], coverage=False)
+        # One run is one record, however many groups it validated.
+        self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report))
 
     def test_coverage_that_only_its_source_maps_make_too_large_travels_without_them(self):
@@ -170,22 +165,38 @@ class InstrumentedBaseline(unittest.TestCase):
         report, requests = self.run_cli(selection=True, budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
-        self.assertEqual(jobs, ['instrumented-baseline-0',
-                                'instrumented-baseline-1', 'instrumented-baseline-2'])
-        coverage_run, *validations = requests[0:3]
-        self.assertEqual(sorted(m['file'] for m in coverage_run['collectCoverage']), FILES)
-        for probe in coverage_run['collectCoverage']:
+        self.assertEqual(jobs, ['instrumented-baseline'])
+        self.assertEqual(sorted(m['file'] for m in requests[0]['collectCoverage']), FILES)
+        for probe in requests[0]['collectCoverage']:
             self.assertIn('__oximut_m3_hit__', probe['code'])
             self.assertEqual(probe['code'], modules[probe['file']]['code'])
             self.assertEqual(probe['map']['mappings'], '')
-        self.assertLessEqual(encoded(coverage_run['collectCoverage']), budget)
+        self.assertLessEqual(encoded(requests[0]['collectCoverage']), budget)
         self.assertIn('without source maps', ' '.join(report['diagnostics']))
-        # The modules mutants run are validated and served with their maps, in groups.
-        for request, file in zip(validations, FILES):
-            self.assertEqual([m['file'] for m in request['resident']], [file])
-            self.assertEqual(request['resident'][0]['map'], modules[file]['map'])
+        # The validated code is what mutants run, and they still get its maps.
         self.assert_mutants_serve(requests, modules, grouped=False)
+        self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report['baseline']))
+
+    def test_a_module_its_source_map_makes_untransportable_is_refused_before_mutants(self):
+        source = SOURCES[:1]
+        _, requests = self.run_cli(selection=True, sources=source)
+        module = next(r for r in requests if r['kind'] == 'mutant')['mutation']
+        stripped = {**module, 'map': {**module['map'], 'mappings': '', 'sourcesContent': []}}
+        # The coverage run fits without the map, but no mutant request fits with it.
+        budget = encoded([stripped]) + 256
+        self.assertGreater(encoded(module), budget + budget // 7)
+        report, requests = self.run_cli(selection=True, budget=budget, sources=source)
+        self.assertIn('without source maps', ' '.join(report['diagnostics']))
+        # Coverage itself was sent and fits: only the module with its map is refused.
+        self.assertEqual(requests[0]['jobId'], 'instrumented-baseline-0')
+        self.assertEqual([m['file'] for m in requests[0]['collectCoverage']], FILES[:1])
+        self.assertLessEqual(encoded(requests[0]['collectCoverage']), budget)
+        self.assertFalse([r for r in requests if r.get('resident')])
+        self.assertFalse([r for r in requests if r['kind'] == 'mutant'])
+        self.assertEqual(report['baseline']['outcome'], 'infrastructure-error')
+        self.assertIn('cannot be validated', report['baseline']['errors'][0])
+        self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
 
     def test_untransportable_module_is_refused_before_dispatch(self):
         modules = self.modules(selection=False)
