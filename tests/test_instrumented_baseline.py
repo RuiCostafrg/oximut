@@ -188,6 +188,11 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assertGreater(encoded(module), budget + budget // 7)
         report, requests = self.run_cli(selection=True, budget=budget, sources=source)
         self.assertIn('without source maps', ' '.join(report['diagnostics']))
+        # Coverage itself was sent and fits: only the module with its map is refused.
+        self.assertEqual(requests[0]['jobId'], 'instrumented-baseline-0')
+        self.assertEqual([m['file'] for m in requests[0]['collectCoverage']], FILES[:1])
+        self.assertLessEqual(encoded(requests[0]['collectCoverage']), budget)
+        self.assertFalse([r for r in requests if r.get('resident')])
         self.assertFalse([r for r in requests if r['kind'] == 'mutant'])
         self.assertEqual(report['baseline']['outcome'], 'infrastructure-error')
         self.assertIn('cannot be validated', report['baseline']['errors'][0])
