@@ -454,7 +454,12 @@ function startZygote(entry, args, options, template) {
       env,
       stdio: 'pipe',
       serialization: 'advanced',
-      execArgv: [...(options.execArgv ?? []), '--single-threaded'],
+      execArgv: [
+        ...(options.execArgv ?? []),
+        '--single-threaded',
+        // The lane runner's idle stop reads Node's timer lists (idle-stop.cjs).
+        ...(process.env.OXIMUT_IDLE_STOP === 'off' ? [] : ['--expose-internals']),
+      ],
     },
   ]);
   counters.zygotes++;

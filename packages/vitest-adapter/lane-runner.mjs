@@ -38,11 +38,18 @@ const trace = process.env.OXIMUT_TRACE_TIMELINE
   ? createRequire(import.meta.url)('./timeline.cjs')
   : undefined;
 
+// Idle stop (idle-stop.cjs): only a worker started with `--expose-internals`, the zygote's
+// lane workers, can prove that a hung test has nothing left to wake it. Others load nothing.
+const idleStop = process.execArgv.includes('--expose-internals')
+  ? createRequire(import.meta.url)('./idle-stop.cjs')
+  : undefined;
+
 // bail must remain zero: stock bail cancels every project in the controller.
 export default class LaneRunner extends TestRunner {
   constructor(config) {
     super(config);
     installHitLimit();
+    this.oximutIdle = idleStop?.create(this);
     if (!trace) return;
     // Vitest-side phases of one lane worker: runner built, collection (importing
     // and registering the test files), execution of the collected tests.
@@ -83,7 +90,19 @@ export default class LaneRunner extends TestRunner {
     return super.importFile(filepath, source);
   }
 
+  // The idle stop watches one attempt of a test, its hooks included.
+  onBeforeTryTask(task, options) {
+    super.onBeforeTryTask?.(task, options);
+    this.oximutIdle?.begin(task);
+  }
+
+  onAfterRetryTask(task, options) {
+    this.oximutIdle?.end();
+    super.onAfterRetryTask?.(task, options);
+  }
+
   onAfterRunTask(task) {
+    this.oximutIdle?.end();
     super.onAfterRunTask(task);
     if (task.result?.state === 'fail') {
       this.cancel('test-failure');

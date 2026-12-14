@@ -14,6 +14,8 @@ if (addonPath) {
   const { signals } = require('node:os').constants;
   const addon = require(addonPath);
   delete process.env.OXIMUT_ZYGOTE_ADDON;
+  // The lane runner's idle stop reads libuv's state through the same addon (idle-stop.cjs).
+  globalThis[Symbol.for('oximut.addon')] = addon;
   // Opt-in diagnostic timeline (OXIMUT_TRACE_TIMELINE); see ../timeline.cjs.
   const trace = process.env.OXIMUT_TRACE_TIMELINE ? require('../timeline.cjs') : undefined;
   const signalNames = Object.fromEntries(
