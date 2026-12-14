@@ -136,7 +136,7 @@ check), and does nothing if any one is not met or not recognised:
 | sockets, servers, UDP, TTYs, polls, child processes, watchers, signals, worker threads, message ports | no active handle of a kind that can deliver events except the IPC channel; every active child process, watcher, signal and stream handle, and every async handle, is one the zygote had before any program code (compared by address, kind, descriptor and callback or signal number, not by count), so a worker thread, `MessagePort`, server or `process.on('SIGHUP')` anywhere, module load and setup files included, is new |
 | another libuv timer (the V8 platform's delayed tasks, an addon) | libuv's `uv_backend_timeout` is -1, or due more than a second after the deadline, and no handle is pending or closing |
 | a reply from the Vitest main process (a dynamic import, `toMatchFileSnapshot`, any RPC) | the worker's IPC traffic is tracked at `process._send` and `message`: a query with an id is pending until its reply arrives, and a message that is not recognised turns the stop off |
-| V8 platform tasks no libuv handle shows | a process that called asynchronous `WebAssembly`, `Atomics.waitAsync` or `FinalizationRegistry.prototype.register` from program code never stops (Node's own registries, in undici, are ignored) |
+| V8 platform tasks no libuv handle shows | a process that called asynchronous `WebAssembly`, `Atomics.waitAsync` or `FinalizationRegistry.prototype.register` from program code never stops (Node's own registries, in undici, and Vitest's mock registry are ignored) |
 
 As an extra margin, not a replacement, the first check is made only after the test has run for
 500 ms, and the same state, with no poll event and no IPC message between, must be seen at

@@ -397,6 +397,30 @@ idleTest(
   },
 );
 
+// Vitest's mock registry registers every `vi.fn()` with a FinalizationRegistry whose callback
+// only forgets bookkeeping: it must not count as a program's registry.
+idleTest(
+  'a hanging lane that used vi.fn() is still stopped early',
+  { timeout: 120000 },
+  async (t) => {
+    const source = `import { test, expect, vi } from 'vitest';
+import { fn } from './subject';
+const spy = vi.fn();
+test('fn', async () => {
+  spy();
+  expect(spy).toHaveBeenCalled();
+  expect(await fn()).toBe(1);
+});`;
+    const stopped = await lanes(t, ['none', 'hang'], {}, { source });
+    assert.deepEqual(
+      stopped.lanes.map((lane) => lane.outcome),
+      ['passed', 'timeout'],
+      stopped.diagnostics,
+    );
+    assert.ok(stopped.elapsedMs < 4500, `took ${stopped.elapsedMs} ms`);
+  },
+);
+
 // User code that runs before the test (module load, a setup file, in a precollected template,
 // which evaluates the file before the fork) must not be able to hide a wake-up source from
 // the stop: the handles that exist and the APIs that were used are taken before any of it.

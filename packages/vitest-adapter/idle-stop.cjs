@@ -184,25 +184,32 @@ function watchPlatformApis(platform) {
   const register = globalThis.FinalizationRegistry?.prototype?.register;
   if (typeof register === 'function') {
     FinalizationRegistry.prototype.register = disguise(function (...args) {
-      // Node's own registries (undici's, for streams nobody holds any more) cannot be what a
-      // test waits for; the caller's file tells them apart.
-      if (!platform.used && !calledFromNode()) mark('FinalizationRegistry');
+      // Node's own registries (undici's, for streams nobody holds any more) and Vitest's mock
+      // registry (its callback only forgets a mock's bookkeeping) cannot be what a test waits
+      // for; the caller's file tells them apart.
+      if (!platform.used && !calledFromInert()) mark('FinalizationRegistry');
       return Reflect.apply(register, this, args);
     }, register);
   }
 }
 
-/** Whether the function that called our caller is Node's own code. Cheap: no source maps. */
-function calledFromNode() {
+const INERT_CALLER = /[\\/]node_modules[\\/](?:@vitest[\\/]spy|vitest[\\/]dist)[\\/]/;
+
+/**
+ * Whether the function that called our caller is Node's own code or Vitest's mock registry,
+ * whose finalizer does nothing a test can observe. Cheap: no source maps.
+ */
+function calledFromInert() {
   const { prepareStackTrace, stackTraceLimit } = Error;
   try {
     Error.stackTraceLimit = 3;
     Error.prepareStackTrace = (_, sites) => sites;
     const holder = {};
-    Error.captureStackTrace(holder, calledFromNode);
+    Error.captureStackTrace(holder, calledFromInert);
     // [0] is the replaced `register`, [1] its caller.
     const site = holder.stack?.[1];
-    return String(site?.getFileName?.() ?? '').startsWith('node:internal/');
+    const file = String(site?.getFileName?.() ?? '');
+    return file.startsWith('node:internal/') || INERT_CALLER.test(file);
   } catch {
     return false;
   } finally {
