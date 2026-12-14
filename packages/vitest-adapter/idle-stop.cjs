@@ -237,6 +237,7 @@ function prepare() {
   const addon = internals ? loadAddon() : undefined;
   prepared = { internals, addon, platform: { used: undefined }, baseline: new Set() };
   if (!internals || !addon) return prepared;
+  prepared.rpc = trackRpc();
   watchPlatformApis(prepared.platform);
   for (const row of addon.loopCensus().handles) prepared.baseline.add(handleKey(row));
   const index = process.execArgv.indexOf('--expose-internals');
@@ -261,12 +262,14 @@ function prepare() {
  */
 function create(runner) {
   if (process.env.OXIMUT_IDLE_STOP === 'off') return undefined;
-  const { internals, addon, platform, baseline } = prepare();
-  if (!internals || !addon) return undefined;
+  const { internals, addon, platform, baseline, rpc } = prepare();
+  if (!internals || !addon || !rpc) return undefined;
   // A custom environment is program code that runs before the runner exists.
   if (globalThis.__vitest_worker__?.ctx?.environment?.name !== 'node') return undefined;
-  const rpc = trackRpc();
-  if (!rpc) return undefined;
+  // The channel was hooked in the zygote; what it has seen so far is the zygote's own talk.
+  rpc.pending.clear();
+  rpc.traffic = 0;
+  rpc.understood = true;
 
   let test;
   let timer;
