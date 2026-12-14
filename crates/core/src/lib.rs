@@ -130,6 +130,16 @@ pub struct Request {
     /// selection precollection cannot serve), `None` means the option is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precollect: Option<bool>,
+    /// With `precollect: Some(false)` for a load-time mutant: `Some(true)` lets its worker
+    /// fork from a gated template, which ran the first selected test file up to this
+    /// mutant's module (docs/zygote.md). `None` keeps the ordinary zygote path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<bool>,
+    /// With `gate`: the largest time a selected test file takes besides its tests in the
+    /// baseline (import, setup, collection), an upper bound of what a gated template saves
+    /// this lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_ms: Option<u64>,
     /// A lane of the shared controller: stop its worker as a timeout once the worker
     /// has used this much CPU time since it was asked to run, even if the wall-clock
     /// `deadline_ms` is still far off. A looping mutant burns CPU, a slow one does not
@@ -939,6 +949,8 @@ mod tests {
             selection: None,
             bypass_zygote: None,
             precollect: None,
+            gate: None,
+            gate_ms: None,
             cpu_budget_ms: None,
             hit_limit: None,
         };
@@ -997,6 +1009,8 @@ mod tests {
             selection: None,
             bypass_zygote: None,
             precollect: None,
+            gate: None,
+            gate_ms: None,
             cpu_budget_ms: None,
             hit_limit: None,
         };

@@ -96,6 +96,12 @@ export function validateRequest(value) {
     throw new Error('Invalid bypassZygote');
   if (value.precollect !== undefined && typeof value.precollect !== 'boolean')
     throw new Error('Invalid precollect');
+  if (value.gate !== undefined && typeof value.gate !== 'boolean') throw new Error('Invalid gate');
+  if (
+    value.gateMs !== undefined &&
+    (typeof value.gateMs !== 'number' || !Number.isFinite(value.gateMs) || value.gateMs < 0)
+  )
+    throw new Error('Invalid gateMs');
   if (value.lanes !== undefined) {
     if (
       value.kind !== 'mutant' ||

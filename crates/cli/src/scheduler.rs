@@ -403,6 +403,20 @@ fn min_template_lanes() -> usize {
         .filter(|value| *value >= 1)
         .unwrap_or(6)
 }
+/// What a gated template costs to build, in milliseconds the lanes sharing it must save together
+/// (the adapter reads the same variable; docs/zygote.md).
+fn min_gate_saving_ms() -> f64 {
+    std::env::var("OXIMUT_GATE_MIN_SAVING_MS")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(1000.0)
+}
+/// The share of a lane's baseline fixed time a gated template is assumed to save.
+const GATE_SAVED_SHARE: f64 = 0.5;
+/// A set of lanes one helper serves: the resident module set, the module a gated template stops at
+/// (none for a plain template) and the selected files.
+type HelperSet<'a> = (usize, Option<&'a str>, &'a [String]);
 fn split_unshared(jobs: Jobs) -> (Jobs, Jobs) {
     jobs.into_iter()
         .partition(|(_, job)| job.resident.is_some())
@@ -425,10 +439,11 @@ fn split_unshared(jobs: Jobs) -> (Jobs, Jobs) {
 /// set's lanes stay together.
 fn group_by_helper(jobs: Jobs) -> Jobs {
     let min_template_lanes = min_template_lanes();
+    let min_gate_saving = min_gate_saving_ms();
     let mut residents: HashMap<usize, usize> = HashMap::new();
-    // (resident, files) -> (lanes, first position, largest deadline)
-    let mut sets: HashMap<(usize, &[String]), (usize, usize, u64)> = HashMap::new();
-    let keys: Vec<(usize, Option<&[String]>)> = jobs
+    // (resident, gated module, files) -> (lanes, first position, largest deadline, saving)
+    let mut sets: HashMap<HelperSet, (usize, usize, u64, f64)> = HashMap::new();
+    let keys: Vec<(usize, Option<HelperSet>)> = jobs
         .iter()
         .map(|(_, job)| {
             let set = job
@@ -440,31 +455,44 @@ fn group_by_helper(jobs: Jobs) -> Jobs {
             let files = job
                 .selection
                 .as_ref()
-                .filter(|selection| job.precollect == Some(true) && selection.mode == "files")
+                .filter(|selection| selection.mode == "files")
                 .map(|selection| selection.files.as_slice())
                 .filter(|files| !files.is_empty());
-            if let Some(files) = files {
+            // A load-time lane forks from the gated template of its module, which is keyed by
+            // the module as well as the files.
+            let key = files.and_then(|files| match (job.precollect, job.gate, &job.mutation) {
+                (Some(true), _, _) => Some((resident, None, files)),
+                (Some(false), Some(true), Some(mutation)) => {
+                    Some((resident, Some(mutation.file.as_str()), files))
+                }
+                _ => None,
+            });
+            if let Some(key) = key {
                 let next = sets.len();
-                let entry = sets.entry((resident, files)).or_insert((0, next, 0));
+                let entry = sets.entry(key).or_insert((0, next, 0, 0.0));
                 entry.0 += 1;
                 entry.2 = entry.2.max(job.deadline_ms);
+                entry.3 += job.gate_ms.unwrap_or(0) as f64 * GATE_SAVED_SHARE;
             }
-            (resident, files)
+            (resident, key)
         })
         .collect();
     let order: Vec<(usize, usize, std::cmp::Reverse<u64>, usize)> = keys
         .into_iter()
         .zip(jobs.iter())
         .enumerate()
-        .map(|(position, ((resident, files), (_, job)))| {
-            match files.map(|files| sets[&(resident, files)]) {
-                Some((lanes, first, cost)) if lanes >= min_template_lanes => {
+        .map(
+            |(position, ((resident, key), (_, job)))| match key.map(|key| (key, sets[&key])) {
+                Some((key, (lanes, first, cost, saving)))
+                    if lanes >= min_template_lanes
+                        && (key.1.is_none() || saving >= min_gate_saving) =>
+                {
                     (resident, 1, std::cmp::Reverse(cost), first)
                 }
-                Some((_, first, cost)) => (resident, 0, std::cmp::Reverse(cost), first),
+                Some((_, (_, first, cost, _))) => (resident, 0, std::cmp::Reverse(cost), first),
                 None => (resident, 0, std::cmp::Reverse(job.deadline_ms), position),
-            }
-        })
+            },
+        )
         .collect();
     let mut ordered: Vec<_> = order.into_iter().zip(jobs).collect();
     ordered.sort_by_key(|(key, _)| *key);
@@ -1912,6 +1940,50 @@ mod tests {
                 10, 12, 14, 16, 18, 20, // `a`
                 5,
                 4, // the other resident set: the set `a` (one lane, 100), then the zygote lane (100)
+            ]
+        );
+    }
+
+    #[test]
+    fn load_time_lanes_of_one_module_run_next_to_each_other_when_a_gated_template_pays() {
+        let one = Arc::new(vec![]);
+        let job = |id: usize, module: &str, gate_ms: u64| {
+            let mut job = request();
+            job.resident = Some(one.clone());
+            job.precollect = Some(false);
+            job.gate = Some(true);
+            job.gate_ms = Some(gate_ms);
+            job.deadline_ms = 1000;
+            job.mutation = Some(Mutation {
+                id: id.to_string(),
+                file: module.into(),
+                code: "".into(),
+                map: Arc::new(serde_json::Value::Null),
+            });
+            job.selection = serde_json::from_value(serde_json::json!({
+                "mode": "files", "files": ["t"], "selectedTests": 1, "totalTests": 1, "reasons": []
+            }))
+            .unwrap();
+            (id, job)
+        };
+        let mut jobs = Vec::new();
+        // `big` saves 6 x 400 x 0.5 = 1200 ms together, a template's worth; `small` saves 300 ms
+        // and goes with the general zygote's lanes, so does `few` (too few lanes).
+        for id in 0..6 {
+            jobs.push(job(id, "small", 100));
+            jobs.push(job(10 + id, "big", 400));
+        }
+        jobs.push(job(20, "few", 10_000));
+        let ids = group_by_helper(jobs)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                0, 1, 2, 3, 4, 5,
+                20, // the zygote's lanes and the sets that do not pay, in order
+                10, 11, 12, 13, 14, 15, // `big`
             ]
         );
     }

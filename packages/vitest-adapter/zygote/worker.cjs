@@ -21,10 +21,13 @@ if (addonPath) {
   );
   // A precollect template reports whether its collect left anything a fork must not
   // share (see quiescence.cjs). It listens before the readiness count below.
+  const warm = process.env.OXIMUT_ZYGOTE_WARM === '1';
   const quiescence =
-    process.env.OXIMUT_ZYGOTE_WARM === '1' && process.env.OXIMUT_ZYGOTE_PRECOLLECT_GUARD !== 'off'
+    warm && process.env.OXIMUT_ZYGOTE_PRECOLLECT_GUARD !== 'off'
       ? require('./quiescence.cjs').watchCollect()
       : undefined;
+  // A gated template also needs to know whether an RPC call is in flight when it stops.
+  const rpcTracking = warm ? require('./quiescence.cjs').trackRpc() : undefined;
   const children = new Map();
   const queue = [];
   let inflight = false;
@@ -54,6 +57,7 @@ if (addonPath) {
     process.removeAllListeners('SIGCHLD');
     clearInterval(reaper);
     quiescence?.dispose();
+    rpcTracking?.dispose();
     // Node cached the zygote's pid at bootstrap.
     Object.defineProperty(process, 'pid', {
       value: addon.getpid(),

@@ -8,7 +8,9 @@
 //   - left active handles or requests beyond those it started with,
 //   - left a timer pending,
 //   - wrote or created files or directories, or
-//   - started a child process.
+//   - started a child process, or
+//   - (gated templates only, see lane-runner.mjs) changed the process environment: a fork
+//     replaces the environment with its own, which would drop what the collect set.
 // Any of these makes the template ineligible: its mutants take the ordinary
 // zygote path, which is still correct, only slower. The verdict goes to the pool
 // as a zygote message just before Vitest's own end-of-collect response, so the
@@ -83,6 +85,7 @@ function createGuard() {
   let fsWrites = [];
   let children = [];
   let pendingTimers = new Map();
+  let envBefore;
 
   const record = (list, kind, target) => {
     if (list.length < MAX_RECORDED) list.push(target ? `${kind} ${target}` : kind);
@@ -192,6 +195,7 @@ function createGuard() {
       void process.stdout;
       void process.stderr;
       before = counts(process.getActiveResourcesInfo?.() ?? []);
+      envBefore = process.env.OXIMUT_ZYGOTE_GATE ? { ...process.env } : undefined;
       install();
     },
     finish() {
@@ -202,11 +206,23 @@ function createGuard() {
         const extra = count - (before?.get(type) ?? 0);
         if (extra > 0) handles.push(extra > 1 ? `${type} x${extra}` : type);
       }
+      // Vitest sets its own VITEST_* variables and SSR for the run.
+      const env = envBefore
+        ? [...new Set([...Object.keys(envBefore), ...Object.keys(process.env)])]
+            .filter(
+              (name) =>
+                name !== 'SSR' &&
+                !name.startsWith('VITEST_') &&
+                envBefore[name] !== process.env[name],
+            )
+            .slice(0, MAX_RECORDED)
+        : [];
       const reasons = {
         handles,
         timers: [...new Set(pendingTimers.values())],
         fsWrites,
         children,
+        env,
       };
       pendingTimers = new Map();
       const eligible = Object.values(reasons).every((list) => list.length === 0);
@@ -264,4 +280,30 @@ function watchCollect() {
   };
 }
 
-module.exports = { watchCollect, createGuard };
+/**
+ * Count the RPC calls the worker has made and has no answer to (birpc: a request carries
+ * `t: 'q'` and an id, its answer `t: 's'` and the same id). A gated template reads the count to
+ * know that nothing is in flight when its collect stops (lane-runner.mjs).
+ */
+function trackRpc() {
+  const unanswered = new Set();
+  globalThis.__oximut_rpc_pending__ = () => unanswered.size;
+  const onMessage = (message) => {
+    if (message?.t === 's' && message.i !== undefined) unanswered.delete(message.i);
+  };
+  process.on('message', onMessage);
+  const original = process.send;
+  process.send = function oximutRpcSend(message, ...rest) {
+    if (message?.t === 'q' && message.i !== undefined) unanswered.add(message.i);
+    return Reflect.apply(original, this, [message, ...rest]);
+  };
+  return {
+    // A forked child is not a template: stop counting.
+    dispose() {
+      process.removeListener('message', onMessage);
+      delete globalThis.__oximut_rpc_pending__;
+    },
+  };
+}
+
+module.exports = { watchCollect, trackRpc, createGuard };

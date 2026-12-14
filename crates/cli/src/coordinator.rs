@@ -1353,6 +1353,8 @@ impl Ineligible {
                 ("timers", "timers"),
                 ("fsWrites", "fs writes"),
                 ("children", "child processes"),
+                ("env", "environment changes"),
+                ("gate", "gated template"),
             ] {
                 // "Timeout x2" and "mkdtempSync /tmp/x": the kind, without detail.
                 let kinds = report

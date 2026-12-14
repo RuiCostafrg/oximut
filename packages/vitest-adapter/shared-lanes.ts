@@ -68,6 +68,24 @@ function minLanesPerTemplate(): number {
   const value = Number(process.env.OXIMUT_PRECOLLECT_MIN_LANES);
   return Number.isInteger(value) && value >= 1 ? value : DEFAULT_MIN_LANES_PER_TEMPLATE;
 }
+// A gated template (docs/zygote.md) is built for the load-time mutants of one module that share a
+// file set: it boots like any template and then evaluates the modules the first file imports
+// before the mutated one, about 0.8 s of CPU and a slot's worth of waiting on a loaded machine
+// (docs/zygote.md has the measurements). A lane saves at most the first file's fixed time
+// (`gateMs`, from the baseline) and, measured, about half of it; the template is built when the
+// lanes of the batch that share it would save together more than this much.
+// `OXIMUT_GATE_MIN_SAVING_MS` overrides it for measuring.
+const DEFAULT_GATE_MIN_SAVING_MS = 1000;
+const GATE_SAVED_SHARE = 0.5;
+function minGateSavingMs(): number {
+  const value = Number(process.env.OXIMUT_GATE_MIN_SAVING_MS);
+  return Number.isFinite(value) && value >= 0 ? value : DEFAULT_GATE_MIN_SAVING_MS;
+}
+/** A gated template's key names the module it stops at; a plain one is the list of files. */
+function gateOf(key: string): string | undefined {
+  const parsed = JSON.parse(key) as string[] | { gate: string; files: string[] };
+  return Array.isArray(parsed) ? undefined : parsed.gate;
+}
 // Vitest APIs whose effects a template cannot hand to a later run of the same
 // file: they act on module registries or process-wide state at load time.
 const TEMPLATE_UNSAFE =
@@ -710,14 +728,25 @@ export class SharedLanes {
       for (const [position, job] of jobs.entries())
         keys[position] = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
       const lanes = new Map<string, number>();
-      for (const key of keys) if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
+      // What a gated template's lanes can save together, from the baseline's fixed time.
+      const saving = new Map<string, number>();
+      for (const [position, key] of keys.entries()) {
+        if (!key) continue;
+        lanes.set(key, (lanes.get(key) ?? 0) + 1);
+        saving.set(key, (saving.get(key) ?? 0) + (jobs[position].gateMs ?? 0) * GATE_SAVED_SHARE);
+      }
       // A template that already exists costs nothing more; a new one is built only for
       // a file set that enough of this batch's lanes share. The other lanes take the
       // ordinary zygote path, which gives the same outcomes.
       const minimum = minLanesPerTemplate();
       const wanted = new Set(
         [...lanes]
-          .filter(([key, count]) => count >= minimum || this.templates.has(key))
+          .filter(
+            ([key, count]) =>
+              this.templates.has(key) ||
+              (count >= minimum &&
+                (gateOf(key) === undefined || (saving.get(key) ?? 0) >= minGateSavingMs())),
+          )
           .map(([key]) => key),
       );
       // A lane whose file set gets no template is a lane without one from here on.
@@ -1215,6 +1244,8 @@ export class SharedLanes {
     project: Context['projects'][number],
   ): Promise<string | undefined> {
     const key = await this.templateCandidate(job, files, project);
+    // A gated template is only worth its build with enough lanes sharing it (see runRolling).
+    if (key && gateOf(key) !== undefined) return undefined;
     return key && (await this.warm(key, files)) ? key : undefined;
   }
 
@@ -1224,7 +1255,13 @@ export class SharedLanes {
     files: string[],
     project: Context['projects'][number],
   ): Promise<string | undefined> {
-    if (job.precollect !== true || job.selection?.mode !== 'files' || files.length === 0)
+    // A load-time mutant (`precollect: false`) may use a gated template of its module.
+    const gated = job.precollect !== true && job.gate === true && !!job.mutation?.file;
+    if (
+      (job.precollect !== true && !gated) ||
+      job.selection?.mode !== 'files' ||
+      files.length === 0
+    )
       return undefined;
     for (const file of [...files, ...project.config.setupFiles]) {
       let safe = this.safeFiles.get(file);
@@ -1234,7 +1271,9 @@ export class SharedLanes {
       }
       if (!safe) return undefined;
     }
-    return JSON.stringify(files);
+    return gated
+      ? JSON.stringify({ gate: resolve(job.mutation!.file), files })
+      : JSON.stringify(files);
   }
 
   private dropTemplates() {
@@ -1305,13 +1344,16 @@ export class SharedLanes {
     trace?.emit('controller', 'template_build_begin', { key });
     if (project && this.templatePool) {
       // The controller's own environment can name a mutant: the template has none.
+      // A gated template collects the first file only, and its run stops at the gate.
+      const gate = gateOf(key);
       project.config.env = {
         ...project.config.env,
         OXIMUT_ZYGOTE_TEMPLATE: key,
         OXIMUT_ZYGOTE_WARM: '1',
+        OXIMUT_ZYGOTE_GATE: gate ?? '',
         OXIMUT_ACTIVE_MUTANT: '',
       };
-      this.warmFiles = files;
+      this.warmFiles = gate ? files.slice(0, 1) : files;
       try {
         const spec = (await ctx.globTestSpecifications()).find(
           (candidate) =>

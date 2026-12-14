@@ -271,6 +271,62 @@ has finished and its exit has been reaped; on Linux the two most recent stay for
 batch that selects the same files, on macOS none do. The diagnostics report how many mutants were
 eligible.
 
+## Gated templates (load-time mutants)
+
+A mutant evaluated while a module loads cannot use a precollected template: the template
+evaluated the mutated module already, with no mutant active. Each such mutant used to fork from
+the plain zygote and import the first test file's whole module graph again. For es-toolkit's
+`src/string/deburr.ts` (162 mutants whose selection names 15 files, all with the reason
+`outside-test-execution-files`) that was about 178 ms of collecting `template.spec.ts` per mutant,
+84% of the 415 modules of its graph evaluated before `deburr.ts` is.
+
+A *gated* template is a template for these mutants. It runs the first selected test file's collect
+as an ordinary Vitest run with no mutant active, and stops it at the first evaluation of the
+mutated module: a wrapper of the module evaluator (`lane-runner.mjs`) throws just before the
+module's code runs, and the collect ends by itself, with that file failing to import, in a process
+nobody reads results from. A worker forked from it runs the whole lane normally (a second Vitest
+`start` and `run`, its own mutant, its own environment). Only one thing differs from a fresh worker:
+when Vitest has reset the modules for the first file, the lane runner puts back the modules the
+template had *completed* before the gate, exactly as they were (promise, exports, importers). The
+mutated module, the chain of importers that led to it (the test file included) and every module
+after it were not evaluated, so the worker imports them afresh, in the order a fresh worker would,
+with the mutant active. Later files of the lane start from fresh modules as always: Vitest resets
+them per file, and the lane runner restores the prefix once, for the first file only.
+
+Why this is the same as a fresh run: the mutant's switches are in the mutated module and nowhere
+else, so no module evaluated before it has read the mutant; evaluation is deterministic post-order,
+so the prefix is what a fresh run would have evaluated before reaching the module, in the same
+order; and the modules left unevaluated are exactly the ones whose evaluation had begun but not
+finished, which run again from their import statements. The cases where that does not hold make the
+template **ineligible** at the gate, and its mutants take the ordinary zygote path:
+
+- the gate was never reached (the first file does not import the module while it collects);
+- a module other than the importers of the mutated module was still loading (parallel or dynamic
+  imports, a top-level await), or an RPC call was without its answer: what was evaluated so far
+  would depend on timing;
+- a completed module had imported one that was still evaluating (an import cycle through the
+  chain): it would hold the half-built exports of a module that is evaluated again;
+- everything the precollect guard above rejects, and one more thing, changes to `process.env`
+  (a fork replaces the environment with its own, dropping what the collect set; `VITEST_*` and
+  `SSR` are Vitest's own).
+
+The template-unsafe rules above apply to every test and setup file of the lane. A gated template
+collects the first file only, so the files after it are only fetched when the workers need them.
+Like the other templates it shares what its modules left behind (state in memory is private to each
+fork, but a directory, socket or timer is not, which the guard watches) and its modules ran in the
+warm project's context, not the lane's: the same known deviations as above.
+
+The key of a gated template is the mutated module and the file list, so lanes of one module with
+one selection share one, and `group_by_helper` keeps them next to each other. A template is a
+process of its own (about 0.8 s of CPU to build, as above), so it is built when the lanes of the
+batch that share it save more than it costs: at least 6 lanes (`OXIMUT_PRECOLLECT_MIN_LANES`) and
+`sum(gateMs) * 0.5 >= 1000 ms` (`OXIMUT_GATE_MIN_SAVING_MS`). `gateMs` is the largest time a selected
+file takes besides its tests in the baseline (import, setup, collection), an upper bound of the
+first file's collect, which Vitest's sequencer (it orders by earlier results) decides and Oximut
+cannot know; half of it is assumed saved. The template cannot know before it is built how much
+comes before the gate, so a module that is first in its graph (es-toolkit's `escape.ts` and
+`template.ts`) still builds one that saves little; it costs one template.
+
 ## Memory
 
 Where the peak goes is measured, not guessed: `benchmarks/memory_attribution.py` attributes a

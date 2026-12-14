@@ -90,6 +90,19 @@ export interface Request {
    * that must keep the ordinary zygote path. Absent: precollect is off.
    */
   precollect?: boolean;
+  /**
+   * Experimental precollect, load-time mutants (`precollect: false`): true lets the worker
+   * fork from a gated template, which evaluated the first selected test file's modules up to
+   * the mutated module and no further. Absent or false: the ordinary zygote path.
+   */
+  gate?: boolean;
+  /**
+   * With `gate`: the largest time a selected test file takes besides its tests in the
+   * baseline (import, setup, collection), an upper bound of what a gated template saves
+   * per lane. The adapter builds the template only when the lanes sharing it save more
+   * than it costs.
+   */
+  gateMs?: number;
 }
 export interface Result {
   lanes?: Omit<Response, 'lanes'>[];

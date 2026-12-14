@@ -478,6 +478,9 @@ function startZygote(entry, args, options, template) {
     warm: false,
     // The template's own report of whether its collect left shared state behind.
     quiescence: undefined,
+    // A gated template's report that its collect stopped at the mutated module, and whether
+    // what it evaluated before may be kept (lane-runner.mjs).
+    gate: undefined,
   };
   zygote.readyTimer = setTimeout(
     () => fail(zygote, `not ready within ${readyTimeoutMs()} ms`),
@@ -497,6 +500,12 @@ function startZygote(entry, args, options, template) {
       const waiting = zygote.waiting;
       zygote.waiting = [];
       for (const { child, message: pending } of waiting) request(zygote, child, pending);
+    } else if (kind === 'gate') {
+      zygote.gate = {
+        reached: message.reached === true,
+        clean: message.clean === true,
+        reason: message.reason,
+      };
     } else if (kind === 'quiescence') {
       zygote.quiescence = { eligible: message.eligible === true, reasons: message.reasons ?? {} };
     } else if (kind === 'spawned') {
@@ -548,6 +557,15 @@ function startZygote(entry, args, options, template) {
   return zygote;
 }
 
+// A template key is the JSON list of the test files it collected, or, for a gated template
+// (shared-lanes.ts), an object naming the files and the module it stopped at.
+// A fork from a template of one file keeps that file's modules; a gated one keeps them for
+// the first file only, which lane-runner.mjs arranges, so Vitest still resets them per file.
+function keepsModules(key) {
+  const files = JSON.parse(key);
+  return Array.isArray(files) && files.length === 1;
+}
+
 function zygoteFork(entry, args, options) {
   if (state.disabled) {
     counters.fallbacks++;
@@ -568,7 +586,7 @@ function zygoteFork(entry, args, options) {
   const id = zygote.nextId++;
   const child = new ZygoteChild(
     { entry, args, options },
-    templated && JSON.parse(zygote.template).length === 1,
+    templated && keepsModules(zygote.template),
   );
   zygote.children.set(id, child);
   if (trace) {
@@ -686,6 +704,26 @@ function bypass(mutantIds) {
 function templateReady(name) {
   const zygote = templates.get(name);
   if (!zygote || zygote.failed || !zygote.ready) return false;
+  // A gated template is only a template if its collect stopped at the module and could
+  // keep what it had evaluated by then; the guard still applies below.
+  const gated = !Array.isArray(JSON.parse(name));
+  if (gated && !(zygote.gate?.reached && zygote.gate.clean)) {
+    const why = zygote.gate?.reached
+      ? (zygote.gate.reason ?? 'unclean')
+      : 'the collect never reached the module';
+    precollect.ineligible++;
+    ineligible.push({
+      template: name,
+      reasons: { handles: [], timers: [], fsWrites: [], children: [], gate: [why] },
+    });
+    if (trace)
+      trace.emit('pool', 'template_ineligible', {
+        template: name,
+        zygotePid: zygote.process.pid,
+        reasons: { gate: [why] },
+      });
+    return false;
+  }
   if (guardEnabled()) {
     // No report means the guard did not run: treat that as not quiescent.
     const report = zygote.quiescence ?? {

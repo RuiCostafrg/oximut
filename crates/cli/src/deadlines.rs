@@ -270,6 +270,14 @@ impl SuiteTimings {
         Some((whole - all).max(0.0) + run)
     }
 
+    /// What a file costs besides its tests (import, setup, collection) in the baseline, when
+    /// both the file and its tests were timed.
+    pub fn fixed_ms(&self, file: &str) -> Option<f64> {
+        let whole = self.files.get(file).copied()?;
+        let tests = self.file_tests_ms.get(file).copied()?;
+        Some((whole - tests).max(0.0))
+    }
+
     /// The merged per-file times, for the report.
     pub fn file_timings(&self) -> Option<Vec<FileTiming>> {
         (!self.files.is_empty()).then(|| {

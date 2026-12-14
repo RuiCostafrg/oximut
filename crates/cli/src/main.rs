@@ -1443,6 +1443,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         selection: None,
         bypass_zygote: None,
         precollect: None,
+        gate: None,
+        gate_ms: None,
         cpu_budget_ms: None,
         hit_limit: None,
     };
@@ -1926,6 +1928,23 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                                 && !selected.files.is_empty()
                                 && !selected.evaluated_outside_tests()
                         })
+                });
+                // A load-time mutant may still fork from a gated template of its module: one that
+                // ran its first selected file up to that module (docs/zygote.md).
+                let gated = request.precollect == Some(false)
+                    && selection.as_ref().is_some_and(|selected| {
+                        selected.mode == "files" && !selected.files.is_empty()
+                    });
+                request.gate = gated.then_some(true);
+                // Which selected file runs first is Vitest's sequencer's to say (it orders by earlier
+                // results), so the bound is the largest fixed time among them.
+                request.gate_ms = selection.as_ref().filter(|_| gated).map(|selected| {
+                    selected
+                        .files
+                        .iter()
+                        .filter_map(|file| suite_timings.fixed_ms(file))
+                        .fold(0.0, f64::max)
+                        .round() as u64
                 });
                 match request.precollect {
                     Some(true) => precollect_counts.0 += 1,
@@ -3098,6 +3117,8 @@ mod tests {
             selection: None,
             bypass_zygote: None,
             precollect: None,
+            gate: None,
+            gate_ms: None,
             cpu_budget_ms: None,
             hit_limit: None,
         };
