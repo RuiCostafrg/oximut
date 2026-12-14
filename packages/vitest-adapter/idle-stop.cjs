@@ -41,6 +41,8 @@ const timers = require('node:timers');
 
 // Taken now: fake timers replace the globals, and a test may too.
 const realSetTimeout = timers.setTimeout;
+// Fake timers replace `process.hrtime`, like the timers: keep the real clock too.
+const realHrtime = process.hrtime.bigint;
 // Opt-in diagnostic timeline (OXIMUT_TRACE_TIMELINE); see timeline.cjs.
 const trace = process.env.OXIMUT_TRACE_TIMELINE ? require('./timeline.cjs') : undefined;
 const realClearTimeout = timers.clearTimeout;
@@ -275,6 +277,7 @@ function create(runner) {
   let timer;
   let stable = 0;
   let last;
+  let began = 0n;
   let stopped = 0;
 
   /** Why the worker is not provably idle, or undefined together with its signature. */
@@ -335,6 +338,14 @@ function create(runner) {
   function tick() {
     timer = undefined;
     if (!test) return;
+    // The timer is armed once and left running between tests, so that a test that ends in
+    // a few milliseconds costs no timer operation; a test that began recently waits its turn.
+    const waited = Number(realHrtime() - began) / 1e6;
+    if (waited < ARM_MS) {
+      timer = realSetTimeout(tick, Math.ceil(ARM_MS - waited));
+      timer.unref();
+      return;
+    }
     const [why, signature] = inspect();
     if (why !== undefined) {
       if (debug) process.stderr.write(`oximut idle stop: not idle (${why})\n`);
@@ -370,17 +381,17 @@ function create(runner) {
   return {
     /** A test attempt starts: probe once it has run for a while. */
     begin(task) {
-      this.end();
       test = task;
       stable = 0;
       last = undefined;
-      timer = realSetTimeout(tick, ARM_MS);
-      timer.unref();
+      began = realHrtime();
+      if (!timer) {
+        timer = realSetTimeout(tick, ARM_MS);
+        timer.unref();
+      }
     },
     end() {
       test = undefined;
-      if (timer) realClearTimeout(timer);
-      timer = undefined;
     },
     get stopped() {
       return stopped;
