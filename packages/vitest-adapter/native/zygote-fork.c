@@ -656,6 +656,101 @@ static napi_value ChildPids(napi_env env, napi_callback_info info) {
 }
 #endif
 
+
+// What could still wake this thread's event loop, for the lane worker's idle stop
+// (idle-stop.cjs). Reads libuv's own bookkeeping and changes nothing:
+//   backendTimeout  uv_backend_timeout(): -1 blocks forever, 0 means work is queued
+//                   (idle, pending or closing handles), otherwise the next libuv timer
+//   activeReqs      requests in flight (file system, DNS, writes, connects, thread pool)
+//   activeHandles   handles that keep the loop alive
+//   handles         every handle: [type, active, referenced, closing, fd, wakeupPending,
+//                   address, detail]. wakeupPending: an async handle with a send not yet
+//                   delivered. address and detail identify the handle: the detail is
+//                   the callback of an async or timer handle, the signal number, the pid.
+//   events          poll events delivered so far (uv_metrics_info)
+typedef struct {
+  napi_env env;
+  napi_value list;
+  uint32_t length;
+  int failed;
+} Census;
+
+static void CensusHandle(uv_handle_t* handle, void* data) {
+  Census* census = (Census*)data;
+  if (census->failed) return;
+  napi_env env = census->env;
+  napi_value row;
+  if (napi_create_array_with_length(env, 8, &row) != napi_ok) {
+    census->failed = 1;
+    return;
+  }
+  int fd = -1;
+  switch (handle->type) {
+    case UV_TCP:
+    case UV_UDP:
+    case UV_NAMED_PIPE:
+    case UV_TTY:
+    case UV_POLL:
+    case UV_STREAM: {
+      uv_os_fd_t os_fd;
+      if (uv_fileno(handle, &os_fd) == 0) fd = (int)os_fd;
+      break;
+    }
+    default:
+      break;
+  }
+  int pending = 0;
+  if (handle->type == UV_ASYNC)
+    pending = __atomic_load_n(&((uv_async_t*)handle)->pending, __ATOMIC_SEQ_CST);
+  napi_value cells[8];
+  if (napi_create_string_utf8(env, uv_handle_type_name(handle->type), NAPI_AUTO_LENGTH,
+                              &cells[0]) != napi_ok) {
+    census->failed = 1;
+    return;
+  }
+  int64_t detail = 0;
+  if (handle->type == UV_ASYNC) detail = (int64_t)(intptr_t)((uv_async_t*)handle)->async_cb;
+  if (handle->type == UV_SIGNAL) detail = ((uv_signal_t*)handle)->signum;
+  if (handle->type == UV_PROCESS) detail = ((uv_process_t*)handle)->pid;
+  if (handle->type == UV_TIMER) detail = (int64_t)(intptr_t)((uv_timer_t*)handle)->timer_cb;
+  int64_t numbers[7] = {uv_is_active(handle) != 0, uv_has_ref(handle) != 0,
+                        uv_is_closing(handle) != 0, fd, pending != 0,
+                        (int64_t)(intptr_t)handle, detail};
+  for (int i = 0; i < 7; i++) {
+    if (napi_create_int64(env, numbers[i], &cells[i + 1]) != napi_ok) {
+      census->failed = 1;
+      return;
+    }
+  }
+  for (uint32_t i = 0; i < 8; i++) napi_set_element(env, row, i, cells[i]);
+  napi_set_element(env, census->list, census->length++, row);
+}
+
+static napi_value LoopCensus(napi_env env, napi_callback_info info) {
+  (void)info;
+  uv_loop_t* loop;
+  if (napi_get_uv_event_loop(env, &loop) != napi_ok || loop == NULL) return NULL;
+  napi_value result, list;
+  if (napi_create_object(env, &result) != napi_ok) return NULL;
+  if (napi_create_array(env, &list) != napi_ok) return NULL;
+  Census census = {env, list, 0, 0};
+  uv_walk(loop, CensusHandle, &census);
+  if (census.failed) return NULL;
+  uv_metrics_t metrics;
+  if (uv_metrics_info(loop, &metrics) != 0) return NULL;
+  napi_value value;
+  if (napi_create_int64(env, uv_backend_timeout(loop), &value) != napi_ok) return NULL;
+  napi_set_named_property(env, result, "backendTimeout", value);
+  napi_create_int64(env, (int64_t)loop->active_reqs.count, &value);
+  napi_set_named_property(env, result, "activeReqs", value);
+  napi_create_int64(env, (int64_t)loop->active_handles, &value);
+  napi_set_named_property(env, result, "activeHandles", value);
+  napi_create_int64(env, (int64_t)metrics.events, &value);
+  napi_set_named_property(env, result, "events", value);
+  napi_set_named_property(env, result, "handles", list);
+  return result;
+}
+
 NAPI_MODULE_INIT() {
   napi_property_descriptor props[] = {
       {"fork", NULL, Fork, NULL, NULL, NULL, napi_default_jsproperty, NULL},
@@ -675,6 +770,8 @@ NAPI_MODULE_INIT() {
       {"getpid", NULL, GetPid, NULL, NULL, NULL, napi_default_jsproperty,
        NULL},
       {"getppid", NULL, GetPpid, NULL, NULL, NULL, napi_default_jsproperty,
+       NULL},
+      {"loopCensus", NULL, LoopCensus, NULL, NULL, NULL, napi_default_jsproperty,
        NULL},
   };
   if (napi_define_properties(env, exports,
