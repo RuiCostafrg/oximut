@@ -2280,17 +2280,22 @@ const IDS: &str = "__oxn";
 ///
 /// They are function declarations, which are hoisted, so a module in an import cycle can run a
 /// switch before its own body has run; for the same reason the ids are split on first use.
+/// The active mutant's number is kept until the active id changes (a worker forked from a
+/// template changes it), because a loop evaluates a switch on every iteration and comparing
+/// two 64-character strings there costs more than the rest of the call.
 /// They come last, on a line of their own, so no line of the source moves.
 fn helpers(edits: &[(&Edit, &str)], probes: bool) -> String {
     let ids: Vec<&str> = edits.iter().map(|(_, id)| *id).collect();
     let mut code = format!(
-        "\nfunction {IDS}(n) {{ return ({IDS}.ids ??= \"{}\".split(\" \"))[n]; }} \
-         function {SWITCH}(n) {{ return {ACTIVE_MUTANT} === {IDS}(n) && ({COUNT_HIT}, true); }}",
+        "\nfunction {IDS}() {{ return {IDS}.ids ??= \"{}\".split(\" \"); }} \
+         function {SWITCH}(n) {{ const id = {ACTIVE_MUTANT}; \
+         if (id !== {SWITCH}.id) {SWITCH}.n = {IDS}().indexOf({SWITCH}.id = id); \
+         return {SWITCH}.n === n && ({COUNT_HIT}, true); }}",
         ids.join(" ")
     );
     if probes {
         code.push_str(&format!(
-            " function {PROBE}(n) {{ globalThis.{PROBE_HOOK}?.({IDS}(n)); }}"
+            " function {PROBE}(n) {{ globalThis.{PROBE_HOOK}?.({IDS}()[n]); }}"
         ));
     }
     code.push('\n');

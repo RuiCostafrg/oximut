@@ -118,7 +118,7 @@ test('a switched module lists the ids its probes report, hit or not', () => {
   const request = collecting([0]);
   // The shape crates/instrument's `helpers` writes: every id once, probes by position.
   request.collectCoverage[0].code = `export const f = () => (__oxp(0), 1);
-function __oxn(n) { return (__oxn.ids ??= "${id(0)} ${id(1)}".split(" "))[n]; } function __oxp(n) { globalThis.__oximut_m3_hit__?.(__oxn(n)); }`;
+function __oxn() { return __oxn.ids ??= "${id(0)} ${id(1)}".split(" "); } function __oxp(n) { globalThis.__oximut_m3_hit__?.(__oxn()[n]); }`;
   const { support, vitest, directory } = begin(request);
   try {
     stream(directory, '1-0', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
