@@ -20,14 +20,14 @@
 //   * libuv has no request in flight, no timer, no pending or closing handle, no
 //     delivered-but-unhandled async wake-up, and its poll would block forever
 //     (`uv_backend_timeout() == -1`); every active handle is the IPC channel or was
-//     there when the runner was created, and no handle of a kind that can deliver events
+//     there before any program code ran, and no handle of a kind that can deliver events
 //     (socket, server, child process, watcher, signal, extra async handle such as a
 //     worker thread or message port) is new;
 //   * no request to the Vitest main process is waiting for its reply (the worker's IPC
 //     traffic is tracked at `process._send` and 'message'; a message that is not
 //     recognised disables the stop), so a dynamic import or any other RPC is never cut;
 //   * the process never used an API whose completion no libuv handle shows: asynchronous
-//     WebAssembly, `Atomics.waitAsync`, `FinalizationRegistry`;
+//     WebAssembly, `Atomics.waitAsync`, a `FinalizationRegistry` of the program's own;
 //   * the same state, with no poll event and no IPC message in between, was seen at
 //     STABLE_PROBES probes PROBE_MS apart, the first only after the test had run
 //     ARM_MS. This is a margin on top of the conditions, not a replacement.
@@ -58,7 +58,7 @@ const LATE_TIMER_MS = 1000;
 const debug = process.env.OXIMUT_IDLE_STOP_DEBUG === '1';
 
 // Handle kinds that deliver events from outside the loop while active. An active one that
-// was not there when the runner was created is a wake-up source.
+// was not there before any program code ran is a wake-up source.
 const WATCHED = new Set(['signal', 'process', 'fs_event', 'fs_poll', 'file', 'handle']);
 // Handle kinds that only act while active (reading, listening, polling).
 const STREAMS = new Set(['pipe', 'tcp', 'udp', 'tty', 'stream', 'poll']);
