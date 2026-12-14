@@ -16,6 +16,10 @@ if (addonPath) {
   delete process.env.OXIMUT_ZYGOTE_ADDON;
   // The lane runner's idle stop reads libuv's state through the same addon (idle-stop.cjs).
   globalThis[Symbol.for('oximut.addon')] = addon;
+  // Load it before forking, so that no lane worker pays for it.
+  try {
+    if (process.execArgv.includes('--expose-internals')) require('../idle-stop.cjs').prepare();
+  } catch {}
   // Opt-in diagnostic timeline (OXIMUT_TRACE_TIMELINE); see ../timeline.cjs.
   const trace = process.env.OXIMUT_TRACE_TIMELINE ? require('../timeline.cjs') : undefined;
   const signalNames = Object.fromEntries(

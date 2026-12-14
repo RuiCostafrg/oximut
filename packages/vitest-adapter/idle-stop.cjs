@@ -146,7 +146,8 @@ function trackRpc() {
   });
   process.prependListener('message', (message) => {
     state.traffic++;
-    if (message && typeof message === 'object' && message.t === 's') state.pending.delete(message.i);
+    if (message && typeof message === 'object' && message.t === 's')
+      state.pending.delete(message.i);
   });
   return state;
 }
@@ -186,14 +187,28 @@ function watchPlatformApis(state) {
   }
 }
 
+let prepared;
+
+/**
+ * Load this file's inputs once per process: Node's timer lists and the addon. The zygote
+ * calls it before it forks, so a lane worker, whose every millisecond is a mutant's cost,
+ * finds both ready.
+ */
+function prepare() {
+  if (!prepared) {
+    const internals = loadInternals();
+    prepared = { internals, addon: internals ? loadAddon() : undefined };
+  }
+  return prepared;
+}
+
 /**
  * Install the idle stop on a lane runner, or return undefined when this process cannot
  * support it (no `--expose-internals`, no addon, no IPC channel, switched off).
  */
 function create(runner) {
   if (process.env.OXIMUT_IDLE_STOP === 'off') return undefined;
-  const internals = loadInternals();
-  const addon = internals ? loadAddon() : undefined;
+  const { internals, addon } = prepare();
   if (!internals || !addon) return undefined;
   const rpc = trackRpc();
   if (!rpc) return undefined;
@@ -209,7 +224,7 @@ function create(runner) {
 
   /** Why the worker is not provably idle, or undefined together with its signature. */
   function inspect() {
-    if (!test || test.mode !== 'run' || test.result?.state !== 'run') return ['no running test'];
+    if (test?.mode !== 'run' || test.result?.state !== 'run') return ['no running test'];
     if (test.concurrent) return ['concurrent test'];
     if (state.platform) return [`${state.platform} used`];
     if (!rpc.understood) return ['unrecognised IPC message'];
@@ -218,7 +233,7 @@ function create(runner) {
     const own = deadline?.timer;
     if (!own || own.constructor !== internals.Timeout) return ['no Vitest deadline timer'];
     if (own._destroyed || own.hasRef() || typeof own._onTimeout !== 'function')
-      return ['deadline timer not a pending unref\'d timer'];
+      return ["deadline timer not a pending unref'd timer"];
     if (!(deadline.operations instanceof Set) || deadline.operations.size)
       return ['deadline tracks an operation'];
     if (typeof deadline.remaining !== 'function' || deadline.remaining() < MIN_REMAINING_MS)
@@ -317,4 +332,4 @@ function create(runner) {
   };
 }
 
-module.exports = { create, ARM_MS, PROBE_MS, STABLE_PROBES };
+module.exports = { create, prepare, ARM_MS, PROBE_MS, STABLE_PROBES };

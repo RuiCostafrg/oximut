@@ -297,7 +297,9 @@ import { fn } from './subject';
 test('fn', async () => expect(await fn()).toBe(1));`,
   );
   const job = (id) => ({
-    resident: [{ id: '__resident__', file: join(root, 'subject.ts'), code: subjectCode, map: subjectMap }],
+    resident: [
+      { id: '__resident__', file: join(root, 'subject.ts'), code: subjectCode, map: subjectMap },
+    ],
     protocol: 1,
     runId: 'idle-stop',
     jobId: id,
@@ -317,10 +319,14 @@ test('fn', async () => expect(await fn()).toBe(1));`,
     },
   });
   const env = { ...process.env, OXIMUT_ZYGOTE: '1', ...environment };
-  const child = spawn(process.execPath, [join(repository, 'packages/vitest-adapter/m2-worker.ts')], {
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    env,
-  });
+  const child = spawn(
+    process.execPath,
+    [join(repository, 'packages/vitest-adapter/m2-worker.ts')],
+    {
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env,
+    },
+  );
   let diagnostics = '';
   child.stderr.on('data', (data) => {
     diagnostics += data;
@@ -342,9 +348,16 @@ test('fn', async () => expect(await fn()).toBe(1));`,
       });
       child.send({ protocol: 1, id, command: name, args });
     });
-  await command('initialize', { ...job('init'), selection: undefined, kind: 'baseline', mutation: null });
+  await command('initialize', {
+    ...job('init'),
+    selection: undefined,
+    kind: 'baseline',
+    mutation: null,
+  });
   const started = Date.now();
-  const reply = await command('run', { request: { ...job(ids[0]), workers: 1, lanes: ids.map(job) } });
+  const reply = await command('run', {
+    request: { ...job(ids[0]), workers: 1, lanes: ids.map(job) },
+  });
   const elapsedMs = Date.now() - started;
   await command('close', {});
   child.disconnect();
@@ -352,19 +365,26 @@ test('fn', async () => expect(await fn()).toBe(1));`,
   return { lanes: reply.lanes, elapsedMs, diagnostics };
 }
 
-idleTest('a hanging lane times out early with the same result as waiting for Vitest', { timeout: 120000 }, async (t) => {
-  const stopped = await lanes(t, ['none', 'hang']);
-  const waited = await lanes(t, ['none', 'hang'], { OXIMUT_IDLE_STOP: 'off' });
-  for (const result of [stopped, waited]) {
-    assert.deepEqual(
-      result.lanes.map((lane) => lane.outcome),
-      ['passed', 'timeout'],
-      result.diagnostics,
+idleTest(
+  'a hanging lane times out early with the same result as waiting for Vitest',
+  { timeout: 120000 },
+  async (t) => {
+    const stopped = await lanes(t, ['none', 'hang']);
+    const waited = await lanes(t, ['none', 'hang'], { OXIMUT_IDLE_STOP: 'off' });
+    for (const result of [stopped, waited]) {
+      assert.deepEqual(
+        result.lanes.map((lane) => lane.outcome),
+        ['passed', 'timeout'],
+        result.diagnostics,
+      );
+      assert.match(result.lanes[1].errors.join('\n'), TIMED_OUT);
+      assert.equal(result.lanes[1].timeoutKind, 'test-timeout');
+    }
+    assert.deepEqual(stopped.lanes[1].tests, waited.lanes[1].tests);
+    assert.ok(waited.elapsedMs >= 5000, `took ${waited.elapsedMs} ms`);
+    assert.ok(
+      stopped.elapsedMs < waited.elapsedMs - 2500,
+      `${stopped.elapsedMs} ms against ${waited.elapsedMs} ms`,
     );
-    assert.match(result.lanes[1].errors.join('\n'), TIMED_OUT);
-    assert.equal(result.lanes[1].timeoutKind, 'test-timeout');
-  }
-  assert.deepEqual(stopped.lanes[1].tests, waited.lanes[1].tests);
-  assert.ok(waited.elapsedMs >= 5000, `took ${waited.elapsedMs} ms`);
-  assert.ok(stopped.elapsedMs < waited.elapsedMs - 2500, `${stopped.elapsedMs} ms against ${waited.elapsedMs} ms`);
-});
+  },
+);
