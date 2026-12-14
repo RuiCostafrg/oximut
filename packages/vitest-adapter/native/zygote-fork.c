@@ -663,8 +663,10 @@ static napi_value ChildPids(napi_env env, napi_callback_info info) {
 //                   (idle, pending or closing handles), otherwise the next libuv timer
 //   activeReqs      requests in flight (file system, DNS, writes, connects, thread pool)
 //   activeHandles   handles that keep the loop alive
-//   handles         every handle: [type, active, referenced, closing, fd, wakeupPending]
-//                   (wakeupPending: an async handle with a send not yet delivered)
+//   handles         every handle: [type, active, referenced, closing, fd, wakeupPending,
+//                   address, detail]. wakeupPending: an async handle with a send not yet
+//                   delivered. address and detail identify the handle: the detail is
+//                   the callback of an async or timer handle, the signal number, the pid.
 //   events          poll events delivered so far (uv_metrics_info)
 typedef struct {
   napi_env env;
@@ -678,7 +680,7 @@ static void CensusHandle(uv_handle_t* handle, void* data) {
   if (census->failed) return;
   napi_env env = census->env;
   napi_value row;
-  if (napi_create_array_with_length(env, 6, &row) != napi_ok) {
+  if (napi_create_array_with_length(env, 8, &row) != napi_ok) {
     census->failed = 1;
     return;
   }
@@ -700,21 +702,27 @@ static void CensusHandle(uv_handle_t* handle, void* data) {
   int pending = 0;
   if (handle->type == UV_ASYNC)
     pending = __atomic_load_n(&((uv_async_t*)handle)->pending, __ATOMIC_SEQ_CST);
-  napi_value cells[6];
+  napi_value cells[8];
   if (napi_create_string_utf8(env, uv_handle_type_name(handle->type), NAPI_AUTO_LENGTH,
                               &cells[0]) != napi_ok) {
     census->failed = 1;
     return;
   }
-  int64_t numbers[5] = {uv_is_active(handle) != 0, uv_has_ref(handle) != 0,
-                        uv_is_closing(handle) != 0, fd, pending != 0};
-  for (int i = 0; i < 5; i++) {
+  int64_t detail = 0;
+  if (handle->type == UV_ASYNC) detail = (int64_t)(intptr_t)((uv_async_t*)handle)->async_cb;
+  if (handle->type == UV_SIGNAL) detail = ((uv_signal_t*)handle)->signum;
+  if (handle->type == UV_PROCESS) detail = ((uv_process_t*)handle)->pid;
+  if (handle->type == UV_TIMER) detail = (int64_t)(intptr_t)((uv_timer_t*)handle)->timer_cb;
+  int64_t numbers[7] = {uv_is_active(handle) != 0, uv_has_ref(handle) != 0,
+                        uv_is_closing(handle) != 0, fd, pending != 0,
+                        (int64_t)(intptr_t)handle, detail};
+  for (int i = 0; i < 7; i++) {
     if (napi_create_int64(env, numbers[i], &cells[i + 1]) != napi_ok) {
       census->failed = 1;
       return;
     }
   }
-  for (uint32_t i = 0; i < 6; i++) napi_set_element(env, row, i, cells[i]);
+  for (uint32_t i = 0; i < 8; i++) napi_set_element(env, row, i, cells[i]);
   napi_set_element(env, census->list, census->length++, row);
 }
 

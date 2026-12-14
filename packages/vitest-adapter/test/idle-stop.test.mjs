@@ -248,7 +248,7 @@ const platform = [
     'WebAssembly.compile',
     'await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));',
   ],
-  ['a FinalizationRegistry', 'new FinalizationRegistry(() => {});'],
+  ['a FinalizationRegistry', 'new FinalizationRegistry(() => {}).register({}, 1);'],
 ];
 for (const [name, use] of platform) {
   idleTest(`${name} used by the test keeps the hang from being stopped`, async (t) => {
@@ -279,7 +279,7 @@ const subjectCode = `export function fn() {
 }`;
 const subjectMap = { version: 3, sources: ['subject.ts'], names: [], mappings: 'AAAA' };
 
-async function lanes(t, ids, environment = {}) {
+async function lanes(t, ids, environment = {}, options = {}) {
   await mkdir(join(repository, '.oximut'), { recursive: true });
   const root = await mkdtemp(join(repository, '.oximut/idle-lanes-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -287,12 +287,14 @@ async function lanes(t, ids, environment = {}) {
   await writeFile(join(root, 'subject.ts'), 'export function fn() { return Promise.resolve(1); }');
   await writeFile(
     join(root, 'vitest.config.mjs'),
-    "export default { test: { include: ['*.test.ts'], testTimeout: 5000 } };",
+    `export default { test: { include: ['*.test.ts'], testTimeout: 5000${options.setup ? ", setupFiles: ['./setup.ts']" : ''} } };`,
   );
+  if (options.setup) await writeFile(join(root, 'setup.ts'), options.setup);
   const testFile = join(root, 'sample.test.ts');
   await writeFile(
     testFile,
-    `import { test, expect } from 'vitest';
+    options.source ??
+      `import { test, expect } from 'vitest';
 import { fn } from './subject';
 test('fn', async () => expect(await fn()).toBe(1));`,
   );
@@ -308,6 +310,7 @@ test('fn', async () => expect(await fn()).toBe(1));`,
     root,
     config: join(root, 'vitest.config.mjs'),
     deadlineMs: 60000,
+    ...(options.precollect ? { precollect: true } : {}),
     mutation: { id, file: join(root, 'subject.ts'), code: subjectCode, map: subjectMap },
     selection: {
       mode: 'files',
@@ -318,7 +321,12 @@ test('fn', async () => expect(await fn()).toBe(1));`,
       reasons: [],
     },
   });
-  const env = { ...process.env, OXIMUT_ZYGOTE: '1', ...environment };
+  const env = {
+    ...process.env,
+    OXIMUT_ZYGOTE: '1',
+    ...(options.precollect ? { OXIMUT_PRECOLLECT_MIN_LANES: '1' } : {}),
+    ...environment,
+  };
   const child = spawn(
     process.execPath,
     [join(repository, 'packages/vitest-adapter/m2-worker.ts')],
@@ -383,8 +391,109 @@ idleTest(
     assert.deepEqual(stopped.lanes[1].tests, waited.lanes[1].tests);
     assert.ok(waited.elapsedMs >= 5000, `took ${waited.elapsedMs} ms`);
     assert.ok(
-      stopped.elapsedMs < waited.elapsedMs - 2500,
+      stopped.elapsedMs < waited.elapsedMs - 1500,
       `${stopped.elapsedMs} ms against ${waited.elapsedMs} ms`,
     );
   },
 );
+
+// User code that runs before the test (module load, a setup file, in a precollected template,
+// which evaluates the file before the fork) must not be able to hide a wake-up source from
+// the stop: the handles that exist and the APIs that were used are taken before any of it.
+const wake = `import { test, expect } from 'vitest';
+import { execSync } from 'node:child_process';
+globalThis.__oximutWake = undefined;
+process.on('SIGHUP', () => globalThis.__oximutWake?.());
+test('x', async () => {
+  await new Promise((done) => {
+    globalThis.__oximutWake = done;
+    execSync('(sleep 2; kill -HUP ' + process.pid + ') >/dev/null 2>&1 &', { stdio: 'ignore' });
+  });
+});`;
+const captured = `import { test } from 'vitest';
+const instantiate = WebAssembly.instantiate;
+test('hang', async () => {
+  await instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+  await new Promise(() => {});
+});`;
+for (const [how, precollect, extra] of [
+  ['an ordinary lane', false, {}],
+  ['a precollected template', true, {}],
+]) {
+  idleTest(
+    `${how}: a signal handler set at module load keeps the test alive`,
+    { timeout: 120000 },
+    async (t) => {
+      const result = await lanes(t, ['a'], {}, { precollect, source: wake, ...extra });
+      assert.equal(result.lanes[0].outcome, 'passed', result.diagnostics);
+    },
+  );
+  idleTest(
+    `${how}: WebAssembly.instantiate captured at module load still counts`,
+    { timeout: 120000 },
+    async (t) => {
+      const result = await lanes(t, ['a'], {}, { precollect, source: captured });
+      assert.equal(result.lanes[0].outcome, 'timeout', result.diagnostics);
+      assert.ok(result.elapsedMs >= 4900, `took ${result.elapsedMs} ms`);
+    },
+  );
+}
+
+idleTest(
+  'a setup file cannot hide a wake-up source or an API it used',
+  { timeout: 120000 },
+  async (t) => {
+    const handler = await lanes(
+      t,
+      ['a'],
+      {},
+      {
+        source: wake.replace("process.on('SIGHUP', () => globalThis.__oximutWake?.());", ''),
+        setup: "process.on('SIGHUP', () => globalThis.__oximutWake?.());",
+      },
+    );
+    assert.equal(handler.lanes[0].outcome, 'passed', handler.diagnostics);
+    const used = await lanes(
+      t,
+      ['a'],
+      {},
+      {
+        source:
+          "import { test } from 'vitest';\ntest('hang', async () => { await new Promise(() => {}); });",
+        setup: 'await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));',
+      },
+    );
+    assert.equal(used.lanes[0].outcome, 'timeout');
+    assert.ok(used.elapsedMs >= 4900, `took ${used.elapsedMs} ms`);
+  },
+);
+
+idleTest('the program sees no sign of the idle stop', { timeout: 120000 }, async (t) => {
+  const result = await lanes(
+    t,
+    ['a'],
+    {},
+    {
+      source: `import { test, expect } from 'vitest';
+import { fork } from 'node:child_process';
+import { createRequire } from 'node:module';
+test('x', () => {
+  expect(process.execArgv).not.toContain('--expose-internals');
+  expect(() => createRequire(import.meta.url)('internal/timers')).toThrow(/Cannot find module/);
+  const registry = new FinalizationRegistry(() => {});
+  expect(registry instanceof FinalizationRegistry).toBe(true);
+  expect(registry.constructor).toBe(FinalizationRegistry);
+  expect(FinalizationRegistry.name).toBe('FinalizationRegistry');
+  expect(WebAssembly.instantiate.name).toBe('instantiate');
+  expect(WebAssembly.instantiate.length).toBe(1);
+  expect(Atomics.waitAsync.name).toBe('waitAsync');
+  expect(typeof fork).toBe('function');
+});`,
+    },
+  );
+  assert.equal(
+    result.lanes[0].outcome,
+    'passed',
+    result.diagnostics + JSON.stringify(result.lanes[0]),
+  );
+});

@@ -103,12 +103,6 @@ function pendingJs(internals) {
   return { timers: timersLive, immediates };
 }
 
-function count(rows, type, active) {
-  let total = 0;
-  for (const row of rows) if (row[0] === type && (!active || row[1])) total++;
-  return total;
-}
-
 /**
  * Tracks the worker's requests to the main process. Returns undefined when the process
  * has no IPC channel to track. Messages are birpc's: a query `{t: 'q', i}` waits for a
@@ -152,53 +146,105 @@ function trackRpc() {
   return state;
 }
 
-/** Remember that something happened that no libuv handle can show. */
-function watchPlatformApis(state) {
+/** Keep a wrapper looking like the function it stands in for. */
+function disguise(wrapper, original) {
+  Object.defineProperty(wrapper, 'name', { value: original.name, configurable: true });
+  Object.defineProperty(wrapper, 'length', { value: original.length, configurable: true });
+  return wrapper;
+}
+
+/**
+ * Remember that something happened that no libuv handle can show: asynchronous
+ * WebAssembly, `Atomics.waitAsync`, a `FinalizationRegistry` of the program's own. Only
+ * what a program reaches through the globals is seen, so this runs before any of its code.
+ * The functions are replaced by ones that note the call and forward it; the registry is
+ * left alone and its `register` is the one replaced, so `FinalizationRegistry` itself,
+ * `instanceof` and `.constructor` are untouched.
+ */
+function watchPlatformApis(platform) {
   const mark = (what) => {
-    state.platform ??= what;
+    platform.used ??= what;
   };
   const WebAssemblyApi = globalThis.WebAssembly;
   for (const name of ['compile', 'instantiate', 'compileStreaming', 'instantiateStreaming']) {
     const original = WebAssemblyApi?.[name];
     if (typeof original !== 'function') continue;
-    WebAssemblyApi[name] = function oximutWebAssembly(...args) {
+    WebAssemblyApi[name] = disguise(function (...args) {
       mark(`WebAssembly.${name}`);
       return Reflect.apply(original, this, args);
-    };
+    }, original);
   }
   const waitAsync = globalThis.Atomics?.waitAsync;
   if (typeof waitAsync === 'function') {
-    Atomics.waitAsync = function oximutWaitAsync(...args) {
+    Atomics.waitAsync = disguise(function (...args) {
       mark('Atomics.waitAsync');
       return Reflect.apply(waitAsync, this, args);
-    };
+    }, waitAsync);
   }
-  const Registry = globalThis.FinalizationRegistry;
-  if (typeof Registry === 'function') {
-    globalThis.FinalizationRegistry = new Proxy(Registry, {
-      construct(target, args, newTarget) {
-        // Node's own (undici's, for streams nobody holds any more) cannot be what a test
-        // waits for; any other registry might be.
-        const caller = new Error().stack?.split('\n')[2] ?? '';
-        if (!caller.includes('node:internal/')) mark('FinalizationRegistry');
-        return Reflect.construct(target, args, newTarget);
-      },
-    });
+  const register = globalThis.FinalizationRegistry?.prototype?.register;
+  if (typeof register === 'function') {
+    FinalizationRegistry.prototype.register = disguise(function (...args) {
+      // Node's own registries (undici's, for streams nobody holds any more) cannot be what a
+      // test waits for; the caller's file tells them apart.
+      if (!platform.used && !calledFromNode()) mark('FinalizationRegistry');
+      return Reflect.apply(register, this, args);
+    }, register);
   }
 }
+
+/** Whether the function that called our caller is Node's own code. Cheap: no source maps. */
+function calledFromNode() {
+  const { prepareStackTrace, stackTraceLimit } = Error;
+  try {
+    Error.stackTraceLimit = 3;
+    Error.prepareStackTrace = (_, sites) => sites;
+    const holder = {};
+    Error.captureStackTrace(holder, calledFromNode);
+    // [0] is the replaced `register`, [1] its caller.
+    const site = holder.stack?.[1];
+    return String(site?.getFileName?.() ?? '').startsWith('node:internal/');
+  } catch {
+    return false;
+  } finally {
+    Error.prepareStackTrace = prepareStackTrace;
+    Error.stackTraceLimit = stackTraceLimit;
+  }
+}
+
+const handleKey = (row) => `${row[0]}|${row[6]}|${row[4]}|${row[7]}`;
 
 let prepared;
 
 /**
- * Load this file's inputs once per process: Node's timer lists and the addon. The zygote
- * calls it before it forks, so a lane worker, whose every millisecond is a mutant's cost,
- * finds both ready.
+ * Everything that must be true of the process before any of the program's code runs, once
+ * per process: Node's timer lists, the addon, the handles that exist (by identity, not
+ * count), the platform API watch. The zygote calls it before it forks, so a lane worker,
+ * whose every millisecond is a mutant's cost, finds it done and no test code is ahead of it.
+ * The `--expose-internals` it needed is then hidden: removed from `process.execArgv` (so
+ * a `fork` or `Worker` of the program does not inherit it) and `require('internal/...')`
+ * is refused again.
  */
 function prepare() {
-  if (!prepared) {
-    const internals = loadInternals();
-    prepared = { internals, addon: internals ? loadAddon() : undefined };
-  }
+  if (prepared) return prepared;
+  const internals = loadInternals();
+  const addon = internals ? loadAddon() : undefined;
+  prepared = { internals, addon, platform: { used: undefined }, baseline: new Set() };
+  if (!internals || !addon) return prepared;
+  watchPlatformApis(prepared.platform);
+  for (const row of addon.loopCensus().handles) prepared.baseline.add(handleKey(row));
+  const index = process.execArgv.indexOf('--expose-internals');
+  if (index !== -1) process.execArgv.splice(index, 1);
+  const Module = require('node:module');
+  const load = Module._load;
+  Module._load = function (request, ...rest) {
+    if (typeof request === 'string' && request.startsWith('internal/')) {
+      const error = new Error(`Cannot find module '${request}'`);
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return Reflect.apply(load, this, [request, ...rest]);
+  };
+  globalThis[Symbol.for('oximut.idleStop')] = module.exports;
   return prepared;
 }
 
@@ -208,13 +254,12 @@ function prepare() {
  */
 function create(runner) {
   if (process.env.OXIMUT_IDLE_STOP === 'off') return undefined;
-  const { internals, addon } = prepare();
+  const { internals, addon, platform, baseline } = prepare();
   if (!internals || !addon) return undefined;
+  // A custom environment is program code that runs before the runner exists.
+  if (globalThis.__vitest_worker__?.ctx?.environment?.name !== 'node') return undefined;
   const rpc = trackRpc();
   if (!rpc) return undefined;
-  const state = { platform: undefined };
-  watchPlatformApis(state);
-  const baseline = addon.loopCensus().handles;
 
   let test;
   let timer;
@@ -226,7 +271,7 @@ function create(runner) {
   function inspect() {
     if (test?.mode !== 'run' || test.result?.state !== 'run') return ['no running test'];
     if (test.concurrent) return ['concurrent test'];
-    if (state.platform) return [`${state.platform} used`];
+    if (platform.used) return [`${platform.used} used`];
     if (!rpc.understood) return ['unrecognised IPC message'];
     if (rpc.pending.size) return ['request to the main process pending'];
     const deadline = runner._deadline;
@@ -252,23 +297,24 @@ function create(runner) {
       return [`poll would wake in ${census.backendTimeout} ms`];
     const ipcFd = process.channel?.fd;
     if (typeof ipcFd !== 'number') return ['no IPC channel'];
-    const rows = census.handles;
-    // Node's own async handles (platform tasks, inspector) are all there when the runner is
-    // created, before any test code; a worker thread, message port or thread-safe function
-    // adds one. (A fork() child may have closed some of its parent's.)
-    if (count(rows, 'async') > count(baseline, 'async')) return ['new async handle'];
-    for (const row of rows) {
+    // Every handle is one the process started with, or cannot deliver an event: a worker
+    // thread, message port or thread-safe function is a new async handle, a server, socket,
+    // child process, watcher or signal handler a new active one. Identity, not count: the
+    // key is the handle's address with its kind, descriptor and callback or signal number.
+    for (const row of census.handles) {
       const [type, active, , closing, fd, wakeup] = row;
       if (closing) return ['handle closing'];
+      const known = baseline.has(handleKey(row));
       if (type === 'async') {
         if (wakeup) return ['async wake-up pending'];
+        if (!known) return ['new async handle'];
       } else if (LOOP_INTERNAL.has(type)) {
         // checked through the poll timeout above
       } else if (STREAMS.has(type)) {
-        if (active && !(type === 'pipe' && fd === ipcFd)) return [`active ${type} handle`];
+        if (active && !known && !(type === 'pipe' && fd === ipcFd))
+          return [`active ${type} handle`];
       } else if (WATCHED.has(type)) {
-        if (active && count(rows, type, true) > count(baseline, type, true))
-          return [`new active ${type} handle`];
+        if (active && !known) return [`new active ${type} handle`];
       } else {
         return [`unknown handle type ${type}`];
       }

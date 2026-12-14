@@ -133,16 +133,27 @@ check), and does nothing if any one is not met or not recognised:
 | a user timer, ref'd or unref'd, `setInterval`, `AbortSignal.timeout`, an internal Node timer, a queued `setImmediate` | Node's own timer lists (read with `--expose-internals`, which the zygote starts with) hold exactly one live timer, Vitest's deadline timer. `process.getActiveResourcesInfo()` cannot see unref'd timers; the lists can |
 | Vitest's own timer is not the one for the running test, or is about to fire | the runner's current deadline is that timer, unref'd, with no tracked operation waiting, at least 1 s away; the test is not concurrent. With no deadline (`timeout: 0`, `Infinity`) there is no timer and nothing is done |
 | file system, DNS, write, connect or thread-pool requests, a pending `uv_async` wake-up | libuv's active request count is zero and no async handle has a pending send (the native addon reads them) |
-| sockets, servers, UDP, TTYs, polls, child processes, watchers, signals, worker threads, message ports | no active handle of a kind that can deliver events except the IPC channel; no active child process, watcher or signal handle that was not there when the runner was created; no async handle beyond the ones Node starts with, which a worker thread or `MessagePort` would add |
+| sockets, servers, UDP, TTYs, polls, child processes, watchers, signals, worker threads, message ports | no active handle of a kind that can deliver events except the IPC channel; every active child process, watcher, signal and stream handle, and every async handle, is one the zygote had before any program code (compared by address, kind, descriptor and callback or signal number, not by count), so a worker thread, `MessagePort`, server or `process.on('SIGHUP')` anywhere, module load and setup files included, is new |
 | another libuv timer (the V8 platform's delayed tasks, an addon) | libuv's `uv_backend_timeout` is -1, or due more than a second after the deadline, and no handle is pending or closing |
 | a reply from the Vitest main process (a dynamic import, `toMatchFileSnapshot`, any RPC) | the worker's IPC traffic is tracked at `process._send` and `message`: a query with an id is pending until its reply arrives, and a message that is not recognised turns the stop off |
-| V8 platform tasks no libuv handle shows | a process that called asynchronous `WebAssembly`, `Atomics.waitAsync` or its own `FinalizationRegistry` never stops (Node's own registries, in undici, are ignored) |
+| V8 platform tasks no libuv handle shows | a process that called asynchronous `WebAssembly`, `Atomics.waitAsync` or `FinalizationRegistry.prototype.register` from program code never stops (Node's own registries, in undici, are ignored) |
 
 As an extra margin, not a replacement, the first check is made only after the test has run for
 500 ms, and the same state, with no poll event and no IPC message between, must be seen at
 three checks 250 ms apart, so a stop comes about 1 s into a hung test. A lane that does anything
 at all in that second is never stopped, so the cost on an ordinary mutant (a test of a few
 milliseconds) is one unref'd timer set and cleared per test.
+
+The inputs (the timer lists, the handle census, the replaced globals) are taken in the zygote
+before it forks and before any program code, templates included; a test file that runs a custom
+Vitest environment, which is program code before the runner, is never stopped. What the program
+can see of it: `process.execArgv` and `require('internal/...')` are as without it (the flag is
+removed after the zygote has loaded what it needs, and an `internal/` request is refused as if
+the flag had never been given; the ESM loader is not patched); `WebAssembly.compile`,
+`instantiate`, their streaming variants, `Atomics.waitAsync` and
+`FinalizationRegistry.prototype.register` are wrappers that keep the name and length of the
+function but are not the same function object, and `process._send` is an accessor. The
+`FinalizationRegistry` constructor, `instanceof` and `.constructor` are untouched.
 
 `OXIMUT_IDLE_STOP=off` turns the stop off; `OXIMUT_IDLE_STOP_DEBUG=1` makes a lane worker print
 why it was not idle on stderr. Workers that are not zygote lane workers (a fallback fork, a
