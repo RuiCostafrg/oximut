@@ -37,7 +37,7 @@ const map = { version: 3, sources: ['subject.ts'], names: [], mappings: 'AAAA' }
  * and `after.ts` (evaluated after it). Every module appends one line to `events` when it is
  * evaluated, which the template guard would reject, so those runs turn it off.
  */
-async function fixture(t, { sampleImports, extraFiles = {}, observe = true }) {
+async function fixture(t, { sampleImports, extraFiles = {}, observe = true, hitSwitch = false, setup = false }) {
   await mkdir(join(repository, '.oximut'), { recursive: true });
   const root = await mkdtemp(join(repository, '.oximut/gate-'));
   await symlink(join(repository, 'node_modules'), join(root, 'node_modules'));
@@ -54,7 +54,7 @@ __append(${JSON.stringify(events)}, JSON.stringify({ what: ${JSON.stringify(what
   const write = (name, content) => writeFile(join(root, name), content);
   await write(
     'vitest.config.mjs',
-    "export default { test: { include: ['*.test.ts'], pool: 'forks' } };",
+    `export default { test: { include: ['*.test.ts'], pool: 'forks'${setup ? ", setupFiles: ['./setup.ts']" : ''} } };`,
   );
   await write(
     'before.ts',
@@ -63,7 +63,12 @@ __append(${JSON.stringify(events)}, JSON.stringify({ what: ${JSON.stringify(what
   await write('after.ts', `${log('after')}export const after = 1;\n`);
   await write('subject.ts', 'export const top = 1;\nexport function fn() { return 1; }\n');
   for (const [name, content] of Object.entries(extraFiles)) await write(name, content(log));
-  const code = `${log('subject')}export const top = process.env.OXIMUT_ACTIVE_MUTANT === 'top' ? 2 : 1;
+  if (setup) await write('setup.ts', `${log('setup')}export {};\n`);
+  // The switch the instrumenter emits counts a hit each time the mutated branch is taken.
+  const topSwitch = hitSwitch
+    ? "(process.env.OXIMUT_ACTIVE_MUTANT === 'top' && (globalThis.__oximut_active__hit?.(), true))"
+    : "process.env.OXIMUT_ACTIVE_MUTANT === 'top'";
+  const code = `${log('subject')}const first = ${topSwitch};\nexport const top = ${topSwitch} || first ? 2 : 1;
 export function fn() { return process.env.OXIMUT_ACTIVE_MUTANT === 'fn' ? 2 : 1; }`;
   const testFile = join(root, 'sample.test.ts');
   await write(
@@ -120,7 +125,7 @@ void before; void after;`;
 
 /** One controller, one initialize, then one batch of lanes through two slots. */
 async function scenario(t, ids, options = {}) {
-  const { environment = {}, selection, fixtureOptions = {}, observe = true } = options;
+  const { environment = {}, selection, fixtureOptions = {}, observe = true, jobExtra = {} } = options;
   const { root, job, testFile, otherFile } = await fixture(t, {
     sampleImports: defaultImports,
     observe,
@@ -142,6 +147,7 @@ async function scenario(t, ids, options = {}) {
     OXIMUT_ZYGOTE: '1',
     OXIMUT_PRECOLLECT_MIN_LANES: '1',
     OXIMUT_GATE_MIN_SAVING_MS: '0',
+    OXIMUT_GATE_MIN_PREFIX_MS: '0',
     OXIMUT_ZYGOTE_COUNTERS_DIR: join(root, 'counters'),
     ...(observe ? { OXIMUT_ZYGOTE_PRECOLLECT_GUARD: 'off' } : {}),
     ...environment,
@@ -176,7 +182,7 @@ async function scenario(t, ids, options = {}) {
     kind: 'baseline',
     mutation: null,
   });
-  const jobs = ids.map((id) => job(id, { selection: chosen }));
+  const jobs = ids.map((id) => job(id, { selection: chosen, ...jobExtra }));
   const reply = await command('run', { request: { ...jobs[0], workers: 2, lanes: jobs } });
   await command('close', {});
   child.disconnect();
@@ -353,6 +359,74 @@ zygoteTest(
     assert.equal(result.counters.templated ?? 0, 0);
     assert.equal(result.ineligible.length, 1);
     assert.match(result.ineligible[0].reasons.gate?.[0] ?? '', /was evaluated while/);
+  },
+);
+
+zygoteTest(
+  'an importer that imports dynamically could catch the gate, so the template is dropped',
+  { timeout: 240000 },
+  async (t) => {
+    // `mid` loads the mutated module with a caught dynamic import: a fresh run never sees
+    // the stop, so the handler would run in the template only.
+    const result = await scenario(t, ['top', 'none', 'fn'], {
+      observe: false,
+      fixtureOptions: {
+        extraFiles: {
+          'mid.ts': () =>
+            `export let caught = false;\nconst m = await import('./subject').catch(() => { caught = true; return { top: 1, fn: () => 1 }; });\nexport const { top, fn } = m;\n`,
+        },
+        sampleImports: `import { top, fn } from './mid';\nimport { bump } from './before';`,
+      },
+    });
+    assert.deepEqual(result.outcomes, ['failed', 'passed', 'failed']);
+    assert.equal(result.counters.templated ?? 0, 0);
+    assert.match(result.ineligible[0].reasons.gate?.[0] ?? '', /imports dynamically/);
+  },
+);
+
+zygoteTest(
+  'a template with too little before the gate is dropped',
+  { timeout: 240000 },
+  async (t) => {
+    const result = await scenario(t, ['top', 'none', 'fn'], {
+      environment: { OXIMUT_GATE_MIN_PREFIX_MS: '100000' },
+    });
+    assert.deepEqual(result.outcomes, ['failed', 'passed', 'failed']);
+    assert.equal(result.counters.templated ?? 0, 0);
+    assert.match(result.ineligible[0].reasons.gate?.[0] ?? '', /evaluated before the module/);
+  },
+);
+
+zygoteTest(
+  'a worker counts the hits of its mutant from zero, as on the ordinary path',
+  { timeout: 240000 },
+  async (t) => {
+    // `top` is taken twice while the module loads. A limit of two lets it through, a limit of one
+    // stops it: the counter is the worker's own, started after the template's collect.
+    const run = (limit) =>
+      scenario(t, ['top', 'none', 'fn'], {
+        jobExtra: { hitLimit: limit },
+        fixtureOptions: { hitSwitch: true },
+      });
+    const twice = await run(2);
+    assert.deepEqual(twice.outcomes, ['failed', 'passed', 'failed']);
+    assert.equal(twice.counters.templated, 3);
+    const once = await run(1);
+    assert.deepEqual(once.outcomes, ['timeout', 'passed', 'failed']);
+    assert.equal(once.counters.templated, 3);
+  },
+);
+
+zygoteTest(
+  'setup files run in the template and again in each worker, as for a precollected template',
+  { timeout: 240000 },
+  async (t) => {
+    const result = await scenario(t, ['top', 'none', 'fn'], { fixtureOptions: { setup: true } });
+    assert.deepEqual(result.outcomes, ['failed', 'passed', 'failed']);
+    assert.equal(result.counters.templated, 3);
+    const setup = count(result.events, 'setup');
+    assert.equal(setup.length, 1 + 3);
+    assert.ok(!setup[0].active);
   },
 );
 

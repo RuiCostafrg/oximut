@@ -505,6 +505,7 @@ function startZygote(entry, args, options, template) {
         reached: message.reached === true,
         clean: message.clean === true,
         reason: message.reason,
+        prefixMs: message.prefixMs,
       };
     } else if (kind === 'quiescence') {
       zygote.quiescence = { eligible: message.eligible === true, reasons: message.reasons ?? {} };
@@ -555,6 +556,14 @@ function startZygote(entry, args, options, template) {
     }
   });
   return zygote;
+}
+
+// The least evaluation time before the gate that makes a gated template worth keeping.
+// Measured in the template, where every module is fetched cold, so it is an upper bound of
+// what a worker saves. OXIMUT_GATE_MIN_PREFIX_MS overrides it.
+function minGatePrefixMs() {
+  const value = Number(process.env.OXIMUT_GATE_MIN_PREFIX_MS);
+  return Number.isFinite(value) && value >= 0 ? value : 25;
 }
 
 // A template key is the JSON list of the test files it collected, or, for a gated template
@@ -707,10 +716,15 @@ function templateReady(name) {
   // A gated template is only a template if its collect stopped at the module and could
   // keep what it had evaluated by then; the guard still applies below.
   const gated = !Array.isArray(JSON.parse(name));
-  if (gated && !(zygote.gate?.reached && zygote.gate.clean)) {
-    const why = zygote.gate?.reached
-      ? (zygote.gate.reason ?? 'unclean')
-      : 'the collect never reached the module';
+  // What came before the gate is all a lane saves: with too little of it the template does not
+  // pay for the process it holds (it is dropped; the build was the cost).
+  const shortPrefix = gated && zygote.gate?.clean && !(zygote.gate.prefixMs >= minGatePrefixMs());
+  if (gated && (!(zygote.gate?.reached && zygote.gate.clean) || shortPrefix)) {
+    const why = shortPrefix
+      ? `${Math.round(zygote.gate.prefixMs)} ms evaluated before the module, under ${minGatePrefixMs()} ms`
+      : zygote.gate?.reached
+        ? (zygote.gate.reason ?? 'unclean')
+        : 'the collect never reached the module';
     precollect.ineligible++;
     ineligible.push({
       template: name,

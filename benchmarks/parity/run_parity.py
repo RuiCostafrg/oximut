@@ -284,6 +284,7 @@ def run_mode(binary, project, project_dir, mode, mode_args, workers, timeout, di
     # The same for a gated template (load-time mutants), which is also built only when its lanes
     # save more than it costs: build one for every module, so the corpus compares that path too.
     env['OXIMUT_GATE_MIN_SAVING_MS'] = '0'
+    env['OXIMUT_GATE_MIN_PREFIX_MS'] = '0'
     command = oximut_command(binary, project, project_dir, mode_args, report_path, workers)
     started = time.monotonic()
     try:

@@ -74,6 +74,18 @@ function gateDecision(evaluated, gated) {
   const pendingIds = new Set(pending.map((node) => node.id));
   if (pending.some((node) => !chain.has(node.id)))
     return { reason: 'a module other than the importers of the mutated module was loading' };
+  // The gate throws, and the throw travels up the importers. It must only pass through
+  // awaited static imports, which run before any of the importer's own code and which user
+  // code cannot catch, wrap or observe. A dynamic import (`import()`, `.catch`, `try`) in
+  // one of them could, and its handler would change what every fork inherits.
+  for (const id of chain) {
+    const node = evaluated.getModuleById(id);
+    if (node === gated) continue;
+    const code = node?.meta?.code;
+    if (typeof code !== 'string') return { reason: `the code of ${id} cannot be inspected` };
+    if (/__vite_ssr_dynamic_import__|\bimport\s*\(|\bimportActual\b/.test(code))
+      return { reason: `${id} imports dynamically, so it could catch what stops the collect` };
+  }
   const rpc = globalThis.__oximut_rpc_pending__?.();
   if (rpc === undefined) return { reason: 'in-flight RPC calls are not tracked' };
   if (rpc !== 0) return { reason: `${rpc} RPC call(s) without an answer` };
@@ -139,6 +151,7 @@ export default class LaneRunner extends TestRunner {
     this.oximutArmed = true;
     const run = evaluator.runInlinedModule;
     const path = resolve(target);
+    const started = performance.now();
     evaluator.runInlinedModule = function (context, code, module) {
       const file = module?.file ?? module?.id?.split('?')[0];
       if (file !== path) return Reflect.apply(run, this, [context, code, module]);
@@ -151,6 +164,7 @@ export default class LaneRunner extends TestRunner {
         clean: !!decision.kept,
         reason: decision.reason,
         modules: decision.kept?.length,
+        prefixMs: performance.now() - started,
       });
       throw new GateReached('oximut: gated template reached the mutated module');
     };
