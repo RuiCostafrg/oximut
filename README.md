@@ -5,9 +5,10 @@
 Mutation testing for JavaScript and TypeScript, designed around a Rust + Oxc
 instrumentation engine and a thin Vitest adapter.
 
-The [2.1.0 release notes](docs/release-notes-2.1.0.md) describe the current
+The [2.2.0 release notes](docs/release-notes-2.2.0.md) describe the current
 release. The [2.0.0 notes](docs/release-notes-2.0.0.md) explain the change to
 baseline validation and how to keep the 1.x behavior. Earlier releases include
+[2.1.0](docs/release-notes-2.1.0.md),
 [1.2.0](docs/release-notes-1.2.0.md),
 [1.1.1](docs/release-notes-1.1.1.md),
 [1.1.0](docs/release-notes-1.1.0.md),
