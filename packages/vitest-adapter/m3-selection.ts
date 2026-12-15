@@ -153,6 +153,9 @@ export class SelectionSupport {
     for (const mutation of request.collectCoverage) {
       for (const match of mutation.code.matchAll(/__oximut_m3_hit__\?\.\("([a-f0-9]{64})"\)/g))
         if (!slotOf.has(match[1])) slotOf.set(match[1], slotOf.size);
+      // A switched module lists its ids once, for its probe helper (crates/instrument, `helpers`).
+      for (const list of mutation.code.matchAll(/__oxn\.ids \?\?= "([a-f0-9 ]*)"/g))
+        for (const id of list[1].split(' ')) if (!slotOf.has(id)) slotOf.set(id, slotOf.size);
     }
     const bits: (Uint32Array | undefined)[] = new Array(slotOf.size);
     const outside = new Uint8Array(slotOf.size);

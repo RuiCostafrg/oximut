@@ -46,7 +46,7 @@ const nativeToString = Function.prototype.toString;
 let reflected = false;
 Function.prototype.toString = function reflectedSource() {
   const source = nativeToString.call(this);
-  if (!reflected && source.includes('__oximut_m3_hit__')) {
+  if (!reflected && /__oximut_m3_hit__|__oxp\(/.test(source)) {
     reflected = true;
     recorder.incomplete('source-reflection');
   }

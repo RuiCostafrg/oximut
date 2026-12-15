@@ -125,7 +125,10 @@ deliberately in its own commit with the reason.
 ### P1 — Instrument once: one validated instrumented baseline
 
 - Oxc emits a combined transform per switched file:
-  `((globalThis.__oximut_active__ ??= globalThis.process.env.OXIMUT_ACTIVE_MUTANT ?? "") === "id" ? (replacement) : (globalThis.__oximut_m3_hit__?.("id"), (original)))`.
+  `(__oxs(n) ? (replacement) : (__oxp(n), (original)))`, where `n` is the mutant's place in the
+  module's one list of ids and the two helpers are function declarations at its end:
+  `__oxs` compares `globalThis.__oximut_active__ ??= globalThis.process.env.OXIMUT_ACTIVE_MUTANT ?? ""`
+  with the id, `__oxp` reports it to `globalThis.__oximut_m3_hit__`.
   The selector names `globalThis.process`, so a module's own `process` binding
   (`import process from "node:process"`, a parameter) is still switched; a file
   falls back to static mutants when it writes the identifier `process`, replaces
