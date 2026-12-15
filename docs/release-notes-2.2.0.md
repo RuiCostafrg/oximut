@@ -34,6 +34,7 @@ Ratios are Oximut / StrykerJS with the same number of workers; lower is better.
 | tslog | Linux x86-64 | 4 | 0.259 | 0.255 | 0.516 |
 | tslog | Linux arm64 | 2 | 0.325 | 0.291 | 0.524 |
 | tslog | Linux arm64 | 4 | 0.276 | 0.263 | 0.479 |
+| tslog | macOS arm64 | 2 | 0.336 | 0.294 | 0.572 |
 | es-toolkit | Linux x86-64 | 2 | 0.178 | 0.161 | 0.133 |
 | es-toolkit | Linux x86-64 | 4 | 0.211 | 0.193 | 0.100 |
 | es-toolkit | Linux arm64 | 2 | 0.194 | 0.177 | 0.144 |
