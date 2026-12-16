@@ -210,11 +210,15 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
 
     def test_lone_module_above_the_budget_but_within_the_limit_still_runs(self):
-        modules = self.modules(selection=False)
+        _, requests = self.run_cli()
+        mutants = [r for r in requests if r['kind'] == 'mutant']
+        modules = {module['file']: module for module in mutants[0]['resident']}
         largest = max(encoded(module) for module in modules.values())
-        # Above the planning budget (lone groups), within budget + budget/7.
+        # Above the planning budget (lone groups), within budget + budget/7, which has
+        # to hold the whole request: a lone module is sent as `mutation`, without residents.
         budget = largest - 64
-        self.assertGreater(budget + budget // 7, largest + 1024)
+        request = max(encoded({**r, 'resident': None}) for r in mutants)
+        self.assertGreater(budget + budget // 7, request)
         report, requests = self.run_cli(budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']

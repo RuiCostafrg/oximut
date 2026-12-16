@@ -114,6 +114,24 @@ test('hits are read from batched streams, with their test and outside-test attri
   }
 });
 
+test('a switched module lists the ids its probes report, hit or not', () => {
+  const request = collecting([0]);
+  // The shape crates/instrument's `helpers` writes: every id once, probes by position.
+  request.collectCoverage[0].code = `export const f = () => (__oxp(0), 1);
+function __oxn() { return __oxn.ids ??= "${id(0)} ${id(1)}".split(" "); } function __oxp(n) { globalThis.__oximut_m3_hit__?.(__oxn()[n]); }`;
+  const { support, vitest, directory } = begin(request);
+  try {
+    stream(directory, '1-0', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
+    const coverage = support.finish(vitest, request, [moduleOf('a', 1)], { outcome: 'passed' });
+    assert.equal(coverage.complete, true);
+    const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
+    assert.deepEqual(hits.get(id(0)).tests, ['a_0_0']);
+    assert.deepEqual(hits.get(id(1)), { mutantId: id(1), tests: [], outsideTest: false });
+  } finally {
+    support.close();
+  }
+});
+
 test('a worker that sets up twice restarts its mutant indices and names no file', () => {
   const request = collecting([0, 1, 2]);
   const { support, vitest, directory } = begin(request);
