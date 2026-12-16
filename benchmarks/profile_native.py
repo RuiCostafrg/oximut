@@ -337,7 +337,14 @@ def controller_capture_inventory(directory, qualification=None):
         coverage_only = (coverage.get('complete') is True
                          and not any(run['coverage'] for run in baselines))
         instrumented_count = len(baselines) + int(coverage_only)
-        expected = {'mutant_count': len(mutants), 'baseline_count': 1 + instrumented_count}
+        expected_baselines = (
+            ['instrumented-baseline'] if instrumented_count == 1 else
+            [f'instrumented-baseline-{i}' for i in range(instrumented_count)])
+        if baseline['jobId'] == 'baseline':
+            expected_baselines.insert(0, 'baseline')
+        elif not baselines or baseline['jobId'] != expected_baselines[0]:
+            raise ValueError('invalid qualified instrumented baseline identity')
+        expected = {'mutant_count': len(mutants), 'baseline_count': len(expected_baselines)}
         actual = {key: sum(r[key] for r in observed) for key in expected}
         if actual != expected or (sum(r['request_count'] for r in observed) !=
                               expected['baseline_count'] + sum(r['mutant_request_count'] for r in observed) + 2 * len(observed)):
@@ -353,15 +360,11 @@ def controller_capture_inventory(directory, qualification=None):
         run_id = report['runId']
         if (not isinstance(run_id, str) or len(run_id) > 128
                 or re.fullmatch(r'[0-9]+-[0-9]+', run_id) is None
-                or baseline['jobId'] != 'baseline' or baseline['runId'] != run_id):
-            raise ValueError('invalid qualified original baseline identity')
+                or baseline['runId'] != run_id):
+            raise ValueError('invalid qualified baseline run identity')
         jobs = [job for row in observed for job in row['jobs']]
         if any(job['run_id'] != run_id for job in jobs):
             raise ValueError('captured jobs belong to a different qualification run')
-        # CLI original job ID plus its single or indexed instrumented-baseline IDs.
-        expected_baselines = ['baseline'] + (
-            ['instrumented-baseline'] if instrumented_count == 1 else
-            [f'instrumented-baseline-{i}' for i in range(instrumented_count)])
         baseline_ids = [job['job_id'] for job in jobs if job['kind'] == 'baseline']
         if (not all(isinstance(identity, str) for identity in baseline_ids)
                 or sorted(baseline_ids) != sorted(expected_baselines)):

@@ -197,7 +197,7 @@ setImmediate(() => {
     def fixture(self, root, enabled=True, entry='m2-worker.ts', directory=None,
                 duplicate='', defer_profile=False, fail_append=False,
                 request_ids=None, qualification_ids=None, validation_runs=0,
-                baseline_ids=None, request_run_id=None, qualification_run_id=None,
+                baseline_ids=None, control_id='baseline', request_run_id=None, qualification_run_id=None,
                 mutant_job_ids=None, coverage_mode="none", controller_exit_code=0, batches=None):
         """Run real fork IPC and verify replies, callbacks, return values and exit."""
         request_ids = request_ids if request_ids is not None else [secrets.token_hex(32) for _ in range(2)]
@@ -212,7 +212,7 @@ setImmediate(() => {
         qualification.mkdir(parents=True)
         (qualification / 'report.json').write_text(json.dumps({
             'runId': qualification_run_id,
-            'baseline': {'jobId': 'baseline', 'runId': qualification_run_id,
+            'baseline': {'jobId': control_id, 'runId': qualification_run_id,
                          'coverage': {'complete':True} if coverage_mode != 'none' else None},
             'mutants': [dict(id=identity, provenance=dict(source='executed')) for identity in qualification_ids],
             'resources': {'disabledValidationRuns': [{'run':'instrumentedBaseline', 'coverage':coverage_mode == 'combined'}
@@ -476,6 +476,21 @@ fs.appendFileSync = function(file, data, ...args) {
                 self.assertEqual([m['id'] for m in report['mutants']], qualified)
                 self.assertEqual(result['workload_reconciled'], matching)
                 self.assertEqual(bool(result['errors']), not matching)
+
+    def test_instrumented_control_requires_exact_captured_baselines(self):
+        single = 'instrumented-baseline'
+        split = [f'{single}-0', f'{single}-1']
+        for control, jobs, valid in [
+            (single, [single], True),
+            (single, ['baseline', single], False),
+            (split[0], split, True),
+            (split[1], split, False),
+            (split[0], [split[0], split[0]], False),
+        ]:
+            with self.subTest(control=control, jobs=jobs), tempfile.TemporaryDirectory() as tmp:
+                result = self.fixture(Path(tmp), validation_runs=1 if control == single else 2,
+                                      baseline_ids=jobs, control_id=control)
+                self.assertEqual(result['workload_reconciled'], valid, result['errors'])
 
     def test_baseline_and_run_identities_match_qualified_jobs(self):
         """Repeated baselines and foreign run/job IDs cannot hide behind equal counts."""

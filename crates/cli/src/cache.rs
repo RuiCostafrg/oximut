@@ -1109,6 +1109,7 @@ mod tests {
             adapter: root.join("adapter.mjs"),
             list: false,
             baseline_only: false,
+            original_baseline: false,
             execution: Execution::Fresh,
             isolation: crate::Isolation::default(),
             order_seed: None,

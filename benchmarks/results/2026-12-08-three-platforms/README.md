@@ -1,5 +1,7 @@
 # Oximut against StrykerJS on three platforms (2026-12-08)
 
+Superseded by [2026-12-10](../2026-12-10-three-platforms/README.md).
+
 Oximut with its default flags against StrykerJS 10.1.1 (`coverageAnalysis: perTest`) with Vitest 5.1.2
 and Node 26.3.1, on hosted GitHub runners. The product code measured is `main` at `16156bc`. Since the
 [2026-12-06 campaign](../2026-12-06-three-platforms/README.md) it gained #150 (CI gate for macOS, and

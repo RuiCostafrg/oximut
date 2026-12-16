@@ -1943,8 +1943,12 @@ fn switch_shared(
     if process_conflict(&parsed.program)
         || injected_global_conflict(&parsed.program, Some(ACTIVE_MUTANT_SLOT))
         || source.contains(ACTIVE_MUTANT_SLOT)
+        || source.contains(ACTIVE_MUTANT_VARIABLE)
+        || [SWITCH, PROBE, IDS]
+            .iter()
+            .any(|name| source.contains(name))
     {
-        generated.diagnostics.push("mutation switching fallback: a rewritten or shadowed process, globalThis, reserved selector name, or with statement may interfere with the Node selector; using fresh static mutants".into());
+        generated.diagnostics.push("mutation switching fallback: a rewritten process or process.env, a shadowed or rewritten globalThis, a reserved selector name or variable, or a with statement may interfere with the Node selector; using fresh static mutants".into());
         return Ok((generated, Switch::Static));
     }
     let global_conflict = (probes && source.contains(PROBE_HOOK)).then_some("probe-reserved-name");
@@ -1990,7 +1994,6 @@ fn switch_shared(
         generated.diagnostics.push("mutation switching fallback: nested expression expansion exceeds size budget; using fresh static mutants".into());
         return Ok((generated, Switch::Static));
     }
-    let loops = loop_spans(&parsed.program);
     struct Output {
         code: String,
         origins: Vec<usize>,
@@ -2026,7 +2029,6 @@ fn switch_shared(
         start: usize,
         end: usize,
         edits: &[(&Edit, &str)],
-        loops: &[(usize, usize)],
         skip: &[Skip],
         replacement: Option<&Edit>,
         probes: bool,
@@ -2087,50 +2089,37 @@ fn switch_shared(
                 // A run of statements cannot sit in a ternary: guard it with an
                 // `if` instead. The mutated branch is the empty one.
                 for &index in &group {
-                    let (edit, id) = edits[index];
-                    output.insert(&format!("if ({}) {{}} else ", selected(id, edit, loops)), a);
+                    output.insert(&format!("if ({SWITCH}({index})) {{}} else "), a);
                 }
                 output.insert("{ ", a);
                 if probes {
                     for &index in &group {
-                        let id = edits[index].1;
-                        output.insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"); "), a);
+                        output.insert(&format!("{PROBE}({index}); "), a);
                     }
                 }
-                render(source, a, b, edits, loops, &nested, None, probes, output);
+                render(source, a, b, edits, &nested, None, probes, output);
                 output.insert(" }", b);
                 cursor = b;
                 continue;
             }
             for &index in &group {
-                let (edit, id) = edits[index];
+                let edit = edits[index].0;
                 // What this alternative replaces is not in its program.
                 let mut gone = nested.clone();
                 gone.push(Skip::Within(edit.span));
-                output.insert(&format!("({} ? (", selected(id, edit, loops)), a);
-                render(
-                    source,
-                    a,
-                    b,
-                    edits,
-                    loops,
-                    &gone,
-                    Some(edit),
-                    probes,
-                    output,
-                );
+                output.insert(&format!("({SWITCH}({index}) ? ("), a);
+                render(source, a, b, edits, &gone, Some(edit), probes, output);
                 output.insert(") : (", a);
             }
             // The probes precede the original operands, exactly as in
             // `generate_probes`, and only run while every mutant is inactive.
             if probes {
                 for &index in &group {
-                    let id = edits[index].1;
-                    output.insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"), "), a);
+                    output.insert(&format!("{PROBE}({index}), "), a);
                 }
                 output.insert("(", a);
             }
-            render(source, a, b, edits, loops, &nested, None, probes, output);
+            render(source, a, b, edits, &nested, None, probes, output);
             if probes {
                 output.insert(")", b);
             }
@@ -2148,12 +2137,12 @@ fn switch_shared(
             0,
             source.len(),
             &edits,
-            &loops,
             &[],
             None,
             probes,
             &mut output,
         );
+        output.insert(&helpers(&edits, probes), source.len());
         let transformed = Parser::new(&allocator, &output.code, source_type).parse();
         (!transformed.fatal_error && transformed.diagnostics.is_empty()).then_some(output)
     };
@@ -2278,51 +2267,39 @@ const ACTIVE_MUTANT_SLOT: &str = "__oximut_active__";
 /// [`ACTIVE_MUTANT_SLOT`], so a source that mentions it gets no switches at all.
 const COUNT_HIT: &str = "globalThis.__oximut_active__hit?.()";
 
-/// The condition of a switch: whether mutant `id` is the active one, counting that hit
-/// when `edit` lies inside a loop (see [`loop_spans`]).
-fn selected(id: &str, edit: &Edit, loops: &[(usize, usize)]) -> String {
-    let (start, end) = (edit.expression.start as usize, edit.expression.end as usize);
-    if loops.iter().any(|&(from, to)| from <= start && end <= to) {
-        format!("{ACTIVE_MUTANT} === \"{id}\" && ({COUNT_HIT}, true)")
-    } else {
-        format!("{ACTIVE_MUTANT} === \"{id}\"")
-    }
-}
+/// The functions every switched module ends with (see [`helpers`]). A source that contains
+/// one of these names gets no switches.
+const SWITCH: &str = "__oxs";
+const PROBE: &str = "__oxp";
+const IDS: &str = "__oxn";
 
-/// The spans of the loops of a program. Only a mutant inside a loop can make its test run
-/// forever by taking its mutated branch again and again, so only its switch counts its
-/// hits (for the hit limit); every other switch stays as short as before, which keeps
-/// the transformed modules, and the memory that holds them, from growing by a quarter.
-/// A mutant that loops through a callback or a call is left to the deadline and the CPU
-/// budget, as before.
-fn loop_spans(program: &Program<'_>) -> Vec<(usize, usize)> {
-    #[derive(Default)]
-    struct Loops(Vec<(usize, usize)>);
-    impl<'a> Visit<'a> for Loops {
-        fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-            self.0.push((it.span.start as usize, it.span.end as usize));
-            walk::walk_for_statement(self, it);
-        }
-        fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
-            self.0.push((it.span.start as usize, it.span.end as usize));
-            walk::walk_for_in_statement(self, it);
-        }
-        fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
-            self.0.push((it.span.start as usize, it.span.end as usize));
-            walk::walk_for_of_statement(self, it);
-        }
-        fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
-            self.0.push((it.span.start as usize, it.span.end as usize));
-            walk::walk_while_statement(self, it);
-        }
-        fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
-            self.0.push((it.span.start as usize, it.span.end as usize));
-            walk::walk_do_while_statement(self, it);
-        }
+/// The module's own helpers. A switch is `__oxs(n)` and a probe `__oxp(n)`, where `n` is the
+/// mutant's place in the one list of ids, so an id and the selector appear once per module
+/// and not once per switch: the transformed module, its map and the processes that hold
+/// them stay small, and every switch can count its hits for the hit limit.
+///
+/// They are function declarations, which are hoisted, so a module in an import cycle can run a
+/// switch before its own body has run; for the same reason the ids are split on first use.
+/// The active mutant's number is kept until the active id changes (a worker forked from a
+/// template changes it), because a loop evaluates a switch on every iteration and comparing
+/// two 64-character strings there costs more than the rest of the call.
+/// They come last, on a line of their own, so no line of the source moves.
+fn helpers(edits: &[(&Edit, &str)], probes: bool) -> String {
+    let ids: Vec<&str> = edits.iter().map(|(_, id)| *id).collect();
+    let mut code = format!(
+        "\nfunction {IDS}() {{ return {IDS}.ids ??= \"{}\".split(\" \"); }} \
+         function {SWITCH}(n) {{ const id = {ACTIVE_MUTANT}; \
+         if (id !== {SWITCH}.id) {SWITCH}.n = {IDS}().indexOf({SWITCH}.id = id); \
+         return {SWITCH}.n === n && ({COUNT_HIT}, true); }}",
+        ids.join(" ")
+    );
+    if probes {
+        code.push_str(&format!(
+            " function {PROBE}(n) {{ globalThis.{PROBE_HOOK}?.({IDS}()[n]); }}"
+        ));
     }
-    let mut loops = Loops::default();
-    loops.visit_program(program);
-    loops.0
+    code.push('\n');
+    code
 }
 
 /// The active mutant, as a switch reads it. Reading `process.env` costs about 190 ns
@@ -2331,47 +2308,127 @@ fn loop_spans(program: &Program<'_>) -> Vec<(usize, usize)> {
 /// first time it is read. Whatever changes the environment of a process whose
 /// modules have already run (a worker forked from a precollected template) must
 /// set `globalThis.__oximut_active__` too: see `zygote/worker.cjs`.
+///
+/// It reads `globalThis.process`, never the free identifier `process`: a module that
+/// binds its own `process` (`import process from "node:process"`, a parameter, std-env's
+/// `import { process } from "./env"`) cannot capture it, and `globalThis` itself is
+/// guarded by [`injected_global_conflict`].
 const ACTIVE_MUTANT: &str =
-    "(globalThis.__oximut_active__ ??= process.env.OXIMUT_ACTIVE_MUTANT ?? \"\")";
+    "(globalThis.__oximut_active__ ??= globalThis.process.env.OXIMUT_ACTIVE_MUTANT ?? \"\")";
 
-/// Whether the selector's free `process` (it reads `process.env`) could resolve to
-/// something other than the global process's environment. Reading `process` never
-/// changes what the selector sees (es-toolkit, pathe and most Node libraries do), so
-/// only what could redirect it counts: a binding named `process` (parameter,
-/// declaration, import), writing the identifier (`process = x`, `process++`,
-/// `for (process of xs)`, `({ process } = o)`), replacing or deleting
-/// `process.env` (a write to any other property is harmless, a computed one is
-/// not known), and a sloppy-mode `with` scope, which can supply a same-named
-/// property without naming it.
+/// The environment variable the adapter names the active mutant with.
+const ACTIVE_MUTANT_VARIABLE: &str = "OXIMUT_ACTIVE_MUTANT";
+
+/// Whether what the selector reads, `globalThis.process.env`, could be something other
+/// than the global process's environment when the selector first reads it. The
+/// selector names `globalThis.process`, so a *binding* named `process` (parameter,
+/// declaration, import) cannot capture it, and reading `process` never changes it
+/// (es-toolkit, pathe and most Node libraries do). What stays conservative, without
+/// scope analysis: writing the identifier `process` (`process = x`, `process++`,
+/// `for (process of xs)`, `({ process } = o)`, `[process] = xs`), which in sloppy code
+/// can assign the global; replacing or deleting the global process
+/// (`globalThis.process = x`); replacing or deleting `env` on `process` or on
+/// `globalThis.process` (a write to any other property is harmless, a computed one is
+/// not known), whether that `process` is the global or a local; passing `process`,
+/// `globalThis.process` or `globalThis` to a reflective writer (`Object.assign`,
+/// `Object.defineProperty`, `Reflect.set`, ...), which can do the same; naming the
+/// environment variable [`ACTIVE_MUTANT_VARIABLE`] anywhere, which could set it before
+/// the first read; and a sloppy-mode `with` scope, which can supply a same-named
+/// property without naming it. Aliases (`const g = globalThis; g.process = x`) are not
+/// tracked, as for `globalThis` itself.
 fn process_conflict(program: &Program<'_>) -> bool {
     struct Conflict(bool);
-    fn process_env(member: &MemberExpression<'_>) -> bool {
+    /// `globalThis.process`, or a computed property of `globalThis` that might be it.
+    fn global_process(member: &MemberExpression<'_>) -> bool {
         member
             .object()
             .without_parentheses()
-            .is_specific_id("process")
+            .is_specific_id("globalThis")
+            && member
+                .static_property_name()
+                .is_none_or(|name| name == "process")
+    }
+    /// `env` (or an unknown computed property) of `process` or of `globalThis.process`.
+    fn process_env(member: &MemberExpression<'_>) -> bool {
+        let object = member.object().without_parentheses();
+        (object.is_specific_id("process")
+            || object.as_member_expression().is_some_and(global_process))
             && member
                 .static_property_name()
                 .is_none_or(|name| name == "env")
     }
+    /// A member whose replacement or deletion could change what the selector reads.
+    fn redirects(member: &MemberExpression<'_>) -> bool {
+        process_env(member) || global_process(member)
+    }
+    /// `Object.assign(target, ...)` and the other built-ins that write their first
+    /// argument's properties, when that target holds what the selector reads.
+    fn reflective_write(call: &CallExpression<'_>) -> bool {
+        let Some(callee) = call.callee.without_parentheses().as_member_expression() else {
+            return false;
+        };
+        let writer = match callee.object().without_parentheses() {
+            object if object.is_specific_id("Object") => {
+                callee.static_property_name().is_some_and(|name| {
+                    matches!(
+                        name,
+                        "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf"
+                    )
+                })
+            }
+            object if object.is_specific_id("Reflect") => {
+                callee.static_property_name().is_some_and(|name| {
+                    matches!(
+                        name,
+                        "set" | "defineProperty" | "deleteProperty" | "setPrototypeOf"
+                    )
+                })
+            }
+            _ => false,
+        };
+        writer
+            && call
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .map(Expression::without_parentheses)
+                .is_some_and(|target| {
+                    target.is_specific_id("process")
+                        || target.is_specific_id("globalThis")
+                        || target.as_member_expression().is_some_and(global_process)
+                })
+    }
     impl<'a> Visit<'a> for Conflict {
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.0 |= it.name == "process";
-        }
         fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
             self.0 = true;
             walk::walk_with_statement(self, it);
+        }
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            self.0 |= reflective_write(it);
+            walk::walk_call_expression(self, it);
+        }
+        fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
+            self.0 |= it.name == ACTIVE_MUTANT_VARIABLE;
+        }
+        fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+            self.0 |= it.value == ACTIVE_MUTANT_VARIABLE;
+        }
+        fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+            if let Some(name) = it.static_property_name() {
+                self.0 |= name == ACTIVE_MUTANT_VARIABLE;
+            }
+            walk::walk_computed_member_expression(self, it);
         }
         fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
             if let SimpleAssignmentTarget::AssignmentTargetIdentifier(target) = it {
                 self.0 |= target.name == "process";
             }
-            self.0 |= it.as_member_expression().is_some_and(process_env);
+            self.0 |= it.as_member_expression().is_some_and(redirects);
             walk::walk_simple_assignment_target(self, it);
         }
         fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
             self.0 |= it.operator == UnaryOperator::Delete
-                && it.argument.get_member_expr().is_some_and(process_env);
+                && it.argument.get_member_expr().is_some_and(redirects);
             walk::walk_unary_expression(self, it);
         }
         fn visit_assignment_target_property_identifier(
@@ -2577,6 +2634,7 @@ fn mapped_code(file: &str, source: &str, code: &str, origins: &[usize]) -> serde
     let mut previous_line = 0i64;
     let mut previous_column = 0i64;
     let mut first_segment = true;
+    let mut previous_origin = None;
     let mut prior_cr = false;
     for (byte, ch) in code.char_indices() {
         if ch == '\n' && prior_cr {
@@ -2588,8 +2646,13 @@ fn mapped_code(file: &str, source: &str, code: &str, origins: &[usize]) -> serde
             generated_column = 0;
             previous_generated_column = 0;
             first_segment = true;
+        } else if !first_segment && previous_origin == Some(origins[byte]) {
+            // Inserted text: a position belongs to the last segment before it, so one
+            // segment maps the whole run.
+            generated_column += ch.len_utf16() as i64;
         } else {
             let original_byte = origins[byte];
+            previous_origin = Some(original_byte);
             let (original_line, original_column) = positions[original_byte];
             if !first_segment {
                 mappings.push(',');
@@ -2975,11 +3038,11 @@ await run();
         // The probe transform of a probed file is that very module.
         let coverage = coverage.unwrap();
         assert!(Arc::ptr_eq(&coverage.code, &first.code));
-        // Static mutants (a shadowed `process` forces the fallback) each carry their own edited file.
+        // Static mutants (a replaced `process.env` forces the fallback) each carry their own edited file.
         let (fallback, _) = generate_switched_probed(
             "src/a.ts",
             path,
-            "function f(process) { return 1 + 2 + 3; }",
+            "process.env = {}; export const f = () => 1 + 2 + 3;",
         )
         .unwrap();
         assert!(fallback.mutants.len() > 1);
@@ -3003,8 +3066,8 @@ await run();
     }
 
     #[test]
-    fn switching_falls_back_for_shadowed_process_and_large_expansion() {
-        let source = "function f(process) { return true; }";
+    fn switching_falls_back_for_a_rewritten_process_and_large_expansion() {
+        let source = "process = {}; function f() { return true; }";
         let result = generate_switched("a.ts", Path::new("a.ts"), source).unwrap();
         assert_eq!(
             result.mutants[0].code.as_ref(),
@@ -3098,10 +3161,7 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
                 execute(&static_mutant.code, ""),
                 execute(&switched.code, &switched.id)
             );
-            assert!(coverage.code.contains(&format!(
-                "globalThis.__oximut_m3_hit__?.(\"{}\")",
-                switched.id
-            )));
+            assert_eq!(coverage.code.matches(&switched.id).count(), 1);
         }
         // Without probes requested, the shared module carries no probes.
         let plain = generate_switched("src/a.ts", path, source).unwrap();
@@ -3212,13 +3272,115 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
         }
     }
 
+    /// `execute` with more environment variables.
+    fn execute_with(code: &str, environment: &[(&str, &str)]) -> String {
+        let result = std::process::Command::new("node")
+            .args(["--input-type=module", "--eval", code])
+            .env_remove("OXIMUT_ACTIVE_MUTANT")
+            .envs(environment.iter().copied())
+            .output()
+            .expect("Node is required for switching semantics tests");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_local_process_binding_cannot_redirect_the_selector() {
+        // The selector reads `globalThis.process`, so a module's own `process` (a
+        // parameter, a declaration, an import, or std-env's `import { env, process }`
+        // of a plain object) is switched. Each local object below carries its own
+        // `env.OXIMUT_ACTIVE_MUTANT`, taken from OXIMUT_DECOY, which a free `process`
+        // read would have seen. The sources build that name, since naming it falls back.
+        let path = Path::new("/project/src/a.js");
+        let decoy =
+            "{ env: { ['OXIMUT_' + 'ACTIVE_MUTANT']: globalThis.process.env.OXIMUT_DECOY } }";
+        for source in [
+            format!(
+                "function f(process) {{ return [5 + 2, process.env['OXIMUT_' + 'ACTIVE_MUTANT']]; }} console.log(f({decoy}));"
+            ),
+            format!(
+                "var process = {decoy}; console.log(5 + 2, process.env['OXIMUT_' + 'ACTIVE_MUTANT']);"
+            ),
+            format!(
+                "let process = {decoy}; {{ const process = {decoy}; console.log(5 + 2, process.env['OXIMUT_' + 'ACTIVE_MUTANT']); }}"
+            ),
+            "import process from 'node:process'; console.log(5 + 2, process.argv.length > 0);"
+                .into(),
+            "import * as process from 'node:process'; console.log(5 + 2, typeof process.cwd);"
+                .into(),
+            format!(
+                "const {{ env }} = {decoy}; const process = {{ env }}; export {{ env, process }}; \
+                 const agent = () => process.env['OXIMUT_' + 'ACTIVE_MUTANT'] ? 5 + 2 : 0; console.log(agent(), process.env['OXIMUT_' + 'ACTIVE_MUTANT']);"
+            ),
+            format!(
+                "const process = {decoy}; process.env.OTHER = 'x'; process.cwd = () => '/'; console.log(5 + 2);"
+            ),
+        ] {
+            let shared = generate_switched("src/a.js", path, &source).unwrap();
+            assert!(
+                !shared
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.contains("switching fallback")),
+                "{source}"
+            );
+            let fresh = generate("src/a.js", path, &source).unwrap();
+            assert_eq!(shared.mutants.len(), fresh.mutants.len(), "{source}");
+            let other = &fresh.mutants[0].id;
+            // Nothing active: the original, even when the local `process` names a mutant.
+            for mutant in &shared.mutants {
+                let decoy = [("OXIMUT_DECOY", mutant.id.as_str())];
+                assert_eq!(
+                    execute_with(&mutant.code, &decoy),
+                    execute_with(&source, &decoy),
+                    "{source}"
+                );
+            }
+            for (static_mutant, switched) in fresh.mutants.iter().zip(&shared.mutants) {
+                assert_eq!(static_mutant.id, switched.id, "{source}");
+                // Active: exactly its static mutant, whatever the local `process` says.
+                for local in ["", other.as_str(), switched.id.as_str()] {
+                    assert_eq!(
+                        execute_with(
+                            &switched.code,
+                            &[
+                                ("OXIMUT_ACTIVE_MUTANT", switched.id.as_str()),
+                                ("OXIMUT_DECOY", local)
+                            ]
+                        ),
+                        execute_with(&static_mutant.code, &[("OXIMUT_DECOY", local)]),
+                        "{source}"
+                    );
+                }
+            }
+            let plus = source.find("5 + 2").unwrap() + 2;
+            let subtraction = shared
+                .mutants
+                .iter()
+                .find(|m| m.original == "+" && m.location.start.offset as usize == plus)
+                .unwrap();
+            assert_ne!(
+                execute_with(
+                    &subtraction.code,
+                    &[
+                        ("OXIMUT_ACTIVE_MUTANT", &subtraction.id),
+                        ("OXIMUT_DECOY", "x")
+                    ]
+                ),
+                execute_with(&source, &[("OXIMUT_DECOY", "x")]),
+                "{source}"
+            );
+        }
+    }
+
     #[test]
     fn what_could_redirect_the_selectors_process_falls_back_to_static_mutants() {
         let path = Path::new("/project/src/a.js");
         for source in [
-            "function f(process) { return 5 + 2; }",
-            "var process = {}; console.log(5 + 2);",
-            "import process from 'node:process'; console.log(5 + 2);",
             "process = {}; console.log(5 + 2);",
             "process += 1; console.log(5 + 2);",
             "process++; console.log(5 + 2);",
@@ -3230,6 +3392,24 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             "process['env'] = {}; console.log(5 + 2);",
             "process[key] = {}; console.log(5 + 2);",
             "delete process.env; console.log(5 + 2);",
+            "const process = {}; process.env = {}; console.log(5 + 2);",
+            "globalThis.process = {}; console.log(5 + 2);",
+            "globalThis['process'] = {}; console.log(5 + 2);",
+            "(globalThis).process = {}; console.log(5 + 2);",
+            "delete globalThis.process; console.log(5 + 2);",
+            "globalThis.process.env = {}; console.log(5 + 2);",
+            "globalThis.process['env'] = {}; console.log(5 + 2);",
+            "delete globalThis.process.env; console.log(5 + 2);",
+            "process.env.OXIMUT_ACTIVE_MUTANT = 'x'; console.log(5 + 2);",
+            "globalThis.process.env['OXIMUT_ACTIVE_MUTANT'] = 'x'; console.log(5 + 2);",
+            r"process.env.OXIMUT_ACTIVE_MUT\u0041NT = 'x'; console.log(5 + 2);",
+            r"process.env[`OXIMUT_ACTIVE_MUT\u0041NT`] = 'x'; console.log(5 + 2);",
+            "import process from 'node:process'; Object.assign(process, { env: {} }); console.log(5 + 2);",
+            "Object.defineProperty(process, 'env', { value: {} }); console.log(5 + 2);",
+            "Reflect.set(globalThis.process, 'env', {}); console.log(5 + 2);",
+            "Reflect.deleteProperty((process), 'env'); console.log(5 + 2);",
+            "Object.assign(globalThis, { process: {} }); console.log(5 + 2);",
+            "Object.setPrototypeOf(globalThis['process'], null); console.log(5 + 2);",
             "var scope = {}; with (scope) { console.log(5 + 2); }",
         ] {
             let result = generate_switched("src/a.js", path, source).unwrap();
@@ -4128,10 +4308,7 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
         let probe_only = super::generate_probes("src/a.ts", path, source, &all).unwrap();
         for mutant in &generated.mutants {
             assert_eq!(probe_only.code.matches(&mutant.id).count(), 1);
-            assert!(coverage.code.contains(&format!(
-                "globalThis.__oximut_m3_hit__?.(\"{}\")",
-                mutant.id
-            )));
+            assert_eq!(coverage.code.matches(&mutant.id).count(), 1);
         }
         assert_eq!(execute(&coverage.code, ""), execute(source, ""));
         let record = |code: &str| {
@@ -4152,21 +4329,62 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
     }
 
     #[test]
-    fn only_the_switches_inside_a_loop_count_their_hits() {
-        let source = "export const f = (n: number) => n < 3 ? 1 : 2;\nexport const g = (n: number) => { let i = 0; while (i < n) { i += 1; } for (let j = 0; j < n; j++) { i -= 1; } return i; };\n";
-        let path = Path::new("/project/src/a.ts");
-        let shared = super::generate_switched("src/a.ts", path, source, &Families::new()).unwrap();
+    fn every_switch_counts_the_hits_of_the_active_mutant_only() {
+        let source = "const f = n => n < 3 ? n + 1 : f(n - 1);\nconsole.log(f(1), f(5));";
+        let path = Path::new("/project/src/a.js");
+        let shared = super::generate_switched("src/a.js", path, source, &Families::new()).unwrap();
         let code = shared.mutants[0].code.to_string();
-        // A switch is one `=== "id"` test of the active mutant; some of them carry the counter.
-        let switches = code.matches("OXIMUT_ACTIVE_MUTANT").count();
-        let counting = code.matches("__oximut_active__hit").count();
-        assert!(counting > 0, "a mutant in a loop counts its hits");
-        assert!(counting < switches, "a mutant outside a loop does not");
-        let before_loop = &code[..code.find("while").unwrap()];
-        assert!(
-            !before_loop.contains("__oximut_active__hit"),
-            "{before_loop}"
-        );
+        let count = |id: &str| {
+            let output = execute(
+                &format!(
+                    "let hits = 0; globalThis.__oximut_active__hit = () => {{ hits++; }}; {code}\nconsole.log(hits);"
+                ),
+                id,
+            );
+            output
+                .trim()
+                .lines()
+                .last()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        assert_eq!(count(""), 0);
+        // `n + 1` is evaluated once per call from outside, outside any loop.
+        let sum = shared.mutants.iter().find(|m| m.original == "+").unwrap();
+        assert_eq!(count(&sum.id), 2);
+    }
+
+    #[test]
+    fn a_switch_works_before_its_module_body_has_run() {
+        // An import cycle calls into a module whose body has not run: only hoisted
+        // functions exist then.
+        let source = "globalThis.early?.(f);\nexport function f() { return 5 + 2; }\nexport const last = 1 // no newline";
+        let shared = generate_switched("a.js", Path::new("/p/a.js"), source).unwrap();
+        let early = "globalThis.early = f => console.log(f());\n";
+        let code = format!("{early}{}", shared.mutants[0].code);
+        assert_eq!(execute(&code, ""), "7\n");
+        assert_eq!(execute(&code, &shared.mutants[0].id), "3\n");
+        // No line of the source moves.
+        for (number, line) in source.lines().enumerate() {
+            let switched = shared.mutants[0].code.lines().nth(number).unwrap();
+            assert_eq!(&switched[..6], &line[..6]);
+        }
+    }
+
+    #[test]
+    fn a_source_that_names_a_helper_is_not_switched() {
+        for name in [SWITCH, PROBE, IDS] {
+            let source = format!("export const {name} = 1 + 2;");
+            let result = generate_switched("a.js", Path::new("/p/a.js"), &source).unwrap();
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.contains("switching fallback"))
+            );
+            assert_eq!(result.mutants[0].code.as_ref(), source.replace('+', "-"));
+        }
     }
 
     #[test]
@@ -4197,17 +4415,9 @@ console.log(JSON.stringify([a, b, c, t, m, n, calls]));
         assert_eq!(comparison.mutants.len(), 1);
         assert!(all.mutants.len() > 1);
         // The unselected families leave no switch behind.
-        assert_eq!(
-            comparison.mutants[0]
-                .code
-                .matches("OXIMUT_ACTIVE_MUTANT")
-                .count(),
-            1
-        );
-        assert_eq!(
-            all.mutants[0].code.matches("OXIMUT_ACTIVE_MUTANT").count(),
-            all.mutants.len()
-        );
+        assert_eq!(comparison.mutants[0].code.matches("(__oxs(").count(), 1);
+        // A switch inside another's branch is repeated, so there can be more than mutants.
+        assert!(all.mutants[0].code.matches("(__oxs(").count() >= all.mutants.len());
     }
 
     // ---- structural families (wave B) ----
@@ -4672,10 +4882,7 @@ console.log(JSON.stringify([results, log]));
         assert_eq!(run(&probe_only.code, ""), baseline);
         for mutant in &generated.mutants {
             assert_eq!(probe_only.code.matches(&mutant.id).count(), 1);
-            assert!(coverage.code.contains(&format!(
-                "globalThis.__oximut_m3_hit__?.(\"{}\")",
-                mutant.id
-            )));
+            assert_eq!(coverage.code.matches(&mutant.id).count(), 1);
         }
         let record = |code: &str| {
             run(

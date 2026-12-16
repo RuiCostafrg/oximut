@@ -23,8 +23,8 @@ for (;;) {
   const request = JSON.parse(readFileSync(input, 'utf8'));
   appendFileSync(process.env.OXIMUT_FAKE_LOG, JSON.stringify(request) + '\n');
   const instrumented = request.jobId.startsWith('instrumented-baseline');
-  const failed = instrumented && mode === 'fail';
-  const passed = instrumented && mode === 'count' ? 2 : failed ? 0 : 1;
+  const failed = (instrumented && (mode === 'fail' || mode === 'both')) || (!instrumented && request.kind === 'baseline' && (mode === 'original' || mode === 'both'));
+  const passed = (instrumented && mode === 'count') || (mode === 'drift' && sequence === 1) ? 2 : failed ? 0 : 1;
   const acknowledged = request.resident && mode !== 'no-ack';
   const response = { protocol: request.protocol, runId: request.runId, jobId: request.jobId,
     generation: request.generation, ...(acknowledged ? { resident: request.resident.length } : {}),
@@ -43,7 +43,7 @@ def encoded(value):
 
 
 class InstrumentedBaseline(unittest.TestCase):
-    def run_cli(self, mode='', selection=False, budget=None):
+    def run_cli(self, mode='', selection=False, budget=None, extra=(), sources=SOURCES):
         with tempfile.TemporaryDirectory(prefix='oximut-instrumented-') as directory:
             adapter = Path(directory) / 'adapter.mjs'
             adapter.write_text(ADAPTER)
@@ -51,9 +51,9 @@ class InstrumentedBaseline(unittest.TestCase):
             command = [
                 str(REPO / 'target/debug/oximut'), '--root', str(ROOT),
                 '--execution', 'persistent', '--adapter', str(adapter), '--report', '-',
-                '--timeout-ms', '5000', '--no-cache', '--workers', '1',
+                '--timeout-ms', '5000', '--no-cache', '--workers', '1', *extra,
             ]
-            for source in SOURCES:
+            for source in sources:
                 command += ['--source', str(source)]
             command.append('--test-selection' if selection else '--no-test-selection')
             env = {**os.environ, 'OXIMUT_FAKE_MODE': mode, 'OXIMUT_FAKE_LOG': str(log)}
@@ -63,7 +63,9 @@ class InstrumentedBaseline(unittest.TestCase):
             result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=120)
             self.assertIn(result.returncode, (0, 1, 2), result.stderr)
             requests = [json.loads(line) for line in log.read_text().splitlines()]
-            return json.loads(result.stdout), requests
+            report = json.loads(result.stdout)
+            self.assertNotIn('resident', report['baseline'])
+            return report, requests
 
     def modules(self, selection):
         """The resident modules the CLI plans, from an unconstrained run."""
@@ -105,9 +107,10 @@ class InstrumentedBaseline(unittest.TestCase):
     def test_one_validation_run_serves_every_switched_module_to_every_mutant(self):
         report, requests = self.run_cli()
         self.assertEqual(report['baseline']['outcome'], 'passed')
-        self.assertEqual([r['jobId'] for r in requests[:2]], ['baseline', 'instrumented-baseline'])
-        original, instrumented = requests[:2]
-        self.assertNotIn('resident', original)
+        self.assertIn('baseline=instrumented-first', ' '.join(report['diagnostics']))
+        self.assertEqual(requests[0]['jobId'], 'instrumented-baseline')
+        instrumented = requests[0]
+        self.assertEqual(sum(r['jobId'] == 'baseline' for r in requests), 0)
         self.assertNotIn('collectCoverage', instrumented)
         self.assertIsNone(instrumented['mutation'])
         resident = {module['file']: module for module in instrumented['resident']}
@@ -123,8 +126,8 @@ class InstrumentedBaseline(unittest.TestCase):
     def test_selection_collects_coverage_from_the_validated_modules_without_duplicates(self):
         report, requests = self.run_cli(selection=True)
         self.assertEqual(report['baseline']['outcome'], 'passed')
-        self.assertEqual([r['jobId'] for r in requests[:2]], ['baseline', 'instrumented-baseline'])
-        instrumented = requests[1]
+        self.assertEqual(requests[0]['jobId'], 'instrumented-baseline')
+        instrumented = requests[0]
         coverage = {module['file']: module for module in instrumented['collectCoverage']}
         self.assertEqual(sorted(coverage), FILES)
         for module in coverage.values():
@@ -135,7 +138,7 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assert_mutants_serve(requests, coverage, grouped=True)
         self.assert_records(report, [FILES], coverage=True)
 
-    def test_oversized_groups_split_validation_and_keep_coverage_when_it_fits(self):
+    def test_one_coverage_run_validates_every_group_whose_modules_it_executes(self):
         modules = self.modules(selection=True)
         sizes = [encoded(modules[file]) for file in FILES]
         coverage = sum(sizes) + len(sizes) + 1
@@ -145,17 +148,12 @@ class InstrumentedBaseline(unittest.TestCase):
         report, requests = self.run_cli(selection=True, budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
-        self.assertEqual(jobs, ['baseline', 'instrumented-baseline-0',
-                                'instrumented-baseline-1', 'instrumented-baseline-2'])
-        coverage_run, *validations = requests[1:4]
-        self.assertEqual(sorted(m['file'] for m in coverage_run['collectCoverage']), FILES)
-        self.assertNotIn('resident', coverage_run)
-        for request, file in zip(validations, FILES):
-            self.assertNotIn('collectCoverage', request)
-            self.assertEqual([m['file'] for m in request['resident']], [file])
-            self.assertLessEqual(encoded(request['resident']), budget)
+        self.assertEqual(jobs, ['instrumented-baseline'])
+        self.assertEqual(sorted(m['file'] for m in requests[0]['collectCoverage']), FILES)
+        self.assertNotIn('resident', requests[0])
         self.assert_mutants_serve(requests, modules, grouped=False)
-        self.assert_records(report, [[file] for file in FILES], coverage=False)
+        # One run is one record, however many groups it validated.
+        self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report))
 
     def test_coverage_that_only_its_source_maps_make_too_large_travels_without_them(self):
@@ -167,22 +165,38 @@ class InstrumentedBaseline(unittest.TestCase):
         report, requests = self.run_cli(selection=True, budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
-        self.assertEqual(jobs, ['baseline', 'instrumented-baseline-0',
-                                'instrumented-baseline-1', 'instrumented-baseline-2'])
-        coverage_run, *validations = requests[1:4]
-        self.assertEqual(sorted(m['file'] for m in coverage_run['collectCoverage']), FILES)
-        for probe in coverage_run['collectCoverage']:
+        self.assertEqual(jobs, ['instrumented-baseline'])
+        self.assertEqual(sorted(m['file'] for m in requests[0]['collectCoverage']), FILES)
+        for probe in requests[0]['collectCoverage']:
             self.assertIn('__oximut_m3_hit__', probe['code'])
             self.assertEqual(probe['code'], modules[probe['file']]['code'])
             self.assertEqual(probe['map']['mappings'], '')
-        self.assertLessEqual(encoded(coverage_run['collectCoverage']), budget)
+        self.assertLessEqual(encoded(requests[0]['collectCoverage']), budget)
         self.assertIn('without source maps', ' '.join(report['diagnostics']))
-        # The modules mutants run are validated and served with their maps, in groups.
-        for request, file in zip(validations, FILES):
-            self.assertEqual([m['file'] for m in request['resident']], [file])
-            self.assertEqual(request['resident'][0]['map'], modules[file]['map'])
+        # The validated code is what mutants run, and they still get its maps.
         self.assert_mutants_serve(requests, modules, grouped=False)
+        self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report['baseline']))
+
+    def test_a_module_its_source_map_makes_untransportable_is_refused_before_mutants(self):
+        source = SOURCES[:1]
+        _, requests = self.run_cli(selection=True, sources=source)
+        module = next(r for r in requests if r['kind'] == 'mutant')['mutation']
+        stripped = {**module, 'map': {**module['map'], 'mappings': '', 'sourcesContent': []}}
+        # The coverage run fits without the map, but no mutant request fits with it.
+        budget = encoded([stripped]) + 256
+        self.assertGreater(encoded(module), budget + budget // 7)
+        report, requests = self.run_cli(selection=True, budget=budget, sources=source)
+        self.assertIn('without source maps', ' '.join(report['diagnostics']))
+        # Coverage itself was sent and fits: only the module with its map is refused.
+        self.assertEqual(requests[0]['jobId'], 'instrumented-baseline-0')
+        self.assertEqual([m['file'] for m in requests[0]['collectCoverage']], FILES[:1])
+        self.assertLessEqual(encoded(requests[0]['collectCoverage']), budget)
+        self.assertFalse([r for r in requests if r.get('resident')])
+        self.assertFalse([r for r in requests if r['kind'] == 'mutant'])
+        self.assertEqual(report['baseline']['outcome'], 'infrastructure-error')
+        self.assertIn('cannot be validated', report['baseline']['errors'][0])
+        self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
 
     def test_untransportable_module_is_refused_before_dispatch(self):
         modules = self.modules(selection=False)
@@ -196,32 +210,73 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
 
     def test_lone_module_above_the_budget_but_within_the_limit_still_runs(self):
-        modules = self.modules(selection=False)
+        _, requests = self.run_cli()
+        mutants = [r for r in requests if r['kind'] == 'mutant']
+        modules = {module['file']: module for module in mutants[0]['resident']}
         largest = max(encoded(module) for module in modules.values())
-        # Above the planning budget (lone groups), within budget + budget/7.
+        # Above the planning budget (lone groups), within budget + budget/7, which has
+        # to hold the whole request: a lone module is sent as `mutation`, without residents.
         budget = largest - 64
-        self.assertGreater(budget + budget // 7, largest + 1024)
+        request = max(encoded({**r, 'resident': None}) for r in mutants)
+        self.assertGreater(budget + budget // 7, request)
         report, requests = self.run_cli(budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
-        self.assertEqual(jobs, ['baseline', 'instrumented-baseline-0', 'instrumented-baseline-1'])
+        self.assertEqual(jobs, ['instrumented-baseline-0', 'instrumented-baseline-1'])
         self.assert_mutants_serve(requests, modules, grouped=False)
 
     def test_failed_count_changing_or_unacknowledged_validation_blocks_every_mutant(self):
-        for mode, outcome, message in [
-            ('fail', 'failed', 'instrumented baseline failed'),
-            ('count', 'infrastructure-error', 'changed baseline test counts'),
-            ('no-ack', 'infrastructure-error', 'did not acknowledge the resident modules'),
+        for mode, extra, outcome, message in [
+            ('fail', (), 'failed', 'instrumented baseline failed'),
+            ('count', ('--original-baseline',), 'infrastructure-error', 'changed baseline test counts'),
+            ('no-ack', (), 'infrastructure-error', 'did not acknowledge the resident modules'),
         ]:
             with self.subTest(mode=mode):
-                report, requests = self.run_cli(mode)
-                self.assertEqual([r['jobId'] for r in requests][:2],
-                                 ['baseline', 'instrumented-baseline'])
+                report, requests = self.run_cli(mode, extra=extra)
+                first = ['baseline', 'instrumented-baseline'] if extra else ['instrumented-baseline', 'baseline']
+                self.assertEqual([r['jobId'] for r in requests][:2], first)
                 self.assertFalse(any(r['kind'] == 'mutant' for r in requests))
                 self.assertEqual(report['baseline']['outcome'], outcome)
                 self.assertFalse(report['summary']['complete'])
                 self.assertIn(message, json.dumps(report))
                 self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
+
+    def test_later_group_count_drift_blocks_mutants_even_if_original_passes(self):
+        modules = self.modules(selection=False)
+        budget = max(encoded(module) for module in modules.values()) + 64
+        report, requests = self.run_cli('drift', budget=budget)
+        self.assertEqual([r['jobId'] for r in requests],
+                         ['instrumented-baseline-0', 'instrumented-baseline-1', 'baseline'])
+        self.assertEqual(report['baseline']['outcome'], 'infrastructure-error')
+        self.assertIn('changed baseline test counts', json.dumps(report))
+        self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
+
+    def test_baseline_only_reports_original_order(self):
+        for sources, jobs, order in [
+            ((), ['baseline'], 'original-only'),
+            (SOURCES, ['baseline', 'instrumented-baseline'], 'original-and-instrumented'),
+        ]:
+            with self.subTest(order=order):
+                report, requests = self.run_cli(extra=('--baseline-only',), sources=sources)
+                self.assertEqual([r['jobId'] for r in requests], jobs)
+                self.assertIn(f'baseline={order}', ' '.join(report['diagnostics']))
+
+    def test_failing_rerun_cannot_replace_the_first_failure(self):
+        for mode, extra in (('both', ()), ('original', ('--original-baseline',))):
+            with self.subTest(mode=mode):
+                report, requests = self.run_cli(mode, extra=extra)
+                self.assertFalse(any(r['kind'] == 'mutant' for r in requests))
+                self.assertEqual(report['baseline']['outcome'], 'failed')
+                self.assertFalse(report['summary']['complete'])
+                self.assertTrue(all(m['outcome'] == 'skipped' for m in report['mutants']))
+                if mode == 'both':
+                    self.assertEqual(report['baseline']['jobId'], 'instrumented-baseline')
+                    self.assertIn('original suite after failed validation: Failed',
+                                  ' '.join(report['diagnostics']))
+                    self.assertTrue(report['resources']['disabledValidationRuns'])
+                else:
+                    self.assertEqual(report['baseline']['jobId'], 'baseline')
+                    self.assertIn('baseline=original-and-instrumented', ' '.join(report['diagnostics']))
 
 
 if __name__ == '__main__':

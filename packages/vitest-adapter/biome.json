@@ -5,6 +5,8 @@
       "*.ts",
       "compile-cache.cjs",
       "vitest-watchdog.cjs",
+      "idle-stop.cjs",
+      "test/idle-stop.test.mjs",
       "zygote/*.cjs",
       "test/zygote.test.mjs",
       "lane-runner.mjs",

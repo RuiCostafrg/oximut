@@ -1,7 +1,7 @@
 # Oximut roadmap
 
-Oximut 1.1.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
-Apple silicon (arm64), with Node 26.3.1 and Vitest 5.1.1. The
+Oximut 2.2.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
+Apple silicon (arm64), with Node 26.3.1 and Vitest 5.1.2. The
 [compatibility contract](compatibility.md) is the source of truth for
 prerequisites and limits.
 
@@ -27,13 +27,26 @@ prerequisites and limits.
   [1.1.1 release notes](release-notes-1.1.1.md). It is the first release staged
   on npm through trusted publishing (GitHub OIDC, no token); the maintainer
   still approves each staged package with 2FA.
+- **1.2.0** — mutation switching for source files that bind their own `process`
+  (an import, a parameter or a declaration), which used to fall back to
+  individual static mutants; std-env now meets every Linux target. See the
+  [1.2.0 release notes](release-notes-1.2.0.md).
+- **2.0.0** — the instrumented suite runs first and the original suite no longer
+  runs by default; `--original-baseline` restores the 1.x order and test-count
+  check. See the [2.0.0 release notes](release-notes-2.0.0.md).
+- **2.1.0** — a killed mutant no longer imports its remaining test files, and
+  large projects need fewer baseline runs. See the
+  [2.1.0 release notes](release-notes-2.1.0.md).
+- **2.2.0** — instrumented modules are much smaller, and mutants that recurse
+  without end or hang a test are stopped sooner. See the
+  [2.2.0 release notes](release-notes-2.2.0.md).
 
 ## Next
 
 - **Verify process cleanup on macOS.** The M5 reaping assertion checks
   `/proc/<pid>`, so it does not exercise macOS cleanup. Add a macOS-equivalent
   check and record its result on the supported macOS release.
-- **Keep Vitest current.** 1.1.1 requires Vitest 5.1.2; check each new Vitest
+- **Keep Vitest current.** Oximut requires Vitest 5.1.2; check each new Vitest
   release against the outcome parity corpus before moving the pin.
 - **Investigate the macOS adapter hang.** A macOS adapter hang has not been
   reproduced. The adapter test run now has an explicit per-test timeout so a
