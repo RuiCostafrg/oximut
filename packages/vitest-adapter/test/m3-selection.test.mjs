@@ -301,6 +301,27 @@ test('hit counts are summed over streams and kept only for mutants evaluated oft
   }
 });
 
+test('the evaluations of a module are the sum over its mutants and streams', () => {
+  const request = collecting([0, 1]);
+  const switched = (file, ids) => ({
+    ...request.collectCoverage[0],
+    file,
+    code: `function __oxn() { return __oxn.ids ??= "${ids.map(id).join(' ')}".split(" "); }`,
+  });
+  request.collectCoverage = [switched('/often.ts', [0, 1]), switched('/seldom.ts', [2])];
+  const { support, vitest, directory } = begin(request);
+  try {
+    stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 6000, [id(2)]: 10000 } }]);
+    stream(directory, '2-0', [{ ready: true }, { counts: { [id(0)]: 1, [id(1)]: 4000 } }]);
+    const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
+      outcome: 'passed',
+    });
+    assert.deepEqual(coverage.moduleEvaluations, { '/often.ts': 10001 });
+  } finally {
+    support.close();
+  }
+});
+
 test('one stream that did not report its counts leaves every hit count unknown', () => {
   const request = collecting([0]);
   const { support, vitest, directory } = begin(request);

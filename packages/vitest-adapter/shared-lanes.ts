@@ -990,18 +990,28 @@ export class SharedLanes {
     return this.laneResult(job, index, ctx.state.getTestModules(), tainted.has(name), 2048);
   }
 
-  /** A lane project's environment for `job`'s hit limit, without a previous one's. */
+  /** A lane project's environment for `job`'s hit and evaluation limits, without a previous one's. */
   private laneEnv(
     previous: Partial<NodeJS.ProcessEnv> | undefined,
     name: string,
     job: Omit<Request, 'lanes'>,
   ): Partial<NodeJS.ProcessEnv> {
-    const { OXIMUT_HIT_LIMIT: _previous, ...env } = previous ?? {};
+    const {
+      OXIMUT_HIT_LIMIT: _hits,
+      OXIMUT_EVALUATION_LIMIT: _evaluations,
+      ...env
+    } = previous ?? {};
     this.laneHitLimits.delete(name);
     // A worker thread cannot stop itself without stopping the controller.
     if (job.hitLimit === undefined || this.pool !== 'forks') return env;
     this.laneHitLimits.add(name);
-    return { ...env, OXIMUT_HIT_LIMIT: String(job.hitLimit) };
+    return {
+      ...env,
+      OXIMUT_HIT_LIMIT: String(job.hitLimit),
+      ...(job.evaluationLimit === undefined
+        ? {}
+        : { OXIMUT_EVALUATION_LIMIT: String(job.evaluationLimit) }),
+    };
   }
 
   /** The `testNames` a lane's run message carries for one file: nothing when it runs whole. */

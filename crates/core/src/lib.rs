@@ -142,6 +142,11 @@ pub struct Request {
     /// (see docs/deadlines.md). Ignored by every other kind of job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_limit: Option<u64>,
+    /// With `hit_limit`: also stop the worker once the switches of the mutant's module
+    /// were evaluated more than this many times after the mutant fired (see
+    /// docs/deadlines.md). Ignored by every other kind of job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluation_limit: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -195,6 +200,10 @@ pub struct Coverage {
     /// limits, so it is never part of a report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_counts: Option<std::collections::BTreeMap<String, u64>>,
+    /// By module file, how often the baseline evaluated the mutants of each module it
+    /// evaluated more than 10,000 times. Sent and taken out like `hit_counts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_evaluations: Option<std::collections::BTreeMap<String, u64>>,
 }
 
 /// A per-test selection names at most this many distinct (file, name) pairs; a mutant
@@ -941,6 +950,7 @@ mod tests {
             precollect: None,
             cpu_budget_ms: None,
             hit_limit: None,
+            evaluation_limit: None,
         };
         let mut response = Response {
             lanes: None,
@@ -999,6 +1009,7 @@ mod tests {
             precollect: None,
             cpu_budget_ms: None,
             hit_limit: None,
+            evaluation_limit: None,
         };
         let result = |job: &str, outcome| Response {
             lanes: None,
@@ -1180,6 +1191,7 @@ mod tests {
             reasons: vec![],
             unprobed: Default::default(),
             hit_counts: None,
+            module_evaluations: None,
         }
     }
 
@@ -1277,6 +1289,7 @@ mod tests {
             reasons: vec![],
             unprobed: Default::default(),
             hit_counts: None,
+            module_evaluations: None,
         }
     }
 
