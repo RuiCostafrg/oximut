@@ -147,7 +147,8 @@ def candidate(args, label):
 
 
 def env_for(report):
-    return {**os.environ, 'CI': 'true', 'NO_COLOR': '1', 'OXIMUT_BENCH_REPORT': str(report)}
+    return {**os.environ, 'CI': 'true', 'NO_COLOR': '1', 'OXIMUT_BENCH_REPORT': str(report),
+            'OXIMUT_TRACE_TIMELINE': str(Path(report).resolve().parent / 'trace')}
 
 
 def measure_colord(args, name, settings, output):
