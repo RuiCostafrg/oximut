@@ -21,10 +21,10 @@
     "experiment": "node packages/vitest-adapter/experiment.mjs --output .oximut/experiment.json"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.11",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "ajv": "8.20.0",
     "typescript": "7.0.2",
