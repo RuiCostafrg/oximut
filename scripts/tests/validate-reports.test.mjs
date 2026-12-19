@@ -144,3 +144,25 @@ test('accepts a schema version 1 report from before summary.detected existed', a
   const result = run(file);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('rejects summary counts that disagree with the mutant outcomes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oximut-summary-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const wrongTotal = structuredClone(sample);
+  wrongTotal.summary.total++;
+  const wrongOutcomes = structuredClone(sample);
+  wrongOutcomes.summary.killed++;
+  wrongOutcomes.summary.survived--;
+  wrongOutcomes.summary.detected++;
+  wrongOutcomes.summary.score = 100;
+  for (const [name, report, field] of [
+    ['wrong-total', wrongTotal, /summary\.total/],
+    ['false-perfect-score', wrongOutcomes, /summary\.killed/],
+  ]) {
+    const file = join(directory, name + '.json');
+    await writeFile(file, JSON.stringify(report));
+    const result = run(file);
+    assert.equal(result.status, 1, name);
+    assert.match(result.stderr, field);
+  }
+});

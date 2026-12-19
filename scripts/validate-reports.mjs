@@ -13,6 +13,20 @@ const FAMILIES = ['arithmetic', 'array-declaration', 'arrow-function', 'assignme
 // Cross-field rules the JSON schema cannot express. Consumers such as ts-crap
 // reject reports that break them, so CI checks every emitted report too.
 function checkBindings(report) {
+  const outcomeFields = {
+    killed: 'killed', survived: 'survived', 'no-coverage': 'noCoverage',
+    invalid: 'invalid', timeout: 'timeout',
+    'infrastructure-error': 'infrastructureError',
+    'resource-exhausted': 'resourceExhausted', skipped: 'skipped',
+  };
+  const counts = Object.fromEntries(Object.values(outcomeFields).map(field => [field, 0]));
+  for (const mutant of report.mutants) counts[outcomeFields[mutant.outcome]]++;
+  for (const [field, count] of Object.entries({ total: report.mutants.length, ...counts })) {
+    if (report.summary[field] !== count) {
+      throw new Error(`summary.${field} says ${report.summary[field]}; mutant records show ${count}`);
+    }
+  }
+
   if (report.sources) {
     const counts = new Map();
     for (const source of report.sources) {
