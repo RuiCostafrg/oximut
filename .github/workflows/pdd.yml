@@ -1,0 +1,70 @@
+name: Proofs
+
+# Runs on every pull request and push to main, with no path filter: `pdd` is a
+# required check, and a required check that never reports blocks the PR.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdd-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pdd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PDD_KIT_VERSION: 0.0.14
+      PDD_KIT_SHA256: 6d462302a821f026a0dcdb345d1c297eace6e797ae51c11e7634cc31f365e0ce
+      PDD_KIT_TOOLS_HOME: ${{ github.workspace }}/../pdd-kit-tools
+      ELAN_HOME: ${{ github.workspace }}/../elan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # pdd-kit checks every archive it installs against its own SHA-256 pins, so
+      # the cache holds only what those pins name. The key follows the pdd-kit
+      # release, which fixes the Verus, Rust and Lean versions.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.PDD_KIT_TOOLS_HOME }}
+            ${{ env.ELAN_HOME }}
+          key: pdd-kit-${{ runner.os }}-${{ runner.arch }}-${{ env.PDD_KIT_VERSION }}
+      - name: Install pdd-kit and its pinned Verus and Lean
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/pdd-kit-$PDD_KIT_VERSION"
+          mkdir -p "$kit"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -fsSL \
+            "https://github.com/githubnext/pdd-kit/releases/download/$PDD_KIT_VERSION/pdd-kit-$PDD_KIT_VERSION-linux-x64.tar.gz" \
+            -o "$kit.tar.gz"
+          echo "$PDD_KIT_SHA256  $kit.tar.gz" | sha256sum --check
+          tar -xzf "$kit.tar.gz" -C "$kit" --strip-components=1
+          (cd "$kit" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+          pdd() { node "$kit/bin/pdd-kit.mjs" "$@"; }
+          pdd tool verus install
+          pdd tool lean install
+      - name: Prove the deadline helpers and the outcome summary
+        run: |
+          set -euo pipefail
+          verus_dirs=("$PDD_KIT_TOOLS_HOME"/verus/*/.verus/verus-*)
+          [ "${#verus_dirs[@]}" = 1 ] && [ -x "${verus_dirs[0]}/verus" ] || { echo "expected one Verus install: ${verus_dirs[*]}" >&2; exit 1; }
+          rust="$(echo "$PDD_KIT_TOOLS_HOME"/rust/*)"
+          toolchain="$(basename "$(echo "$rust"/rustup/toolchains/*)")"
+          lean="$ELAN_HOME/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+          # Verus runs the Rust toolchain it was built with, through pdd-kit's rustup.
+          export RUSTUP_HOME="$rust/rustup" RUSTUP_TOOLCHAIN="$toolchain" RUSTUP_AUTO_INSTALL=0
+          export VERUS_Z3_PATH="${verus_dirs[0]}/z3" PATH="${verus_dirs[0]}:$rust/bin:$PATH"
+          python3 verification/check.py --self-test --verus "${verus_dirs[0]}/verus" --lean "$lean" --rustc "$rust/bin/rustc"
