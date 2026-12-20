@@ -86,6 +86,12 @@ export function validateRequest(value) {
   )
     throw new Error('Invalid hitLimit');
   if (
+    value.evaluationLimit !== undefined &&
+    (!Number.isSafeInteger(value.evaluationLimit) ||
+      /** @type {number} */ (value.evaluationLimit) < 1)
+  )
+    throw new Error('Invalid evaluationLimit');
+  if (
     value.workers !== undefined &&
     (!Number.isSafeInteger(value.workers) ||
       /** @type {number} */ (value.workers) < 1 ||

@@ -1445,6 +1445,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         precollect: None,
         cpu_budget_ms: None,
         hit_limit: None,
+        evaluation_limit: None,
     };
     let mut scheduler = scheduler::Scheduler::new(options)?;
     let groups: Vec<Arc<Vec<Mutation>>> = plan_groups(resident, request_budget())
@@ -1472,6 +1473,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     // How often the instrumented baseline evaluated the mutants it evaluated very often;
     // `None` when that is unknown, so that no hit limit is derived.
     let mut hit_counts: Option<BTreeMap<String, u64>> = None;
+    // The same for the evaluations of whole modules, by file.
+    let mut module_evaluations: Option<BTreeMap<String, u64>> = None;
     phase_wall_ms.insert(
         "originalBaseline",
         if instrumented_first {
@@ -1702,6 +1705,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 reasons: vec![coverage_file_error.unwrap_or_else(|| "missing-coverage".into())],
                 unprobed: BTreeMap::new(),
                 hit_counts: None,
+                module_evaluations: None,
             });
             // Adapters send long hit lists as index runs; selection reads them as runs.
             if collected_coverage.check_ranges().is_err() {
@@ -1743,8 +1747,10 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             }
             collected_coverage.unprobed.clone_from(&unprobed);
             let counts = collected_coverage.hit_counts.take();
+            let evaluations = collected_coverage.module_evaluations.take();
             if collected_coverage.complete {
                 hit_counts = counts;
+                module_evaluations = evaluations;
                 suite_timings.observe_tests(&collected_coverage);
             }
             baseline.coverage = Some(collected_coverage);
@@ -1784,6 +1790,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             reasons: vec!["coverage-request-exceeds-limit".into()],
             unprobed: BTreeMap::new(),
             hit_counts: None,
+            module_evaluations: None,
         });
     }
     if baseline.outcome == TestOutcome::Passed {
@@ -1914,6 +1921,14 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                         options
                             .deadlines
                             .hit_limit_for_lane(counts.get(&mutant.id).copied().unwrap_or(0))
+                    });
+                request.evaluation_limit = module_evaluations
+                    .as_ref()
+                    .filter(|_| request.hit_limit.is_some())
+                    .and_then(|evaluations| {
+                        options.deadlines.evaluation_limit_for_lane(
+                            evaluations.get(&mutant.file).copied().unwrap_or(0),
+                        )
                     });
                 deadline_ms = Some(request.deadline_ms);
                 // A mutant evaluated at load or collection would never see its mutation
@@ -2998,6 +3013,7 @@ mod tests {
             reasons: vec![],
             unprobed: BTreeMap::new(),
             hit_counts: None,
+            module_evaluations: None,
         };
         validate_coverage(&coverage, &inventory, &root, &tests).unwrap();
         let selected = BTreeSet::from(["a"]);
@@ -3100,6 +3116,7 @@ mod tests {
             precollect: None,
             cpu_budget_ms: None,
             hit_limit: None,
+            evaluation_limit: None,
         };
         fs::write(&path, vec![b' '; 1_048_577]).unwrap();
         assert!(

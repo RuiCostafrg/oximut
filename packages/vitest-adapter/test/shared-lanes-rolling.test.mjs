@@ -35,7 +35,8 @@ async function fixture(t) {
   //   deadlocked zygote child looks like), `orphan` starts a child process and then spins,
   //   `testtimeout` outlasts its own 300 ms Vitest test timeout, `loops` takes the
   //   mutated branch forever (and swallows whatever that throws), `few` takes it a
-  //   thousand times and passes.
+  //   thousand times and passes, `once` takes it once and then evaluates switches forever,
+  //   `onefew` evaluates a thousand after that and passes.
   // The events record when each mutant's worker entered and finished.
   await writeFile(
     join(root, 'rolling.test.ts'),
@@ -57,6 +58,15 @@ test('work', async () => {
   // What a mutation switch calls each time it takes its mutated branch.
   if (active === 'loops') while (true) { try { globalThis.__oximut_active__hit?.(); } catch {} }
   if (active === 'few') for (let i = 0; i < 1000; i++) globalThis.__oximut_active__hit?.();
+  // What every other switch of the module calls from then on.
+  if (active === 'once') {
+    const evaluated = globalThis.__oximut_active__hit();
+    while (true) { try { evaluated(); } catch {} }
+  }
+  if (active === 'onefew') {
+    const evaluated = globalThis.__oximut_active__hit();
+    for (let i = 0; i < 1000; i++) expect(evaluated()).toBe(false);
+  }
   if (active === 'orphan') {
     const { spawn } = await import('node:child_process');
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -329,18 +339,22 @@ test('a lane past its hit limit is stopped as a timeout without waiting for its 
 }, async (t) => {
   const s = await fixture(t);
   const c = await s.controller();
-  const limited = (id) => ({ ...s.job(id, 120000), hitLimit: 1000 });
-  const jobs = ['loops', 'few', 'f1'].map(limited);
+  const limited = (id) => ({ ...s.job(id, 120000), hitLimit: 1000, evaluationLimit: 1000 });
+  const jobs = ['loops', 'few', 'once', 'onefew', 'f1'].map(limited);
   const started = Date.now();
   const result = await c.run({ ...jobs[0], workers: 2, lanes: jobs });
   assert.deepEqual(summary(result.lanes), [
     ['loops', 'timeout'],
     ['few', 'passed'],
+    ['once', 'timeout'],
+    ['onefew', 'passed'],
     ['f1', 'passed'],
   ]);
   // The mutant's own timeout: no rerun on an ordinary worker is owed.
-  assert.equal(result.lanes[0].timeoutKind, 'busy');
-  assert.deepEqual(result.lanes[0].errors, ['Hit limit reached']);
+  for (const stopped of [result.lanes[0], result.lanes[2]]) {
+    assert.equal(stopped.timeoutKind, 'busy');
+    assert.deepEqual(stopped.errors, ['Hit limit reached']);
+  }
   assert.ok(Date.now() - started < 60000, 'the lane was left to its deadline');
   const log = await s.events();
   gone([...new Set(log.map((event) => event.pid))]);
