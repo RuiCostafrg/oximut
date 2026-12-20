@@ -13,6 +13,42 @@ const FAMILIES = ['arithmetic', 'array-declaration', 'arrow-function', 'assignme
 // Cross-field rules the JSON schema cannot express. Consumers such as ts-crap
 // reject reports that break them, so CI checks every emitted report too.
 function checkBindings(report) {
+  const outcomeFields = {
+    killed: 'killed', survived: 'survived', 'no-coverage': 'noCoverage',
+    invalid: 'invalid', timeout: 'timeout',
+    'infrastructure-error': 'infrastructureError',
+    'resource-exhausted': 'resourceExhausted', skipped: 'skipped',
+  };
+  const counts = Object.fromEntries(Object.values(outcomeFields).map(field => [field, 0]));
+  for (const mutant of report.mutants) counts[outcomeFields[mutant.outcome]]++;
+  for (const [field, count] of Object.entries({ total: report.mutants.length, ...counts })) {
+    if (report.summary[field] !== count) {
+      throw new Error(`summary.${field} says ${report.summary[field]}; mutant records show ${count}`);
+    }
+  }
+
+  const detected = counts.killed + counts.timeout;
+  const denominator = detected + counts.survived + counts.noCoverage;
+  const score = denominator === 0 ? null : 100 * detected / denominator;
+  const summary = report.summary;
+  // Early schema-v1 reports omit detected, but still include denominator and score.
+  if (Object.hasOwn(summary, 'detected') && summary.detected !== detected) {
+    throw new Error('summary.detected says ' + summary.detected + '; mutant records show ' + detected);
+  }
+  if (summary.scoreDenominator !== denominator) {
+    throw new Error('summary.scoreDenominator says ' + summary.scoreDenominator + '; mutant records show ' + denominator);
+  }
+  // Allow floating-point roundoff, not rounding to a display percentage.
+  if (score === null ? summary.score !== null : summary.score === null || Math.abs(summary.score - score) > 1e-12) {
+    throw new Error('summary.score says ' + summary.score + '; mutant records imply ' + score);
+  }
+  // A mutant that could not be scored makes a run incomplete. The CLI also marks a run
+  // incomplete for a failed baseline or cleanup, so only a claim of completeness is checked.
+  const unscored = counts.invalid + counts.infrastructureError + counts.resourceExhausted + counts.skipped;
+  if (summary.complete && unscored) {
+    throw new Error('summary.complete says true; ' + unscored + ' mutant(s) could not be scored');
+  }
+
   if (report.sources) {
     const counts = new Map();
     for (const source of report.sources) {
