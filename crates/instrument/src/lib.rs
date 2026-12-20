@@ -2263,6 +2263,8 @@ const ACTIVE_MUTANT_SLOT: &str = "__oximut_active__";
 
 /// Called each time a switch takes its mutated branch, so that a lane can stop a mutant
 /// that runs far more often than its original did (the hit limit, see docs/deadlines.md).
+/// It returns the function the module's other switches call from then on, which counts
+/// evaluations: a mutant can fire once and leave a loop in unmutated code without an end.
 /// It is only defined in a worker that was given a limit, and the name contains
 /// [`ACTIVE_MUTANT_SLOT`], so a source that mentions it gets no switches at all.
 const COUNT_HIT: &str = "globalThis.__oximut_active__hit?.()";
@@ -2282,15 +2284,17 @@ const IDS: &str = "__oxn";
 /// switch before its own body has run; for the same reason the ids are split on first use.
 /// The active mutant's number is kept until the active id changes (a worker forked from a
 /// template changes it), because a loop evaluates a switch on every iteration and comparing
-/// two 64-character strings there costs more than the rest of the call.
+/// two 64-character strings there costs more than the rest of the call. `t` is what counts
+/// the evaluations once the mutant has fired; until then a switch only finds it undefined.
 /// They come last, on a line of their own, so no line of the source moves.
 fn helpers(edits: &[(&Edit, &str)], probes: bool) -> String {
     let ids: Vec<&str> = edits.iter().map(|(_, id)| *id).collect();
     let mut code = format!(
         "\nfunction {IDS}() {{ return {IDS}.ids ??= \"{}\".split(\" \"); }} \
          function {SWITCH}(n) {{ const id = {ACTIVE_MUTANT}; \
-         if (id !== {SWITCH}.id) {SWITCH}.n = {IDS}().indexOf({SWITCH}.id = id); \
-         return {SWITCH}.n === n && ({COUNT_HIT}, true); }}",
+         if (id !== {SWITCH}.id) {{ {SWITCH}.n = {IDS}().indexOf({SWITCH}.id = id); {SWITCH}.t = undefined; }} \
+         if ({SWITCH}.n === n) {{ {SWITCH}.t = {COUNT_HIT}; return true; }} \
+         return {SWITCH}.t !== undefined && {SWITCH}.t(); }}",
         ids.join(" ")
     );
     if probes {

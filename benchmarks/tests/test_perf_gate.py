@@ -5,7 +5,9 @@ import io
 import json
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import perf_gate
@@ -422,6 +424,86 @@ class OutcomeTests(unittest.TestCase):
         record = ok_record()
         record['rounds'][0]['runs']['base']['outcome_sha256'] = 'warmup-only'
         self.assertFalse(decide(record)['passed'])
+
+
+class UnstableMutantTests(unittest.TestCase):
+    """One candidate's rounds go through the real multi-project measurer with a faked tool run."""
+    RANDOM = 'src/a.ts:' + 'a' * 64
+    OTHER = 'src/b.ts:' + 'b' * 64
+    LISTED = [{'identity': RANDOM, 'outcomes': ['killed', 'survived'], 'reason': 'random test'}]
+
+    def decide_runs(self, runs, unstable=LISTED):
+        """Decide over [(base outcomes, head outcomes)] per round, the first a warmup."""
+        settings = {'kind': 'multi-project', 'project': 'p', 'workers': 4, 'rounds': len(runs) - 1,
+                    'min_rounds': 1, 'timeout': 1, 'unstable_mutants': unstable}
+        config = {**CONFIG, 'workloads': {'p': settings}}
+        row = {'wall_seconds': 10., 'cpu_seconds': 20., 'peak_aggregate_rss_bytes': 120 * 2**20}
+        queue = [runs[index][0 if label == 'base' else 1]
+                 for index in range(len(runs)) for label in perf_gate.round_order(index, False)]
+        report = {'resources': {'peakAggregateRssBytes': 100 * 2**20}}
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            for target, name, value in (
+                    (perf_gate.multi_project, 'load_projects', lambda: []),
+                    (perf_gate.multi_project, 'select_projects', lambda *_: [{}]),
+                    (perf_gate.multi_project, 'fetch_checkout', lambda *_: None),
+                    (perf_gate.multi_project, 'project_source', lambda *_: None),
+                    (perf_gate.multi_project, 'resolve_mutate', lambda *_: []),
+                    (perf_gate.multi_project, 'prepare_run', lambda *_: None),
+                    (perf_gate.multi_project, 'tool_command', lambda *_: []),
+                    (perf_gate.multi_project, 'save_memory_profile', lambda *_: None),
+                    (perf_gate.multi_project, 'analyze', lambda *_: {'outcomes': queue.pop(0)}),
+                    (perf_gate.measurement, 'run_command', lambda *_: dict(row)),
+                    (perf_gate.measurement, 'read_json', lambda *_: report)):
+                stack.enter_context(mock.patch.object(target, name, value))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            args = SimpleNamespace(workers=4, warmups=1, rounds=len(runs) - 1, platform=LINUX, work_dir=None,
+                                   base_binary='b', head_binary='h', base_adapter_dir=Path('b'), head_adapter_dir=Path('h'))
+            record = perf_gate.measure_multi_project(args, 'p', settings, Path(directory))
+        self.assertEqual(record['status'], 'ok', record['error'])
+        decision = rules.decide(config, {'p': record}, [], expected=['p'], platform=LINUX)
+        return decision, record
+
+    def outcomes(self, random, other='killed'):
+        return {self.RANDOM: random, self.OTHER: other}
+
+    def test_a_listed_mutant_may_vary_among_its_outcomes_and_the_raw_ones_are_kept(self):
+        killed, survived = self.outcomes('killed'), self.outcomes('survived')
+        decision, record = self.decide_runs([(killed, survived), (survived, killed), (killed, killed)])
+        self.assertTrue(decision['passed'], decision['checks'])
+        self.assertEqual([entry['runs']['base']['unstable_outcomes'][self.RANDOM] for entry in record['rounds']],
+                         ['killed', 'survived', 'killed'])
+
+    def test_the_same_variation_fails_when_the_mutant_is_not_listed_and_is_named(self):
+        killed, survived = self.outcomes('killed'), self.outcomes('survived')
+        decision, _ = self.decide_runs([(killed, killed), (killed, killed), (killed, survived)], unstable=[])
+        self.assertFalse(decision['passed'])
+        self.assertIn(f'- `{self.RANDOM}`: killed -> survived (head, round 2)', rules.render_markdown(decision))
+
+    def test_an_unlisted_outcome_of_a_listed_mutant_fails(self):
+        killed, timeout = self.outcomes('killed'), self.outcomes('timeout')
+        self.assertFalse(self.decide_runs([(killed, timeout)] * 3)[0]['passed'])
+        self.assertFalse(self.decide_runs([(killed, killed), (killed, killed), (killed, timeout)])[0]['passed'])
+
+    def test_a_listed_mutant_missing_from_one_side_fails(self):
+        self.assertFalse(self.decide_runs([(self.outcomes('killed'), {self.OTHER: 'killed'})] * 3)[0]['passed'])
+
+    def test_another_mutant_still_has_to_match(self):
+        pair = (self.outcomes('killed'), self.outcomes('survived', other='survived'))
+        decision, _ = self.decide_runs([pair] * 3)
+        self.assertFalse(decision['passed'])
+        self.assertIn('1 changed outcome', [c for c in decision['checks'] if c['kind'] == rules.OUTCOME][0]['note'])
+
+    def test_malformed_lists_are_rejected(self):
+        good = self.LISTED[0]
+        bad = {'identity': [{**good, 'identity': 'src/a.ts'}], 'one outcome': [{**good, 'outcomes': ['killed']}],
+               'timeout': [{**good, 'outcomes': ['killed', 'timeout']}], 'no reason': [{**good, 'reason': ''}],
+               'twice': [good, good]}
+        for name, entries in bad.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                perf_gate.check_unstable_mutants('p', {'kind': 'multi-project', 'unstable_mutants': entries})
+        with self.assertRaises(ValueError):
+            perf_gate.check_unstable_mutants('c', {'kind': 'colord', 'unstable_mutants': [good]})
+        perf_gate.check_unstable_mutants('p', {'kind': 'multi-project', 'unstable_mutants': [good]})
 
 
 class LabelTests(unittest.TestCase):
