@@ -23,8 +23,9 @@ jobs:
     env:
       PDD_KIT_VERSION: 0.0.14
       PDD_KIT_SHA256: 6d462302a821f026a0dcdb345d1c297eace6e797ae51c11e7634cc31f365e0ce
-      PDD_KIT_TOOLS_HOME: ${{ github.workspace }}/../pdd-kit-tools
-      ELAN_HOME: ${{ github.workspace }}/../elan
+      # Absolute, outside the checkout: actions/cache refuses paths with `..`.
+      PDD_KIT_TOOLS_HOME: /home/runner/.pdd-kit/tools
+      ELAN_HOME: /home/runner/.elan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
