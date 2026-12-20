@@ -29,6 +29,11 @@ in `crates/core/src/lib.rs`. `lean/Summary.lean` holds the contract. Lean proves
 - A run is cached exactly when every mutant was killed, survived or had no coverage. A timeout depends on the
   machine, so a run with one is never reused.
 
+The CLI then also marks a run incomplete when its baseline or cleanup failed (`summary.complete &= …` in
+`crates/cli/src/main.rs`), outside the proof. It can only turn a run incomplete, so what the
+CLI reports keeps the one-way guarantees: exit 0 still means every mutant was detected, and a cached run still has no
+timeout and no unscored mutant.
+
 `check.py` translates the three Rust functions into Lean and proves the translation equals the contract. Then it
 compiles the Rust and replays it against the translation on every mix of zero to two mutants of each outcome (6,561
 lists). The replay tests the translator's reading of Rust.
