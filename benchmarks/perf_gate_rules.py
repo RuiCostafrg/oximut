@@ -13,6 +13,8 @@ targets. This module turns those paired measurements into PASS / FAIL / WARN che
 * platforms: `perf-gate.json` has a `platforms` section (workers, tolerances and which memory
   metrics are gated per platform: Linux gates Pss and summed RSS, macOS gates summed RSS);
 * outcome identity: head and base must produce the same `outcome_sha256` on every workload;
+  a mutant the workload lists in `unstable_mutants` (its project's test is random) may vary
+  among the outcomes listed for it, and only among those;
 * labels: `perf-gate:accept-regression` turns performance failures into warnings and
   `perf-gate:outcomes-changed` turns an outcome difference into a warning.
 
@@ -27,6 +29,7 @@ import statistics
 import targets
 
 PASS, FAIL, WARN, INFO = 'PASS', 'FAIL', 'WARN', 'INFO'
+UNSTABLE = 'unstable'  # stands for any listed outcome of a listed unstable mutant
 LABEL_ACCEPT_REGRESSION = 'perf-gate:accept-regression'
 LABEL_OUTCOMES_CHANGED = 'perf-gate:outcomes-changed'
 LABEL_FULL = 'perf-full'
@@ -107,6 +110,17 @@ def valid_pairs(pairs):
     return all(_finite(a) and _finite(b) and a > 0 and b > 0 for a, b in pairs)
 
 
+def mask_unstable(outcomes, unstable):
+    """`outcomes` with every listed unstable mutant's outcome replaced by UNSTABLE.
+
+    `unstable` is a workload's `unstable_mutants`. An outcome the entry does not list is kept,
+    and a listed mutant that is absent stays absent, so both still change the digest.
+    """
+    allowed = {entry['identity']: entry['outcomes'] for entry in unstable}
+    return {identity: UNSTABLE if outcome in allowed.get(identity, ()) else outcome
+            for identity, outcome in outcomes.items()}
+
+
 def outcome_diff(base, head, limit=10):
     """Summary of how two {identity: outcome} maps differ; None when a map is absent."""
     if not isinstance(base, dict) or not isinstance(head, dict):
@@ -146,6 +160,11 @@ def outcome_check(workload, measurement):
         if diff:
             check['note'] += (f"{diff['changed_outcome']} changed outcome(s), {diff['only_in_head']} only in head, "
                               f"{diff['only_in_base']} only in base")
+        # The diff compares first runs only, so name what moved between rounds of one candidate.
+        check['round_changes'] = [
+            {'round': entry.get('round'), 'label': label, **change}
+            for entry in measurement.get('rounds', []) for label in digests
+            for change in ((entry.get('runs', {}).get(label) or {}).get('outcome_changes') or [])]
     return check
 
 
@@ -400,6 +419,10 @@ def render_markdown(decision, plan=None):
             if diff and diff.get('examples'):
                 lines += ['', f"Outcome differences on `{check['workload']}` (first {len(diff['examples'])}):"]
                 lines += [f"- `{item['identity']}`: {item['base']} -> {item['head']}" for item in diff['examples']]
+            if check.get('round_changes'):
+                lines += ['', f"Outcomes that changed between rounds on `{check['workload']}` (first run -> this round):"]
+                lines += [f"- `{item['identity']}`: {item['first']} -> {item['now']} ({item['label']}, round {item['round']})"
+                          for item in check['round_changes']]
     lines += ['', 'Regression rule: fail when the paired median ratio exceeds 1 + tolerance and the 95% bootstrap '
                   'interval lower bound is above 1.0. See docs/perf-gate.md for labels and how to rerun.']
     return '\n'.join(lines) + '\n'

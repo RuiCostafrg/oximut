@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestModule, TestSpecification, Vitest } from 'vitest/node';
-import { COUNTS_ABOVE } from './probe-recorder.ts';
+import { COUNTS_ABOVE, EVALUATIONS_ABOVE } from './probe-recorder.ts';
 import type { Coverage, Request, Result, Selection } from './protocol.ts';
 
 const setup = fileURLToPath(new URL('./m3-setup.ts', import.meta.url));
@@ -48,6 +48,27 @@ function runs(row: Uint32Array, count: number): [number, number][] {
   }
   if (first >= 0) found.push([first, count - 1]);
   return found;
+}
+
+/** The mutants of a switched module, which lists them once (crates/instrument, `helpers`). */
+function switchedIds(code: string): string[] {
+  return [...code.matchAll(/__oxn\.ids \?\?= "([a-f0-9 ]*)"/g)].flatMap((list) =>
+    list[1].split(' '),
+  );
+}
+
+/** The evaluations of each switched module's mutants together, kept where they are many. */
+function moduleEvaluations(
+  modules: NonNullable<Request['collectCoverage']>,
+  counts: Map<string, number>,
+): Record<string, number> {
+  const totals: Record<string, number> = {};
+  for (const { file, code } of modules) {
+    let total = 0;
+    for (const id of switchedIds(code)) total += counts.get(id) ?? 0;
+    if (total > EVALUATIONS_ABOVE) totals[file] = total;
+  }
+  return totals;
 }
 
 /** The set bits of `row`, ascending. */
@@ -153,9 +174,7 @@ export class SelectionSupport {
     for (const mutation of request.collectCoverage) {
       for (const match of mutation.code.matchAll(/__oximut_m3_hit__\?\.\("([a-f0-9]{64})"\)/g))
         if (!slotOf.has(match[1])) slotOf.set(match[1], slotOf.size);
-      // A switched module lists its ids once, for its probe helper (crates/instrument, `helpers`).
-      for (const list of mutation.code.matchAll(/__oxn\.ids \?\?= "([a-f0-9 ]*)"/g))
-        for (const id of list[1].split(' ')) if (!slotOf.has(id)) slotOf.set(id, slotOf.size);
+      for (const id of switchedIds(mutation.code)) if (!slotOf.has(id)) slotOf.set(id, slotOf.size);
     }
     const bits: (Uint32Array | undefined)[] = new Array(slotOf.size);
     const outside = new Uint8Array(slotOf.size);
@@ -302,6 +321,7 @@ export class SelectionSupport {
       ...(ready > 0 && countsKnown
         ? {
             hitCounts: Object.fromEntries([...counts].filter(([, count]) => count > COUNTS_ABOVE)),
+            moduleEvaluations: moduleEvaluations(request.collectCoverage, counts),
           }
         : {}),
     };

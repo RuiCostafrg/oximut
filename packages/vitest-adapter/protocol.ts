@@ -44,6 +44,11 @@ export interface Coverage {
    * only when every probe stream reported them.
    */
   hitCounts?: Record<string, number>;
+  /**
+   * By module file, the evaluations of all the mutants of each module the baseline
+   * evaluated more than 30,000 times; present with `hitCounts`.
+   */
+  moduleEvaluations?: Record<string, number>;
 }
 
 export interface Request {
@@ -68,6 +73,11 @@ export interface Request {
    * other kind of job.
    */
   hitLimit?: number;
+  /**
+   * With `hitLimit`: also stop the worker once the switches of the mutant's module were
+   * evaluated more than this many times after the mutant fired.
+   */
+  evaluationLimit?: number;
   /** Per-baseline file concurrency; mutants always use one worker. */
   workers?: number;
   mutation: null | { id: string; file: string; code: string; map: Record<string, unknown> };

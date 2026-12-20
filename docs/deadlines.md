@@ -90,9 +90,7 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
 
   Every switch counts each time it takes the mutated branch, so a mutant that recurses or
   loops through a callback is stopped as well as one inside a loop. The counter sits in the
-  helper function the switches of a module share, so it costs no code per switch. A mutant
-  that takes its branch once and then loops in unmutated code is left to its deadline and
-  CPU budget. A forked lane worker that passes the limit exits at once,
+  helper function the switches of a module share, so it costs no code per switch. A forked lane worker that passes the limit exits at once,
   past any `catch` and exit handler, and the lane is a `timeout` (`Hit limit reached`,
   `busy`). The instrumented baseline counts the evaluations: a mutant it evaluated at most
   1,000 times has the floor. StrykerJS stops a mutant at 100 times its dry run's hits and
@@ -102,6 +100,22 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   8,000 evaluations). A mutant gets no limit when its file is not a shared switched module (static fallback modules carry no counter), carries no probes, test selection is
   off, coverage is incomplete, a probe stream did not report its counts, the worker is a
   thread, or the deadline is the user's own (`--timeout-ms`, `--timeout-constant-ms`).
+* With a hit limit comes an **evaluation limit**, for a mutant that takes its branch once and
+  leaves a loop in unmutated code without an end (a removed `step <= 0` check, a regex that
+  lost its `g` flag). StrykerJS leaves those to its timeout.
+
+  ```text
+  lane evaluation limit = max(100 * evaluations of the module's mutants in the baseline, 3000000)
+  ```
+
+  Once the mutant has fired, every switch of its module that does not take its branch counts.
+  The baseline figure is the sum over all mutants of that module and all test files, so it is
+  at least what the lane's own tests evaluate. A lane past the limit ends as one past its hit
+  limit does, with the same message. On traced es-toolkit, tslog, ufo and colord-scale runs
+  a lane that finished evaluated at most 392,000 switches after its mutant fired, except in
+  modules the baseline itself evaluates millions of times, where the factor decides. Of
+  es-toolkit's 17 mutants that used their whole CPU budget, 15 end here instead. A loop that evaluates no switch of the mutant's module
+  is still left to the deadline and the CPU budget.
 * The result is bounded by 86400000 ms (24 h).
 
 An adapter that reports no per-file times (a custom adapter) gets the baseline job's wall
