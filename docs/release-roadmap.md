@@ -1,6 +1,6 @@
 # Oximut roadmap
 
-Oximut 2.2.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
+Oximut 2.3.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
 Apple silicon (arm64), with Node 26.3.1 and Vitest 5.1.2. The
 [compatibility contract](compatibility.md) is the source of truth for
 prerequisites and limits.
@@ -40,6 +40,9 @@ prerequisites and limits.
 - **2.2.0** — instrumented modules are much smaller, and mutants that recurse
   without end or hang a test are stopped sooner. See the
   [2.2.0 release notes](release-notes-2.2.0.md).
+- **2.3.0** — mutants that leave a loop running in unmutated code are stopped
+  early, which lowers peak memory on large projects. See the
+  [2.3.0 release notes](release-notes-2.3.0.md).
 
 ## Next
 
