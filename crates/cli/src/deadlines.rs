@@ -58,8 +58,9 @@ pub const HIT_LIMIT_FLOOR: u64 = 100_000;
 /// loop in unmutated code without an end never reaches its hit limit.
 pub const EVALUATION_LIMIT_FACTOR: u64 = 100;
 /// ... and never fewer than this. StrykerJS has no such limit, so it must lie far above
-/// what any mutant that finishes evaluates; see docs/deadlines.md for the measurement.
-pub const EVALUATION_LIMIT_FLOOR: u64 = 1_000_000;
+/// what a mutant that finishes evaluates: on traced es-toolkit, tslog, ufo and colord-scale
+/// runs at most 392,000, apart from modules the baseline itself evaluates more often.
+pub const EVALUATION_LIMIT_FLOOR: u64 = 3_000_000;
 /// Warming a spare controller runs no tests.
 pub const WARM_TIMEOUT_MS: u64 = 30_000;
 /// The largest `--timeout-factor`, so that `time * factor` stays representable.
@@ -587,7 +588,7 @@ mod tests {
         let deadlines = Deadlines::default();
         let limit = |evaluations| deadlines.evaluation_limit_for_lane(evaluations);
         assert_eq!(limit(0), Some(EVALUATION_LIMIT_FLOOR));
-        assert_eq!(limit(10_000), Some(EVALUATION_LIMIT_FLOOR));
+        assert_eq!(limit(30_000), Some(EVALUATION_LIMIT_FLOOR));
         assert_eq!(limit(50_000), Some(5_000_000));
         assert_eq!(limit(u64::MAX), Some(u64::MAX));
         let fixed = Deadlines {

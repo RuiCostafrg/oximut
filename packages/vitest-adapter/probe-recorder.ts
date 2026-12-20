@@ -36,7 +36,7 @@ export interface RecorderOptions {
 export const COUNTS_ABOVE = 1_000;
 
 /** The same for the evaluations of a whole module (`EVALUATION_LIMIT_FLOOR`). */
-export const EVALUATIONS_ABOVE = 10_000;
+export const EVALUATIONS_ABOVE = 30_000;
 
 /** The default bound on one stream's recorded pairs. */
 export const MAX_PAIRS = 32 * 1024 * 1024;

@@ -46,7 +46,7 @@ export interface Coverage {
   hitCounts?: Record<string, number>;
   /**
    * By module file, the evaluations of all the mutants of each module the baseline
-   * evaluated more than 10,000 times; present with `hitCounts`.
+   * evaluated more than 30,000 times; present with `hitCounts`.
    */
   moduleEvaluations?: Record<string, number>;
 }

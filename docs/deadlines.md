@@ -105,13 +105,16 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   lost its `g` flag). StrykerJS leaves those to its timeout.
 
   ```text
-  lane evaluation limit = max(100 * evaluations of the module's mutants in the baseline, 1000000)
+  lane evaluation limit = max(100 * evaluations of the module's mutants in the baseline, 3000000)
   ```
 
   Once the mutant has fired, every switch of its module that does not take its branch counts.
   The baseline figure is the sum over all mutants of that module and all test files, so it is
   at least what the lane's own tests evaluate. A lane past the limit ends as one past its hit
-  limit does, with the same message. A loop that evaluates no switch of the mutant's module
+  limit does, with the same message. On traced es-toolkit, tslog, ufo and colord-scale runs
+  a lane that finished evaluated at most 392,000 switches after its mutant fired, except in
+  modules the baseline itself evaluates millions of times, where the factor decides. Of
+  es-toolkit's 17 mutants that used their whole CPU budget, 15 end here instead. A loop that evaluates no switch of the mutant's module
   is still left to the deadline and the CPU budget.
 * The result is bounded by 86400000 ms (24 h).
 

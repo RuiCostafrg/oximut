@@ -311,12 +311,12 @@ test('the evaluations of a module are the sum over its mutants and streams', () 
   request.collectCoverage = [switched('/often.ts', [0, 1]), switched('/seldom.ts', [2])];
   const { support, vitest, directory } = begin(request);
   try {
-    stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 6000, [id(2)]: 10000 } }]);
+    stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 26000, [id(2)]: 30000 } }]);
     stream(directory, '2-0', [{ ready: true }, { counts: { [id(0)]: 1, [id(1)]: 4000 } }]);
     const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
       outcome: 'passed',
     });
-    assert.deepEqual(coverage.moduleEvaluations, { '/often.ts': 10001 });
+    assert.deepEqual(coverage.moduleEvaluations, { '/often.ts': 30001 });
   } finally {
     support.close();
   }

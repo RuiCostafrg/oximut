@@ -201,7 +201,7 @@ pub struct Coverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_counts: Option<std::collections::BTreeMap<String, u64>>,
     /// By module file, how often the baseline evaluated the mutants of each module it
-    /// evaluated more than 10,000 times. Sent and taken out like `hit_counts`.
+    /// evaluated more than 30,000 times. Sent and taken out like `hit_counts`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_evaluations: Option<std::collections::BTreeMap<String, u64>>,
 }
