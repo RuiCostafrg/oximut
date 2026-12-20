@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import platform as host
+import re
 import shutil
 import sys
 import tempfile
@@ -31,15 +32,35 @@ import run as measurement  # noqa: E402
 
 CONFIG = HERE / 'perf-gate.json'
 SCHEMA_VERSION = 1
+# What a random test can do to a mutant. Timeouts and engine failures are never excused.
+UNSTABLE_OUTCOMES = {'killed', 'survived', 'no-coverage'}
 
 
 # --- plan ------------------------------------------------------------------------------------
+
+def check_unstable_mutants(name, settings):
+    """Reject a malformed `unstable_mutants` list: a typo must not silently excuse or miss a mutant."""
+    entries = settings.get('unstable_mutants', [])
+    if entries and settings['kind'] != 'multi-project':
+        raise ValueError(f'{name}: unstable_mutants is only supported for multi-project workloads')
+    for entry in entries:
+        identity, outcomes = entry.get('identity'), entry.get('outcomes')
+        if not isinstance(identity, str) or not re.fullmatch(r'[^:]+:[0-9a-f]{64}', identity):
+            raise ValueError(f'{name}: unstable mutant identity {identity!r} is not "<file>:<sha256>"')
+        if not isinstance(outcomes, list) or len(set(outcomes)) < 2 or not set(outcomes) <= UNSTABLE_OUTCOMES:
+            raise ValueError(f'{name}: unstable mutant {identity} needs at least two outcomes of {sorted(UNSTABLE_OUTCOMES)}')
+        if not entry.get('reason'):
+            raise ValueError(f'{name}: unstable mutant {identity} has no reason')
+    if len({entry['identity'] for entry in entries}) != len(entries):
+        raise ValueError(f'{name}: an unstable mutant is listed twice')
+
 
 def load_config(path=CONFIG):
     config = json.loads(Path(path).read_text())
     for name, settings in config['workloads'].items():
         if settings['kind'] not in ('colord', 'multi-project'):
             raise ValueError(f'{name}: unknown workload kind {settings["kind"]!r}')
+        check_unstable_mutants(name, settings)
     memory_metrics = sorted(key for key in rules.TOLERANCE_KEYS if key.startswith('memory_'))
     for platform, section in config.get('platforms', {}).items():
         unknown = sorted(set(section.get('workloads', {})) - config['workloads'].keys())
@@ -222,14 +243,20 @@ def measure_multi_project(args, name, settings, output):
             multi_project.save_memory_profile(row, directory, label)
             try:
                 extra = multi_project.analyze('oximut', row, report, project_dir, args.workers)
-                outcomes = extra['outcomes']
+                unstable = settings.get('unstable_mutants', [])
+                raw = extra['outcomes']
+                outcomes = rules.mask_unstable(raw, unstable)
                 report_json = measurement.read_json(report)
                 record = run_record(row, outcomes, m6.digest(outcomes), report_json, args.platform)
                 record['admission_pauses'] = extra.get('admission_pauses')
+                record['unstable_outcomes'] = {entry['identity']: raw.get(entry['identity']) for entry in unstable}
+                first = outcome_maps.setdefault(label, outcomes)
+                record['outcome_changes'] = [
+                    {'identity': item['identity'], 'first': item['base'], 'now': item['head']}
+                    for item in rules.outcome_diff(first, outcomes)['examples']]
             except (multi_project.BenchmarkError, OSError, ValueError, TypeError, KeyError) as error:
                 shutil.rmtree(project_dir, ignore_errors=True)
                 return {'status': 'failed', 'error': f'round {index} {label}: {error}', 'rounds': rounds}
-            outcome_maps.setdefault(label, outcomes)
             entry['runs'][label] = record
             print(f"  wall={record['wall_seconds']:.2f}s cpu={record['cpu_seconds']:.2f}s "
                   f"rss={record['memory_rss_bytes'] / 2**20:.0f}MiB sampled={(sampled_bytes(record) or 0) / 2**20:.0f}MiB "
