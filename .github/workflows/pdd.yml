@@ -34,9 +34,10 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      # pdd-kit checks every archive it installs against its own SHA-256 pins, so
-      # the cache holds only what those pins name. The key follows the pdd-kit
-      # release, which fixes the Verus, Rust and Lean versions.
+      # pdd-kit checks every archive it downloads against its own SHA-256 pins. A
+      # cache hit is not hashed again: it is trusted as written by an earlier run,
+      # and only runs on main can write the cache other branches read. The key
+      # follows the pdd-kit release, which fixes the Verus, Rust and Lean versions.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

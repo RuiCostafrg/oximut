@@ -12,10 +12,11 @@ into the shipped binary. The production crates have no new dependency, and none 
 `verus/deadlines.rs`, which holds the contracts, and runs Verus with `--no-cheating`, which refuses `assume`, `admit`
 and `external_body`. Verus proves, for every input:
 
-- An explicit `--timeout-ms` or `--timeout-constant-ms` turns both lane limits off. Otherwise each limit is
-  `baseline × factor`, saturated at `u64::MAX` and never below its floor.
-- A limit is never below the baseline count, so a mutant that does no more than the baseline did is never stopped
-  for it. A limit never decreases as the baseline grows.
+- A fixed deadline (`fixed_ms`, from `--timeout-ms`) or no CPU constant (`lane_cpu_constant_ms`, unset by
+  `--timeout-constant-ms`) turns both lane limits off. Otherwise each limit is `baseline × factor`, saturated at
+  `u64::MAX` and never below its floor. How the flags set those fields is in `main.rs`, outside the proof.
+- A limit is never below the baseline count, and never decreases as the baseline grows. So a mutant that evaluates
+  no more often than the baseline did is never over its limit; the worker that enforces it is outside the proof.
 - The tuned constants keep those promises: each factor is at least 1, and the evaluation floor is at least the hit
   floor. A change of a constant that breaks them fails the check; any other retuning passes.
 - A rerun on an ordinary worker gets back exactly what the lane's smaller constant took away, and nothing under a
@@ -26,13 +27,15 @@ in `crates/core/src/lib.rs`. `lean/Summary.lean` holds the contract. Lean proves
 
 - Every mutant lands in exactly one bucket: the score's denominator and the excluded outcomes add up to the total.
 - The exit code is 0 exactly when every mutant was killed or timed out, and 2 exactly when one could not be scored.
-- A run is cached exactly when every mutant was killed, survived or had no coverage. A timeout depends on the
-  machine, so a run with one is never reused.
+- `cacheable()` is true exactly when every mutant was killed, survived or had no coverage. A timeout depends on
+  the machine, so such a run never counts as reusable. `cacheable()` feeds the cache policy's record; whether
+  outcomes are written to the cache is decided by a separate check in `crates/cli/src/cache.rs` (`stage`), which
+  is not proven.
 
-The CLI then also marks a run incomplete when its baseline or cleanup failed (`summary.complete &= …` in
-`crates/cli/src/main.rs`), outside the proof. It can only turn a run incomplete, so what the
-CLI reports keeps the one-way guarantees: exit 0 still means every mutant was detected, and a cached run still has no
-timeout and no unscored mutant.
+The CLI then also marks a run incomplete when its baseline or cleanup failed, or a retry saw changed inputs
+(`summary.complete &= …` in `crates/cli/src/main.rs`), outside the proof. It can only turn a run incomplete, so
+what the CLI reports keeps the one-way guarantees: exit 0 still means every mutant was detected, and `cacheable()`
+still means no timeout and no unscored mutant.
 
 `check.py` translates the three Rust functions into Lean and proves the translation equals the contract. Then it
 compiles the Rust and replays it against the translation on every mix of zero to two mutants of each outcome (6,561
@@ -40,8 +43,10 @@ lists). The replay tests the translator's reading of Rust.
 
 ## What is trusted, not proven
 
-- **The splice and the translator.** `check.py` finds each item by a pattern that must match exactly once, and the
-  translator accepts only the shapes it knows. A change of shape stops the check with "The source changed shape" and
+- **The splice and the translator.** `check.py` reads each item by a pattern that must match exactly once, at the
+  top level and outside any block comment; the Lean translation and the replay read the same items. The
+  translator accepts only the shapes it knows. The template must keep its three lemmas and a contract on each
+  method, and Verus must report exactly the items the template holds. A change of shape stops the check with "The source changed shape" and
   needs an update here, not a weaker proof.
 - **Verus's specifications of the standard library** (`Option::unwrap_or`, `is_some`, `saturating_mul`,
   `saturating_sub`, `max`), and Lean's kernel with its three standard axioms. The check fails on any other axiom and

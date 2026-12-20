@@ -14,6 +14,8 @@
 
 --self-test then plants faults in memory (in the source, the constants and the
 contracts) and requires each one to fail as a proof failure, not as a parse error.
+It also requires the check to refuse, as a changed shape, a commented-out copy of
+the code and a template that lost a lemma or a contract.
 
 Needs verus, lean and rustc on PATH, or --verus, --lean and --rustc.
 """
@@ -34,7 +36,12 @@ VARIANTS = ("Killed Survived NoCoverage Invalid Timeout "
             "InfrastructureError ResourceExhausted Skipped").split()
 FIELDS = ("killed survived no_coverage invalid timeout infrastructure_error "
           "resource_exhausted skipped detected").split()
-MIN_VERIFIED = 8  # 4 methods and 4 proof functions in the template
+# What the template must keep. Verus reports one result per constant, spec, proof and
+# exec function: 6 + 2 + 3 + 4. Change these only together with the template.
+EXPECTED_VERIFIED = 15
+REQUIRED_LEMMAS = ("limit_properties", "limit_constants", "hit_limit_promises")
+REQUIRED_METHODS = ("warm_ms", "hit_limit_for_lane", "evaluation_limit_for_lane", "cold_extra_ms")
+IMPL_SUMMARY = r"^impl Summary \{\n.*?^\}$"
 
 
 class Unrecognized(Exception):
@@ -46,10 +53,44 @@ def require(condition, message):
         raise Unrecognized(message)
 
 
-def only(pattern, text, what):
-    found = re.findall(pattern, text, re.M | re.S)
+def block_comments(text):
+    """The spans of /* */ comments, which Rust nests."""
+    spans, depth, start, i = [], 0, 0, 0
+    while i < len(text) - 1:
+        pair = text[i:i + 2]
+        if pair == "/*":
+            start, depth, i = (i if depth == 0 else start), depth + 1, i + 2
+        elif pair == "*/" and depth:
+            depth, i = depth - 1, i + 2
+            if depth == 0:
+                spans.append((start, i))
+        else:
+            i += 1
+    return spans
+
+
+def only_match(pattern, text, what):
+    """The one top-level match of `pattern`: none inside a block comment, and no
+    second match anywhere, so the proof reads the code that compiles."""
+    found = list(re.finditer(pattern, text, re.M | re.S))
     require(len(found) == 1, f"{what}: expected exactly one match in the source, found {len(found)}")
-    return found[0]
+    match = found[0]
+    require(not any(a <= match.start() < b for a, b in block_comments(text)),
+            f"{what}: the only match is inside a block comment")
+    require("/*" not in match[0], f"{what}: contains a block comment the proof does not read")
+    return match
+
+
+def only(pattern, text, what):
+    return only_match(pattern, text, what)[0]
+
+
+def fn_pattern(name):
+    return rf"^    pub fn {name}\(.*?^    \}}$"
+
+
+def const_pattern(name):
+    return rf"^pub const {name}: u64 = [0-9_]+;$"
 
 
 # Verus: splice the exact source into the contracts.
@@ -58,25 +99,42 @@ def splice(template, source):
     def item(match):
         kind, name = match[1], match[2]
         if kind == "const":
-            text = only(rf"^pub const {name}: u64 = [0-9_]+;$", source, f"const {name}")
+            text = only(const_pattern(name), source, f"const {name}")
             return "#[verus_verify]\n" + text
         if kind == "struct":
             return only(rf"^pub struct {name} \{{\n.*?^\}}$", source, f"struct {name}")
         require(kind == "fn", f"unknown splice kind {kind}")
-        return only(rf"^    pub fn {name}\(.*?^    \}}$", source, f"fn {name}")
+        return only(fn_pattern(name), source, f"fn {name}")
     spliced, count = re.subn(r"^\s*// splice: (\w+) (\w+)$", item, template, flags=re.M)
     require(count > 0, "the template has no splice lines")
     return spliced
 
 
+def check_template(template):
+    """Deleting a lemma or a method's contract would weaken the proof silently."""
+    for lemma in REQUIRED_LEMMAS:
+        require(len(re.findall(rf"^proof fn {lemma}\(", template, re.M)) == 1,
+                f"the template lost the lemma {lemma}")
+    for method in REQUIRED_METHODS:
+        line = re.search(rf"^    // splice: fn {method}$", template, re.M)
+        require(line, f"the template no longer splices {method}")
+        attribute = template[template.rfind("#[", 0, line.start()):line.start()]
+        require(attribute.startswith("#[verus_spec(r =>") and "ensures" in attribute
+                and attribute.rstrip().endswith(")]"),
+                f"{method} lost its contract in the template")
+
+
 def verus(args, source, template, work):
+    check_template(template)
     path = work / "deadlines_proof.rs"
     path.write_text(splice(template, source))
     run = subprocess.run([args.verus, "--crate-type", "lib", "--no-cheating", str(path)],
                          capture_output=True, text=True)
     output = run.stdout + run.stderr
     result = re.search(r"verification results:: (\d+) verified, (\d+) errors", output)
-    if run.returncode == 0 and result and result[2] == "0" and int(result[1]) >= MIN_VERIFIED:
+    if run.returncode == 0 and result and result[2] == "0":
+        require(int(result[1]) == EXPECTED_VERIFIED,
+                f"Verus verified {result[1]} items, not the {EXPECTED_VERIFIED} the template holds")
         return True, f"Verus: {result[1]} verified, 0 errors"
     # A proof failure is a verification result with errors; anything else (a
     # type error, a missing tool) is not evidence about the proof.
@@ -87,7 +145,16 @@ def verus(args, source, template, work):
 
 # Lean: translate the summary functions and prove they meet the contract.
 
+def summary_items(source):
+    """The top-level items the proof and the replay both read."""
+    return (only(r"^pub enum Outcome \{\n.*?^\}$", source, "enum Outcome"),
+            only(r"^pub struct Summary \{\n.*?^\}$", source, "struct Summary"),
+            only(IMPL_SUMMARY, source, "impl Summary"))
+
+
 def translate_summary(source):
+    outcome, _, implementation = summary_items(source)
+    source = outcome + "\n" + implementation + "\n"
     source = re.sub(r"(?m)//[^\n]*", "", source)
     source = re.sub(r"\s+", " ", source)
     outcome = re.search(r"pub enum Outcome \{([^}]+)\}", source)
@@ -204,9 +271,7 @@ def main : IO Unit := do
 
 
 def rust_replay(source):
-    outcome = only(r"^pub enum Outcome \{\n.*?^\}$", source, "enum Outcome")
-    summary = only(r"^pub struct Summary \{\n.*?^\}$", source, "struct Summary")
-    implementation = only(r"^impl Summary \{\n.*?^\}$", source, "impl Summary")
+    outcome, summary, implementation = summary_items(source)
     kinds = ", ".join(f"Outcome::{name}" for name in VARIANTS)
     return f"""#![allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -294,48 +359,84 @@ def replay(args, source, modeled, work):
 # Negative controls: each fault must make a proof fail.
 
 DEADLINE_FAULTS = [
-    ("hit limit multiplies without saturating", ".saturating_mul(HIT_LIMIT_FACTOR)", " * HIT_LIMIT_FACTOR"),
-    ("hit limit ignores one override",
+    ("hit limit multiplies without saturating", "hit_limit_for_lane",
+     ".saturating_mul(HIT_LIMIT_FACTOR)", " * HIT_LIMIT_FACTOR"),
+    ("hit limit ignores one override", "hit_limit_for_lane",
      "self.fixed_ms.is_some() || self.lane_cpu_constant_ms.is_none() {\n            return None;\n        }\n        Some(\n            baseline_hits",
      "self.fixed_ms.is_some() && self.lane_cpu_constant_ms.is_none() {\n            return None;\n        }\n        Some(\n            baseline_hits"),
-    ("evaluation limit uses the hit floor", ".max(EVALUATION_LIMIT_FLOOR)", ".max(HIT_LIMIT_FLOOR)"),
-    ("rerun extra subtracts the wrong way",
+    ("evaluation limit uses the hit floor", "evaluation_limit_for_lane",
+     ".max(EVALUATION_LIMIT_FLOOR)", ".max(HIT_LIMIT_FLOOR)"),
+    ("rerun extra subtracts the wrong way", "cold_extra_ms",
      "self.constant_ms.saturating_sub(self.lane_constant_ms)", "self.lane_constant_ms.saturating_sub(self.constant_ms)"),
-    ("warm deadline ignores the default", ".unwrap_or(WARM_TIMEOUT_MS)", ".unwrap_or(MAX_TIMEOUT_MS)"),
-    ("hit limit factor of zero", "pub const HIT_LIMIT_FACTOR: u64 = 100;", "pub const HIT_LIMIT_FACTOR: u64 = 0;"),
+    ("warm deadline ignores the default", "warm_ms", ".unwrap_or(WARM_TIMEOUT_MS)", ".unwrap_or(MAX_TIMEOUT_MS)"),
+    ("hit limit factor of zero", "HIT_LIMIT_FACTOR",
+     "pub const HIT_LIMIT_FACTOR: u64 = 100;", "pub const HIT_LIMIT_FACTOR: u64 = 0;"),
 ]
 SUMMARY_FAULTS = [
-    ("timeouts counted as kills", "let timeout = count(Outcome::Timeout);", "let timeout = count(Outcome::Killed);"),
-    ("no coverage counted as detected", "let detected = killed + timeout;", "let detected = killed + no_coverage;"),
-    ("survivors exit 0", "self.survived + self.no_coverage > 0 {\n            1\n        } else {\n            0",
+    ("timeouts counted as kills", IMPL_SUMMARY, "let timeout = count(Outcome::Timeout);", "let timeout = count(Outcome::Killed);"),
+    ("no coverage counted as detected", IMPL_SUMMARY, "let detected = killed + timeout;", "let detected = killed + no_coverage;"),
+    ("survivors exit 0", IMPL_SUMMARY, "self.survived + self.no_coverage > 0 {\n            1\n        } else {\n            0",
      "self.survived + self.no_coverage > 0 {\n            0\n        } else {\n            0"),
-    ("timeouts cached", "self.complete && self.timeout == 0", "self.complete && self.timeout == 1"),
+    ("timeouts cached", IMPL_SUMMARY, "self.complete && self.timeout == 0", "self.complete && self.timeout == 1"),
 ]
 CANARY = "\nverus! {\nproof fn canary() ensures false {}\n}\n"
 
 
-def fault(text, old, new, label):
-    require(text.count(old) == 1, f"negative control '{label}' no longer applies: update it")
+def fault(text, target, old, new, label):
+    """Plant `new` for `old`, which must occur once, inside the real `target` item."""
+    item = only_match(target, text, label)
+    at = text.find(old)
+    require(text.count(old) == 1 and item.start() <= at < item.end(),
+            f"negative control '{label}' no longer applies: update it")
     return text.replace(old, new)
+
+
+def deadline_item(name):
+    return const_pattern(name) if name.isupper() else fn_pattern(name)
+
+
+def shape_controls(args, deadlines, core, template, contract, work):
+    """Changes the check must refuse as a changed shape, not prove."""
+    implementation = only(IMPL_SUMMARY, core, "impl Summary")
+    spec = template[template.find("#[verus_spec"):template.find("    // splice: fn warm_ms")]
+    cases = [
+        ("a commented-out copy of the summary is what the proof reads",
+         lambda: lean(args, core.replace(implementation, "/*\n" + implementation + "\n*/\n" + implementation, 1),
+                      contract, work, replay=False)),
+        ("the template drops a lemma",
+         lambda: verus(args, deadlines, template.replace("proof fn hit_limit_promises(", "proof fn other(", 1), work)),
+        ("the template drops a method's contract",
+         lambda: verus(args, deadlines, template.replace(spec, "", 1), work)),
+    ]
+    failures = []
+    for label, run in cases:
+        try:
+            run()
+            refused = False
+        except Unrecognized:
+            refused = True
+        failures += [] if refused else [label]
+        print(f"  {'refused' if refused else 'ACCEPTED'}: {label}")
+    return failures
 
 
 def self_test(args, deadlines, core, template, contract, work):
     failures = []
-    for label, old, new in DEADLINE_FAULTS:
-        proved, _ = verus(args, fault(deadlines, old, new, label), template, work)
+    for label, target, old, new in DEADLINE_FAULTS:
+        proved, _ = verus(args, fault(deadlines, deadline_item(target), old, new, label), template, work)
         failures += [label] if proved else []
         print(f"  {'SURVIVED' if proved else 'rejected'}: {label}")
     proved, _ = verus(args, deadlines, template + CANARY, work)
     failures += ["canary: Verus proved false"] if proved else []
     print(f"  {'SURVIVED' if proved else 'rejected'}: a proof of false")
-    for label, old, new in SUMMARY_FAULTS:
-        proved, _ = lean(args, fault(core, old, new, label), contract, work, replay=False)
+    for label, target, old, new in SUMMARY_FAULTS:
+        proved, _ = lean(args, fault(core, target, old, new, label), contract, work, replay=False)
         failures += [label] if proved else []
         print(f"  {'SURVIVED' if proved else 'rejected'}: {label}")
     proved, _ = lean(args, core, contract + "\ntheorem source_canary : False := by decide\n", work, replay=False)
     failures += ["canary: Lean proved false"] if proved else []
     print(f"  {'SURVIVED' if proved else 'rejected'}: Lean proof of false")
-    return failures
+    return failures + shape_controls(args, deadlines, core, template, contract, work)
 
 
 def main():
@@ -368,6 +469,9 @@ def main():
                     ok = False
     except Unrecognized as error:
         print(f"The source changed shape: {error}. Update verification/ to match.", file=sys.stderr)
+        return 1
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        print(f"The check could not run, so it proved nothing: {error}", file=sys.stderr)
         return 1
     return 0 if ok else 1
 
