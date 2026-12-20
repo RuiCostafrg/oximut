@@ -27,6 +27,22 @@ function checkBindings(report) {
     }
   }
 
+  const detected = counts.killed + counts.timeout;
+  const denominator = detected + counts.survived + counts.noCoverage;
+  const score = denominator === 0 ? null : 100 * detected / denominator;
+  const summary = report.summary;
+  // Early schema-v1 reports omit detected, but still include denominator and score.
+  if (Object.hasOwn(summary, 'detected') && summary.detected !== detected) {
+    throw new Error('summary.detected says ' + summary.detected + '; mutant records show ' + detected);
+  }
+  if (summary.scoreDenominator !== denominator) {
+    throw new Error('summary.scoreDenominator says ' + summary.scoreDenominator + '; mutant records show ' + denominator);
+  }
+  // Allow floating-point roundoff, not rounding to a display percentage.
+  if (score === null ? summary.score !== null : summary.score === null || Math.abs(summary.score - score) > 1e-12) {
+    throw new Error('summary.score says ' + summary.score + '; mutant records imply ' + score);
+  }
+
   if (report.sources) {
     const counts = new Map();
     for (const source of report.sources) {

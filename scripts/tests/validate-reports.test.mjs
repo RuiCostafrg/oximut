@@ -166,3 +166,36 @@ test('rejects summary counts that disagree with the mutant outcomes', async t =>
     assert.match(result.stderr, field);
   }
 });
+
+test('rejects individually inconsistent derived score fields through the CLI', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oximut-derived-score-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const [field, value] of [['score', 100], ['detected', 3], ['scoreDenominator', 2], ['score', null]]) {
+    const report = structuredClone(sample);
+    report.summary[field] = value;
+    const file = join(directory, field + '.json');
+    await writeFile(file, JSON.stringify(report));
+    const result = run(file);
+    assert.equal(result.status, 1, JSON.stringify({ field, value }));
+    assert.ok(result.stderr.includes('summary.' + field), result.stderr);
+  }
+});
+
+test('scores timeouts and uncovered mutants, but not incomplete outcomes', async () => {
+  const { validateReport } = await import(validator.href);
+  const report = structuredClone(sample);
+  report.mutants[0].outcome = 'timeout';
+  report.mutants[1].outcome = 'no-coverage';
+  report.mutants[2].outcome = 'skipped';
+  Object.assign(report.summary, {
+    killed: 0, survived: 0, timeout: 1, noCoverage: 1, skipped: 1,
+    detected: 1, scoreDenominator: 2, score: 50, complete: false,
+  });
+  assert.doesNotThrow(() => validateReport(report));
+
+  report.mutants[0].outcome = report.mutants[1].outcome = 'skipped';
+  Object.assign(report.summary, { timeout: 0, noCoverage: 0, skipped: 3, detected: 0, scoreDenominator: 0, score: null });
+  assert.doesNotThrow(() => validateReport(report));
+  report.summary.score = 0;
+  assert.throws(() => validateReport(report), /summary\.score/);
+});
