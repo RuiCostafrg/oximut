@@ -42,6 +42,12 @@ function checkBindings(report) {
   if (score === null ? summary.score !== null : summary.score === null || Math.abs(summary.score - score) > 1e-12) {
     throw new Error('summary.score says ' + summary.score + '; mutant records imply ' + score);
   }
+  // A mutant that could not be scored makes a run incomplete. The CLI also marks a run
+  // incomplete for a failed baseline or cleanup, so only a claim of completeness is checked.
+  const unscored = counts.invalid + counts.infrastructureError + counts.resourceExhausted + counts.skipped;
+  if (summary.complete && unscored) {
+    throw new Error('summary.complete says true; ' + unscored + ' mutant(s) could not be scored');
+  }
 
   if (report.sources) {
     const counts = new Map();

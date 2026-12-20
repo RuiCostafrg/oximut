@@ -199,3 +199,14 @@ test('scores timeouts and uncovered mutants, but not incomplete outcomes', async
   report.summary.score = 0;
   assert.throws(() => validateReport(report), /summary\.score/);
 });
+
+test('rejects a complete run with a mutant that could not be scored', async () => {
+  const { validateReport } = await import(validator.href);
+  const report = structuredClone(sample);
+  // The survivor is skipped instead; every count, the denominator and the score agree.
+  report.mutants[2].outcome = 'skipped';
+  Object.assign(report.summary, { survived: 0, skipped: 1, scoreDenominator: 2, score: 100 });
+  assert.throws(() => validateReport(report), /summary\.complete says true; 1 mutant/);
+  report.summary.complete = false;
+  assert.doesNotThrow(() => validateReport(report));
+});
