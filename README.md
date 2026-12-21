@@ -35,7 +35,8 @@ npx oximut --root . --config vitest.config.ts --source src/price.ts --workers 1 
 ```
 
 Read the terminal summary, then open `oximut.json` for the edits and locations.
-You can repeat `--source` or add `--list` to inspect edits without running tests.
+You can repeat `--source`. To inspect the edits without running tests, use `--list`:
+it prints them as JSON on stdout and writes no `--report` file.
 
 | Result | Next step |
 | --- | --- |
@@ -46,7 +47,8 @@ You can repeat `--source` or add `--list` to inspect edits without running tests
 
 **Exit codes:** `0` means a complete run in which every mutant was killed or timed out,
 `1` a complete run with survivors or uncovered mutants, and `2` a configuration,
-baseline or execution error. There is no score threshold. [Outcomes and scoring](docs/m1.md#outcomes-and-exit-status).
+baseline or execution error. `--list` and `--baseline-only` also exit `0`: they run
+no mutants. There is no score threshold. [Outcomes and scoring](docs/m1.md#outcomes-and-exit-status).
 
 > **Upgrading from 1.x?** By default, 2.x can validate the instrumented suite without
 > first running the original. Add `--original-baseline` to compare both test counts
