@@ -1,100 +1,120 @@
-![Oximut — Rust + Oxc mutation testing](assets/readme-banner.svg)
+<img alt="Workshop dog illustration for oximut" src="docs/workshop-mascot.webp" width="640">
 
 # Oximut
 
-Mutation testing for JavaScript and TypeScript, designed around a Rust + Oxc
-instrumentation engine and a thin Vitest adapter.
+**Would a test fail if `>` became `>=`?** Oximut makes small, temporary changes to
+JavaScript or TypeScript and runs your Vitest tests against them. A surviving change
+points to a missing assertion, an untested branch, or a change that doesn't affect behavior.
 
-The [2.3.0 release notes](docs/release-notes-2.3.0.md) describe the current
-release. The [2.0.0 notes](docs/release-notes-2.0.0.md) explain the change to
-baseline validation and how to keep the 1.x behavior. Earlier releases include
-[2.2.0](docs/release-notes-2.2.0.md),
-[2.1.0](docs/release-notes-2.1.0.md),
-[1.2.0](docs/release-notes-1.2.0.md),
-[1.1.1](docs/release-notes-1.1.1.md),
-[1.1.0](docs/release-notes-1.1.0.md),
-[1.0.1](docs/release-notes-1.0.1.md) and
-[1.0.0](docs/release-notes-1.0.0.md).
-The repository generates JS/TS mutants with Oxc and executes them with bounded worker concurrency, with text and JSON reports. Persistent
-execution is the default: it shares transformed code and one Vitest controller across mutants while
-every mutant still runs in a fresh test process (StrykerJS likewise reuses its test-runner process).
-`--execution fresh` opts out and remains the correctness reference used in CI.
+[Install](#install) · [First run](#first-run) · [Oximut or StrykerJS?](#choosing-a-tool) · [Benchmarks](#performance) · [Guides](#start-here)
 
-When switched modules need validation, Oximut runs the suite with instrumentation
-enabled and no active mutant. If validation fails, Oximut skips all mutants and
-keeps that failure in the report. It reruns the original suite for context only.
-The first run may have changed files or databases. Use `--original-baseline` to
-run the original suite first and compare test counts. The default can miss a
-failure or test count change that only appears when comparing both suites.
+## Install
 
-Test selection is on by default: it collects baseline mutant hits and runs only the covering
-tests of each hit file, as StrykerJS `coverageAnalysis: perTest` does, with full-suite fallbacks
-when attribution is uncertain (`--no-test-selection` opts out; `--test-selection-granularity file`
-runs every test of each hit file instead, the conservative reference).
-On Linux the zygote, precollected templates and rolling lanes turn on automatically when their
-prerequisites hold (`--no-zygote`, `--no-zygote-precollect` and `--no-rolling-lanes` opt out).
-See [Defaults and opt-outs](docs/zygote.md#defaults-and-opt-outs).
-Opt-in caching separates instrumentation from outcomes and validates the baseline
-on every run. Outcome reuse requires an explicit declaration of complete inputs.
-The automatic cache policy learns when outcome validation costs more than fresh
-mutation work and selects fresh execution; `--cache-policy always` requests full
-validation/reuse. See the [cache decision](docs/cache-performance.md).
-Resource admission accounts for the complete owned process tree, reserves memory
-headroom, and reports resource exhaustion separately from mutation kills.
-It also retains the M0 lifecycle experiments and baseline benchmarks.
-See [GitHub Releases](https://github.com/RuiCostafrg/oximut/releases) for available versions and artifacts.
-Oximut is a working name.
+Use a Node-based **Vitest** project with ES modules. The tested toolchain is
+Node **26.3.1**, Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
+`PATH` (3.11+ for the npm install). Prebuilt packages target glibc Linux x64 and
+arm64, and Apple silicon macOS. Intel Macs, Windows and musl Linux aren't supported.
 
-Use repeatable `--mutators` options to select a comma-separated union of declared
-families (`arithmetic`, `array-declaration`, `arrow-function`, `assignment-operator`,
-`block-statement`, `boolean-literal`, `comparison-boundary`, `conditional-expression`,
-`equality-operator`, `logical-operator`, `method-expression`, `object-literal`,
-`optional-chaining`, `regex`, `string-literal`, `unary-operator`, `update-operator`; the
-operators of each, and what is not supported, are in
-[compatibility.md](docs/compatibility.md#mutation-operators)).
-With no filter, all families remain enabled. A filtered report describes only the requested subset;
-excluded families are not reported as full-project mutation results. Family filters
-are for matched tool comparisons and scoped analysis, not performance-target gaming.
+```sh
+npm install --save-dev @lotinha/oximut
+npx oximut --help
+```
 
-## Goals
+Keep npm's optional dependencies enabled: one contains the platform runtime.
+The package name is scoped but the command is `oximut`. See the
+[installation guide](docs/install.md) for source builds and
+[compatibility matrix](docs/compatibility.md) for runtime requirements.
 
-- Reuse test workers without changing test outcomes.
-- Run the tests that cover each mutant, with conservative fallbacks.
-- Cache results only when their inputs remain valid.
-- Control total process-tree memory and avoid excessive concurrency.
-- Explain every mutant result and every fallback in machine-readable reports.
+## First run
+
+From a trusted project with passing tests, substitute your Vitest config and
+one source file. Start with one worker so tests don't compete for shared resources.
+
+```sh
+npx oximut --root . --config vitest.config.ts --source src/price.ts --workers 1 --report oximut.json
+```
+
+Read the terminal summary, then open `oximut.json` for the edits and locations.
+You can repeat `--source`. To inspect the edits without running tests, use `--list`:
+it prints them as JSON on stdout and writes no `--report` file.
+
+| Result | Next step |
+| --- | --- |
+| Killed | A test caught the change. Check that the failure was meaningful. |
+| Survived | Try a boundary assertion. For `price > 0`, test `price = 0`. |
+| No coverage | Exercise the code before strengthening the assertion. |
+| Timeout | Inspect the deadline or hang. This counts as detected, not killed. |
+
+**Exit codes:** `0` means a complete run in which every mutant was killed or timed out,
+`1` a complete run with survivors or uncovered mutants, and `2` a configuration,
+baseline or execution error. `--list` and `--baseline-only` also exit `0`: they run
+no mutants. There is no score threshold. [Outcomes and scoring](docs/m1.md#outcomes-and-exit-status).
+
+> **Upgrading from 1.x?** By default, 2.x can validate the instrumented suite without
+> first running the original. Add `--original-baseline` to compare both test counts
+> and catch failures unique to the original. [Migration notes](docs/release-notes-2.0.0.md).
+
+## Choosing a tool
+
+| Your question | Start with |
+| --- | --- |
+| Which lines did tests run? | Your coverage report. Reaching a line doesn't prove an assertion caught a change. |
+| Will my Vitest tests catch a wrong condition? | Oximut for the [supported mutations](docs/compatibility.md#mutation-operators) on a supported host. |
+| Can I keep Jest? | [StrykerJS's Jest runner](https://stryker-mutator.io/docs/stryker-js/jest-runner/). Oximut doesn't run Jest. |
+
+Oximut uses Rust and Oxc to instrument code and runs each mutant in a fresh test
+process while reusing the Vitest controller. The trade-off is a deliberately
+narrow [support boundary](#initial-scope), not drop-in parity with StrykerJS.
+
+<details>
+<summary>Meet the Workshop mascot 🐾</summary>
+
+![Illustrated brindle Workshop dog, oximut mascot](docs/workshop-mascot.gif)
+
+[View the still illustration](docs/workshop-mascot.webp).
+
+[More project mascots at Rui’s Workshop](https://rui-dog-portfolio.joseruiacosta.chatgpt.site).
+
+</details>
 
 ## Performance
 
-Oximut with default flags against StrykerJS 10.1.1 (`perTest`), Vitest 5.1.2, on hosted GitHub
-runners, 2026-12-13, `main` at `4afecc9`. Stryker runs in the matched scope: limited to the operators
-that match Oximut's families, which excludes its `CallExpression` mutants. The tools still generate
-slightly different mutant sets (counts within 3%). Ratios are Oximut / Stryker (below 1 is better). Targets: wall
-<= 0.50, CPU <= 0.80, memory (peak summed RSS) <= 0.80. **Bold** misses its target, `?` has a 95% interval straddling it.
-`2w`/`4w` are matched worker counts. Intervals, mutant counts, CPU models, run links and caveats are in the
-[evidence page](benchmarks/results/2026-12-13-three-platforms/README.md).
+**The cleanest direct comparison is a small one.** On Linux x64, both tools ran
+the same 206 arithmetic mutants and returned the same outcomes. At two workers,
+Oximut used **28.5% of StrykerJS's wall time** (95% interval: 27.8% to 29.3%).
+This was [colord-scale on December 8](benchmarks/results/2026-12-08-three-platforms/README.md#colord-scale-linux-x64-only),
+not the full colord project or the latest build.
 
 ### Highlights
 
-- **Half of Stryker's wall time or less on 7 of 7 projects on Linux** (each tool runs its own, slightly
-  different mutant set; see above): hookable, ufo, pathe, tslog, std-env and both es-toolkit scopes run in
-  0.19x–0.43x of Stryker's wall time at 2 and 4 workers (es-toolkit, 4,300 mutants: 0.21x–0.25x). On macOS
-  every project is at or below 0.46x.
-- **Much less CPU work:** 0.15x–0.39x of Stryker's CPU time (Stryker uses 2.6x–6.6x as much CPU); the 0.80x
-  target is met in all 35 measured cells.
-- **Less memory:** peak summed RSS meets the 0.80x target in all 35 cells: 0.12x–0.73x on Linux and
-  0.43x–0.72x on macOS.
-- **Not there yet:** std-env's macOS wall interval (0.420 [0.299, 0.515]) still straddles 0.50x on the
-  noisy 3-CPU VM. It is the only one of 105 checks that is not met.
+The wider [December 13 campaign](benchmarks/results/2026-12-13-three-platforms/README.md)
+measured the product code shipped in [2.1.0](docs/release-notes-2.1.0.md),
+commit `4afecc9`, against StrykerJS 10.1.1 (`perTest`) on hosted GitHub runners.
+Node 26.3.1, Vitest 5.1.2, no cache, one warmup and five paired rounds
+(three for es-toolkit). Each cell is one scope, platform and worker count.
 
-Since the [2026-12-10 campaign](benchmarks/results/2026-12-10-three-platforms/README.md), es-toolkit's wall
-ratio fell from 0.27x–0.35x to 0.21x–0.25x and ufo's from 0.30x–0.34x to 0.22x–0.28x across the three
-platforms. pathe did not get faster on arm64, and tslog uses somewhat more memory (within the target). The measured
-code is the same as in release 2.1.0. colord-scale was not rerun; its
-[2026-12-08 numbers](benchmarks/results/2026-12-08-three-platforms/README.md#colord-scale-linux-x64-only)
-predate them.
+| Target, Oximut / StrykerJS | Entire 95% interval met target |
+| --- | ---: |
+| Wall time ≤ 0.50× | 34 of 35 |
+| CPU time ≤ 0.80× | 35 of 35 |
+| Peak summed RSS ≤ 0.80× | 35 of 35 |
 
-All numbers are Oximut divided by Stryker, so lower is better everywhere. Each dot is the median of paired rounds; the line is its 95% interval; the shaded area meets the target.
+The remaining wall-time result was **inconclusive**: std-env on macOS, 0.420×
+[0.299, 0.515]. The two es-toolkit scopes overlap; some randomized tests vary
+between rounds. Comparisons across dates and CPU models are not paired trials.
+
+> **Matched operators, not identical work.** Stryker's `CallExpression` mutants
+> were excluded. The tools ran their own sets, with counts differing by up to 3%.
+> For example, on Linux x64 at two workers, es-toolkit took 200.2 s vs 963.1 s
+> for 4,320 vs 4,287 mutants. Of 3,167 shared edits, 3,164 had matching verdicts.
+> On std-env, Stryker classified 20 mutants as runtime errors without running tests.
+> Don't read these times as proof of equivalent mutation coverage.
+
+<details>
+<summary>Timing, CPU and memory charts</summary>
+
+Ratios below 1 favor Oximut. Each dot is the median paired ratio, the line
+its 95% interval and the shaded region the target.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/results/2026-12-13-three-platforms/charts/wall-dark.svg">
@@ -122,6 +142,13 @@ the memory target is judged on summed RSS, which counts a page once per process 
 The charts are generated from the committed summaries by
 [`charts.py`](benchmarks/results/2026-12-13-three-platforms/charts.py); the tables below have every cell,
 including 4 workers.
+
+</details>
+
+The tables show ratios, not seconds. `2w` and `4w` are matched worker counts.
+`?` marks an interval that crosses the target. Open the
+[evidence page](benchmarks/results/2026-12-13-three-platforms/README.md)
+for raw results, runner details and shared-edit counts.
 
 ### Linux x64 (`ubuntu-24.04`, 4 vCPUs)
 
@@ -178,19 +205,66 @@ including 4 workers.
 | 2 | 0.285 | 0.256 | 0.700 |
 | 4 | 0.244 | 0.211 | 0.548 |
 
-## Install
+This earlier run used `16156bc` and StrykerJS 10.1.1: 20 selected production
+files, 102 upstream tests available, five measured rounds after one warmup.
+It was not rerun in the [December 10 campaign](benchmarks/results/2026-12-10-three-platforms/README.md)
+or on December 13.
 
-On Linux x86-64, Linux arm64 or macOS on Apple silicon, install the prebuilt
-package from npm and run it with the `oximut` command:
+## How execution works
 
-```sh
-npm install --save-dev @lotinha/oximut
-npx oximut --help
-```
+### Validation and fallback
 
-The package is scoped because npm does not accept the unscoped name `oximut`;
-the command is unchanged. macOS on Intel and Windows are not supported. See the
-[installation guide](docs/install.md) for other channels and requirements.
+Persistent execution shares transformed code and a controller, not test processes.
+Use `--execution fresh` to disable reuse and compare with the CI correctness reference.
+When validation of switched modules fails, Oximut skips every mutant, records the
+failure, and reruns the original suite only for context. The first run may already
+have changed external state such as files or databases.
+
+### Selection and caching
+
+- **Test selection:** By default, baseline hits select covering tests within each
+  hit file. Oximut falls back to the full suite when attribution is uncertain.
+  Use `--test-selection-granularity file` for every test in a hit file or
+  `--no-test-selection` to disable selection.
+- **Linux workers:** The zygote, precollected templates and rolling lanes activate
+  when their [prerequisites](docs/zygote.md#defaults-and-opt-outs) hold. Opt out
+  with `--no-zygote`, `--no-zygote-precollect` or `--no-rolling-lanes`.
+- **Cache:** Opt-in caches keep instrumentation and outcomes separate and validate
+  the baseline every run. Only declare outcome inputs when complete. The automatic
+  policy can choose fresh execution when validation is more expensive. Use
+  `--cache-policy always` to request full validation and reuse.
+  [Cache trade-offs](docs/cache-performance.md).
+- **Resources:** The scheduler budgets the whole owned process tree and reserves
+  memory headroom. Exhaustion is not a mutation kill.
+
+### Mutation families
+
+Use repeatable `--mutators` options to select a comma-separated union of declared
+families (`arithmetic`, `array-declaration`, `arrow-function`, `assignment-operator`,
+`block-statement`, `boolean-literal`, `comparison-boundary`, `conditional-expression`,
+`equality-operator`, `logical-operator`, `method-expression`, `object-literal`,
+`optional-chaining`, `regex`, `string-literal`, `unary-operator`, `update-operator`; the
+operators of each, and what is not supported, are in
+[compatibility.md](docs/compatibility.md#mutation-operators)).
+With no filter, all families remain enabled. A filtered report describes only the requested subset;
+excluded families are not reported as full-project mutation results. Family filters
+are for matched tool comparisons and scoped analysis, not performance-target gaming.
+
+## Goals
+
+- Reuse test workers without changing test outcomes.
+- Run the tests that cover each mutant, with conservative fallbacks.
+- Cache results only when their inputs remain valid.
+- Control total process-tree memory and avoid excessive concurrency.
+- Explain every mutant result and every fallback in machine-readable reports.
+
+## Releases
+
+Read the [2.3.0 notes](docs/release-notes-2.3.0.md) and
+[2.0.0 baseline changes](docs/release-notes-2.0.0.md). Earlier releases:
+[2.2.0](docs/release-notes-2.2.0.md), [2.1.0](docs/release-notes-2.1.0.md), [1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
+[1.1.0](docs/release-notes-1.1.0.md), [1.0.1](docs/release-notes-1.0.1.md) and
+[1.0.0](docs/release-notes-1.0.0.md). [Downloads](https://github.com/RuiCostafrg/oximut/releases).
 
 ## Start here
 
@@ -295,5 +369,5 @@ ports, files or databases should pass `--workers 1`.
 - [Stryker architecture](https://stryker-mutator.io/docs/stryker-js/guides/create-a-plugin/)
 - [Stryker configuration](https://stryker-mutator.io/docs/stryker-js/configuration/)
 
-Licensed under [MIT](LICENSE). `oximut` remains a working name; see the
-[M6 decision](docs/m6.md) before treating this prototype as a public alpha.
+Licensed under [MIT](LICENSE). Oximut remains a working name. See the
+[M6 decision](docs/m6.md) for the historical feasibility assessment.
