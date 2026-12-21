@@ -88,10 +88,9 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   lane hit limit = max(100 * evaluations of the mutant in the baseline, 100000)
   ```
 
-  The switch of a mutant that sits inside a loop (`for`, `for in`, `for of`, `while`,
-  `do while`) counts each time it takes the mutated branch; every other switch is
-  unchanged, so the transformed modules do not grow (a mutant that loops through a callback
-  or a call is left to its deadline and CPU budget). A forked lane worker that passes the limit exits at once,
+  Every switch counts each time it takes the mutated branch, so a mutant that recurses or
+  loops through a callback is stopped as well as one inside a loop. The counter sits in the
+  helper function the switches of a module share, so it costs no code per switch. A forked lane worker that passes the limit exits at once,
   past any `catch` and exit handler, and the lane is a `timeout` (`Hit limit reached`,
   `busy`). The instrumented baseline counts the evaluations: a mutant it evaluated at most
   1,000 times has the floor. StrykerJS stops a mutant at 100 times its dry run's hits and
@@ -101,11 +100,82 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   8,000 evaluations). A mutant gets no limit when its file is not a shared switched module (static fallback modules carry no counter), carries no probes, test selection is
   off, coverage is incomplete, a probe stream did not report its counts, the worker is a
   thread, or the deadline is the user's own (`--timeout-ms`, `--timeout-constant-ms`).
+* With a hit limit comes an **evaluation limit**, for a mutant that takes its branch once and
+  leaves a loop in unmutated code without an end (a removed `step <= 0` check, a regex that
+  lost its `g` flag). StrykerJS leaves those to its timeout.
+
+  ```text
+  lane evaluation limit = max(100 * evaluations of the module's mutants in the baseline, 3000000)
+  ```
+
+  Once the mutant has fired, every switch of its module that does not take its branch counts.
+  The baseline figure is the sum over all mutants of that module and all test files, so it is
+  at least what the lane's own tests evaluate. A lane past the limit ends as one past its hit
+  limit does, with the same message. On traced es-toolkit, tslog, ufo and colord-scale runs
+  a lane that finished evaluated at most 392,000 switches after its mutant fired, except in
+  modules the baseline itself evaluates millions of times, where the factor decides. Of
+  es-toolkit's 17 mutants that used their whole CPU budget, 15 end here instead. A loop that evaluates no switch of the mutant's module
+  is still left to the deadline and the CPU budget.
 * The result is bounded by 86400000 ms (24 h).
 
 An adapter that reports no per-file times (a custom adapter) gets the baseline job's wall
 time, spread over the baseline's workers, as the whole-suite time, and a selection of some
 files takes its share of the tests. Files the adapter did not time are treated the same way.
+
+## Idle stop: a test that can never finish
+
+A mutant that stops a promise from ever resolving (a queue that never hands out its next
+item, a `reduceAsync` that drops its continuation) leaves the lane worker blocked in the
+event loop with nothing to wake it. Vitest fails the test only when its own timer fires after
+`testTimeout`, 5 s by default, and the worker sits idle for all of it. On es-toolkit nine
+mutants did that and held a lane slot for 18% of the run's slot time.
+
+A forked lane worker (the zygote's, on Linux and macOS) therefore ends such a test early,
+with exactly the failure Vitest gives it: the test's own timer callback is run at once, so
+the error is `Test timed out in 5000ms` (or `Hook timed out in ...`), the lane's outcome
+`timeout` with `timeoutKind` `test-timeout`, and everything after the timeout (`afterEach`,
+`onTestFailed`, retries, later tests, `test.fails`) runs as it would have. The report,
+outcome caching and the score see no difference except the shorter time.
+
+The stop is a proof about the process, not a guess from a quiet period. If nothing but that
+timer can run before the deadline, running the callback early and at the deadline differ only
+in the clock: the code that runs afterwards finds the same world either way. The worker
+checks all of the following, in a timer callback of its own (so no script is queued behind the
+check), and does nothing if any one is not met or not recognised:
+
+| What could still happen before the deadline | How it is ruled out |
+| --- | --- |
+| a user timer, ref'd or unref'd, `setInterval`, `AbortSignal.timeout`, an internal Node timer, a queued `setImmediate` | Node's own timer lists (read with `--expose-internals`, which the zygote starts with) hold exactly one live timer, Vitest's deadline timer. `process.getActiveResourcesInfo()` cannot see unref'd timers; the lists can |
+| Vitest's own timer is not the one for the running test, or is about to fire | the runner's current deadline is that timer, unref'd, with no tracked operation waiting, at least 1 s away; the test is not concurrent. With no deadline (`timeout: 0`, `Infinity`) there is no timer and nothing is done |
+| file system, DNS, write, connect or thread-pool requests, a pending `uv_async` wake-up | libuv's active request count is zero and no async handle has a pending send (the native addon reads them) |
+| sockets, servers, UDP, TTYs, polls, child processes, watchers, signals, worker threads, message ports | no active handle of a kind that can deliver events except the IPC channel; every active child process, watcher, signal and stream handle, and every async handle, is one the zygote had before any program code (compared by address, kind, descriptor and callback or signal number, not by count), so a worker thread, `MessagePort`, server or `process.on('SIGHUP')` anywhere, module load and setup files included, is new |
+| another libuv timer (the V8 platform's delayed tasks, an addon) | libuv's `uv_backend_timeout` is -1, or due more than a second after the deadline, and no handle is pending or closing |
+| a reply from the Vitest main process (a dynamic import, `toMatchFileSnapshot`, any RPC) | the worker's IPC traffic is tracked at `process._send` and `message`: a query with an id is pending until its reply arrives, and a message that is not recognised turns the stop off |
+| V8 platform tasks no libuv handle shows | a process that called asynchronous `WebAssembly`, `Atomics.waitAsync` or `FinalizationRegistry.prototype.register` from program code never stops (Node's own registries, in undici, and Vitest's mock registry are ignored) |
+
+As an extra margin, not a replacement, the first check is made only after the test has run for
+500 ms, and the same state, with no poll event and no IPC message between, must be seen at
+three checks 250 ms apart, so a stop comes about 1 s into a hung test. A lane that does anything
+at all in that second is never stopped, so the cost on an ordinary mutant (a test of a few
+milliseconds) is one unref'd timer set and cleared per test.
+
+The inputs (the timer lists, the handle census, the replaced globals) are taken in the zygote
+before it forks and before any program code, templates included; a test file that runs a custom
+Vitest environment, which is program code before the runner, is never stopped. What the program
+can see of it: `process.execArgv` and `require('internal/...')` are as without it (the flag is
+removed after the zygote has loaded what it needs, and an `internal/` request is refused as if
+the flag had never been given; the ESM loader is not patched); `WebAssembly.compile`,
+`instantiate`, their streaming variants, `Atomics.waitAsync` and
+`FinalizationRegistry.prototype.register` are wrappers that keep the name and length of the
+function but are not the same function object, and `process._send` is an accessor. The
+`FinalizationRegistry` constructor, `instanceof` and `.constructor` are untouched.
+
+`OXIMUT_IDLE_STOP=off` turns the stop off; `OXIMUT_IDLE_STOP_DEBUG=1` makes a lane worker print
+why it was not idle on stderr. Workers that are not zygote lane workers (a fallback fork, a
+thread, the baseline) are never stopped early. The implementation is
+`packages/vitest-adapter/idle-stop.cjs` and `loopCensus` in `native/zygote-fork.c`; it depends
+on Vitest's `runner._deadline` and Node's `internal/timers`, so a layout it does not recognise
+disables it rather than breaks the run.
 
 ## `--timeout-ms`: an explicit deadline
 

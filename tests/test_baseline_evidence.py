@@ -52,7 +52,7 @@ for (;;) {
   }
   if (request.collectCoverage) {
     const ids = request.collectCoverage.flatMap((probe) =>
-      [...probe.code.matchAll(/__oximut_m3_hit__\?\.\("([a-f0-9]{64})"\)/g)].map((m) => m[1]));
+      /__oxn\.ids \?\?= "([a-f0-9 ]+)"/.exec(probe.code)[1].split(' '));
     if (mode === 'file' || mode === 'file-symlink') {
       // A suite whose inventory alone exceeds a response: the coverage goes to a file in
       // the directory the CLI offered. Mutant i is hit by every test of the files from

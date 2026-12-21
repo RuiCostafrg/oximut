@@ -7,7 +7,8 @@
     "linux-x64 memory_rss 8%: summed RSS counts a page every process maps, so it varies with when the forks are sampled. Seven null runs: tslog median up to 1.057 (interval 1.002-1.092, a failure at 5%), colord-scale interval up to 1.124, ufo median up to 1.029.",
     "macos-arm64 wall and CPU 15%: the hosted macos-15 runner is a 3-CPU virtual M1 and is far noisier than Linux (seven null runs: medians 0.86-1.11, intervals up to 0.80-1.30; ufo reached 1.110). memory_rss 6%: seven null runs stayed within 1.039 (interval up to 1.101).",
     "absolute: Oximut/Stryker median ratio ceilings for colord-scale (the project goals: wall 0.50, CPU 0.80). Memory is 0.80 as a goal only; it is reported and never enforced absolutely (summed RSS with the goal gap, plus the harness Pss on Linux or phys_footprint on macOS as reference figures with no goal).",
-    "workloads: profile 'pr' runs on every relevant pull request, 'full' only for the perf-full label, nightly and manual runs. rounds are measured rounds after the warmups; min_rounds is the least a verdict needs."
+    "workloads: profile 'pr' runs on every relevant pull request, 'full' only for the perf-full label, nightly and manual runs. rounds are measured rounds after the warmups; min_rounds is the least a verdict needs.",
+    "unstable_mutants: mutants whose outcome depends on the project's own random test. Each may vary among its listed outcomes; any other outcome, or a missing mutant, still fails the outcome check. Found by comparing the 64 nightly reports of 2026-12-17 to 2026-12-20 (docs/perf-gate.md)."
   ],
   "tolerances": {
     "wall_seconds": 0.05,
@@ -57,7 +58,27 @@
       "warmups": 1,
       "rounds": 3,
       "min_rounds": 3,
-      "timeout": 1800
+      "timeout": 1800,
+      "unstable_mutants": [
+        {
+          "identity": "src/array/sampleSize.ts:cee5edee6238f7957ffe7a987dcaba9634ea1a8277814d2f6811cde4c5b33638",
+          "mutation": "line 32: selected.has(index) -> false",
+          "outcomes": ["killed", "survived"],
+          "reason": "Only matters when the random draw repeats an index."
+        },
+        {
+          "identity": "src/array/sampleSize.ts:c1aa264170363f477fa556c3ab619f5b66920893a75030030114e071f44a5cfc",
+          "mutation": "line 33: { index = step; } -> {}",
+          "outcomes": ["killed", "survived", "no-coverage"],
+          "reason": "The block only runs when the random draw repeats an index, in the baseline too."
+        },
+        {
+          "identity": "src/array/shuffle.ts:4cc7cec9ad4d8c8045406b3120cd90989c2ea76a6b007a02c0af5d399d82f18f",
+          "mutation": "line 16: arr.slice() -> arr",
+          "outcomes": ["killed", "survived"],
+          "reason": "Survives when shuffling five elements returns the original order (1 in 120)."
+        }
+      ]
     }
   },
   "platforms": {

@@ -44,10 +44,9 @@ You can repeat `--source` or add `--list` to inspect edits without running tests
 | No coverage | Exercise the code before strengthening the assertion. |
 | Timeout | Inspect the deadline or hang. This counts as detected, not killed. |
 
-**Exit codes:** `0` means a complete run without survivors, `1` a complete run with
-survivors, and `2` a configuration, baseline or execution error. An uncovered
-mutant can lower your score even when the process exits `0`. There is no score
-threshold. [Outcomes and scoring](docs/m1.md#outcomes-and-exit-status).
+**Exit codes:** `0` means a complete run in which every mutant was killed or timed out,
+`1` a complete run with survivors or uncovered mutants, and `2` a configuration,
+baseline or execution error. There is no score threshold. [Outcomes and scoring](docs/m1.md#outcomes-and-exit-status).
 
 > **Upgrading from 1.x?** By default, 2.x can validate the instrumented suite without
 > first running the original. Add `--original-baseline` to compare both test counts
@@ -259,9 +258,9 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 
 ## Releases
 
-Read the [2.1.0 notes](docs/release-notes-2.1.0.md) and
+Read the [2.3.0 notes](docs/release-notes-2.3.0.md) and
 [2.0.0 baseline changes](docs/release-notes-2.0.0.md). Earlier releases:
-[1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
+[2.2.0](docs/release-notes-2.2.0.md), [2.1.0](docs/release-notes-2.1.0.md), [1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
 [1.1.0](docs/release-notes-1.1.0.md), [1.0.1](docs/release-notes-1.0.1.md) and
 [1.0.0](docs/release-notes-1.0.0.md). [Downloads](https://github.com/RuiCostafrg/oximut/releases).
 

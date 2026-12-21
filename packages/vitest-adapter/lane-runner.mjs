@@ -6,6 +6,17 @@ import { TestRunner } from 'vitest';
 // shared-lanes.ts). Not imported, so that a lane fetches no extra module.
 const HIT_LIMIT_EXIT = 87;
 
+/** A limit the controller set in the lane's environment; a worker without it has none. */
+function limitFrom(name) {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value >= 1 ? value : Number.POSITIVE_INFINITY;
+}
+
+// How often the lane's mutant fired, and how many switches of its module were evaluated
+// without firing after that. The trace reports them.
+let hits = 0;
+let evaluations = 0;
+
 /**
  * A lane that has taken its mutated branch more often than its hit limit is stopped, as
  * StrykerJS stops one: the switch counts through this hook (crates/instrument,
@@ -13,22 +24,31 @@ const HIT_LIMIT_EXIT = 87;
  * code the controller reads as a timeout. Only a forked worker can: in a thread this
  * would end the controller.
  *
- * The hook is installed whatever the limit: a precollected template builds its runner
- * before the fork gives the lane its environment, so the limit is read from
- * `OXIMUT_HIT_LIMIT` on the first hit, in the lane's own process (a worker without one
- * never stops). The exit is looked up when it happens, as a zygote child replaces
- * `process.reallyExit` with its own `_exit` after this module has loaded.
+ * A mutant can also fire once and leave a loop in unmutated code without an end. So the
+ * hook returns a second function, which the module's switches call from then on whenever
+ * they do not fire, and which stops the lane at its evaluation limit in the same way.
+ *
+ * The hook is installed whatever the limits: a precollected template builds its runner
+ * before the fork gives the lane its environment, so the limits are read from it on the
+ * first hit, in the lane's own process. The exit is looked up when it happens, as a
+ * zygote child replaces `process.reallyExit` with its own `_exit` after this module has
+ * loaded.
  */
 function installHitLimit() {
   if (!isMainThread) return;
-  let limit;
-  let hits = 0;
+  let hitLimit;
+  let evaluationLimit;
+  const evaluated = () => {
+    if (++evaluations > evaluationLimit) process.reallyExit(HIT_LIMIT_EXIT);
+    return false;
+  };
   globalThis.__oximut_active__hit = () => {
-    if (limit === undefined) {
-      const value = Number(process.env.OXIMUT_HIT_LIMIT);
-      limit = Number.isSafeInteger(value) && value >= 1 ? value : Number.POSITIVE_INFINITY;
+    if (hitLimit === undefined) {
+      hitLimit = limitFrom('OXIMUT_HIT_LIMIT');
+      evaluationLimit = limitFrom('OXIMUT_EVALUATION_LIMIT');
     }
-    if (++hits > limit) process.reallyExit(HIT_LIMIT_EXIT);
+    if (++hits > hitLimit) process.reallyExit(HIT_LIMIT_EXIT);
+    return evaluated;
   };
 }
 
@@ -38,16 +58,28 @@ const trace = process.env.OXIMUT_TRACE_TIMELINE
   ? createRequire(import.meta.url)('./timeline.cjs')
   : undefined;
 
+// Idle stop (idle-stop.cjs): only a worker started with `--expose-internals`, the zygote's
+// lane workers, can prove that a hung test has nothing left to wake it. Others load nothing.
+// The zygote prepares it before it forks (and hides the flag); a worker started with the flag
+// alone, as the tests do, prepares it here.
+const idleStop =
+  globalThis[Symbol.for('oximut.idleStop')] ??
+  (process.execArgv.includes('--expose-internals')
+    ? createRequire(import.meta.url)('./idle-stop.cjs')
+    : undefined);
+
 // bail must remain zero: stock bail cancels every project in the controller.
 export default class LaneRunner extends TestRunner {
   constructor(config) {
     super(config);
     installHitLimit();
+    this.oximutIdle = idleStop?.create(this);
     if (!trace) return;
     // Vitest-side phases of one lane worker: runner built, collection (importing
     // and registering the test files), execution of the collected tests.
-    const mark = (event) =>
+    const mark = (event, fields) =>
       trace.emit('worker', event, {
+        ...fields,
         mutant: process.env.OXIMUT_ACTIVE_MUTANT,
         // The precollect template's own collect has no mutant and is warm; a
         // mutant's worker forked from a template is templated (its second start).
@@ -63,7 +95,7 @@ export default class LaneRunner extends TestRunner {
       try {
         return after(...rest);
       } finally {
-        mark('execute_end');
+        mark('execute_end', { hits, evaluations });
       }
     };
   }
@@ -83,7 +115,19 @@ export default class LaneRunner extends TestRunner {
     return super.importFile(filepath, source);
   }
 
+  // The idle stop watches one attempt of a test, its hooks included.
+  onBeforeTryTask(task, options) {
+    super.onBeforeTryTask?.(task, options);
+    this.oximutIdle?.begin(task);
+  }
+
+  onAfterRetryTask(task, options) {
+    this.oximutIdle?.end();
+    super.onAfterRetryTask?.(task, options);
+  }
+
   onAfterRunTask(task) {
+    this.oximutIdle?.end();
     super.onAfterRunTask(task);
     if (task.result?.state === 'fail') {
       this.cancel('test-failure');

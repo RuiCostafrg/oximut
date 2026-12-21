@@ -144,3 +144,69 @@ test('accepts a schema version 1 report from before summary.detected existed', a
   const result = run(file);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('rejects summary counts that disagree with the mutant outcomes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oximut-summary-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const wrongTotal = structuredClone(sample);
+  wrongTotal.summary.total++;
+  const wrongOutcomes = structuredClone(sample);
+  wrongOutcomes.summary.killed++;
+  wrongOutcomes.summary.survived--;
+  wrongOutcomes.summary.detected++;
+  wrongOutcomes.summary.score = 100;
+  for (const [name, report, field] of [
+    ['wrong-total', wrongTotal, /summary\.total/],
+    ['false-perfect-score', wrongOutcomes, /summary\.killed/],
+  ]) {
+    const file = join(directory, name + '.json');
+    await writeFile(file, JSON.stringify(report));
+    const result = run(file);
+    assert.equal(result.status, 1, name);
+    assert.match(result.stderr, field);
+  }
+});
+
+test('rejects individually inconsistent derived score fields through the CLI', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oximut-derived-score-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const [field, value] of [['score', 100], ['detected', 3], ['scoreDenominator', 2], ['score', null]]) {
+    const report = structuredClone(sample);
+    report.summary[field] = value;
+    const file = join(directory, field + '.json');
+    await writeFile(file, JSON.stringify(report));
+    const result = run(file);
+    assert.equal(result.status, 1, JSON.stringify({ field, value }));
+    assert.ok(result.stderr.includes('summary.' + field), result.stderr);
+  }
+});
+
+test('scores timeouts and uncovered mutants, but not incomplete outcomes', async () => {
+  const { validateReport } = await import(validator.href);
+  const report = structuredClone(sample);
+  report.mutants[0].outcome = 'timeout';
+  report.mutants[1].outcome = 'no-coverage';
+  report.mutants[2].outcome = 'skipped';
+  Object.assign(report.summary, {
+    killed: 0, survived: 0, timeout: 1, noCoverage: 1, skipped: 1,
+    detected: 1, scoreDenominator: 2, score: 50, complete: false,
+  });
+  assert.doesNotThrow(() => validateReport(report));
+
+  report.mutants[0].outcome = report.mutants[1].outcome = 'skipped';
+  Object.assign(report.summary, { timeout: 0, noCoverage: 0, skipped: 3, detected: 0, scoreDenominator: 0, score: null });
+  assert.doesNotThrow(() => validateReport(report));
+  report.summary.score = 0;
+  assert.throws(() => validateReport(report), /summary\.score/);
+});
+
+test('rejects a complete run with a mutant that could not be scored', async () => {
+  const { validateReport } = await import(validator.href);
+  const report = structuredClone(sample);
+  // The survivor is skipped instead; every count, the denominator and the score agree.
+  report.mutants[2].outcome = 'skipped';
+  Object.assign(report.summary, { survived: 0, skipped: 1, scoreDenominator: 2, score: 100 });
+  assert.throws(() => validateReport(report), /summary\.complete says true; 1 mutant/);
+  report.summary.complete = false;
+  assert.doesNotThrow(() => validateReport(report));
+});

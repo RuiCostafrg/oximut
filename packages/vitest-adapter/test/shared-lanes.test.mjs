@@ -295,12 +295,12 @@ test('other', () => { expect(count()).toBe(0); expect(active).not.toBe('killed')
   await writeFile(join(s.root, 'events'), '');
   const c = await s.controller();
   const result = await c.runCompact(compactBatch(jobs));
-  // A killed mutant stops at its first failure, so how many tests passed before
-  // it depends on file order, and a lane does not even import the files after the
-  // failing one, so it counts no tests of theirs as skipped. Its outcome and failure
-  // count must still match.
+  // A mutant stops at its first failing test, a timed-out test included, so how many
+  // tests passed before it depends on file order, and a lane does not even import the
+  // files after the failing one, so it counts no tests of theirs as skipped. Its outcome
+  // and failure count must still match.
   const comparable = (entry) =>
-    entry.outcome === 'failed' ? { outcome: entry.outcome, failed: entry.tests.failed } : entry;
+    entry.tests.failed > 0 ? { outcome: entry.outcome, failed: entry.tests.failed } : entry;
   assert.deepEqual(result.lanes.map(evidence).map(comparable), oracle.map(comparable));
   const events = await assertGone(s.root);
   for (const job of jobs) {

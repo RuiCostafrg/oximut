@@ -53,6 +53,14 @@ pub const HIT_LIMIT_FACTOR: u64 = 100;
 /// and stay kills here. A higher floor loses the gain: on tslog the loops that never end
 /// do too much per iteration to reach 1,000,000 before their CPU budget.
 pub const HIT_LIMIT_FLOOR: u64 = 100_000;
+/// Once its mutant has fired, a lane may evaluate the switches of the mutant's module this
+/// many times as often as the whole baseline did: a mutant that fires once and leaves a
+/// loop in unmutated code without an end never reaches its hit limit.
+pub const EVALUATION_LIMIT_FACTOR: u64 = 100;
+/// ... and never fewer than this. StrykerJS has no such limit, so it must lie far above
+/// what a mutant that finishes evaluates: on traced es-toolkit, tslog, ufo and colord-scale
+/// runs at most 392,000, apart from modules the baseline itself evaluates more often.
+pub const EVALUATION_LIMIT_FLOOR: u64 = 3_000_000;
 /// Warming a spare controller runs no tests.
 pub const WARM_TIMEOUT_MS: u64 = 30_000;
 /// The largest `--timeout-factor`, so that `time * factor` stays representable.
@@ -141,6 +149,20 @@ impl Deadlines {
             baseline_hits
                 .saturating_mul(HIT_LIMIT_FACTOR)
                 .max(HIT_LIMIT_FLOOR),
+        )
+    }
+
+    /// How many switches of its mutant's module a lane may evaluate after the mutant fired
+    /// before its worker is stopped as a timeout, given how many the baseline evaluated
+    /// (`None`: no limit, as for [`Self::hit_limit_for_lane`]).
+    pub fn evaluation_limit_for_lane(&self, baseline_evaluations: u64) -> Option<u64> {
+        if self.fixed_ms.is_some() || self.lane_cpu_constant_ms.is_none() {
+            return None;
+        }
+        Some(
+            baseline_evaluations
+                .saturating_mul(EVALUATION_LIMIT_FACTOR)
+                .max(EVALUATION_LIMIT_FLOOR),
         )
     }
 
@@ -561,6 +583,26 @@ mod tests {
         assert_eq!(constant.hit_limit_for_lane(5), None);
     }
 
+    #[test]
+    fn an_evaluation_limit_is_a_hundred_times_the_modules_baseline_and_never_below_the_floor() {
+        let deadlines = Deadlines::default();
+        let limit = |evaluations| deadlines.evaluation_limit_for_lane(evaluations);
+        assert_eq!(limit(0), Some(EVALUATION_LIMIT_FLOOR));
+        assert_eq!(limit(30_000), Some(EVALUATION_LIMIT_FLOOR));
+        assert_eq!(limit(50_000), Some(5_000_000));
+        assert_eq!(limit(u64::MAX), Some(u64::MAX));
+        let fixed = Deadlines {
+            fixed_ms: Some(2000),
+            ..deadlines
+        };
+        let constant = Deadlines {
+            lane_cpu_constant_ms: None,
+            ..deadlines
+        };
+        assert_eq!(fixed.evaluation_limit_for_lane(5), None);
+        assert_eq!(constant.evaluation_limit_for_lane(5), None);
+    }
+
     fn coverage(tests: &[(&str, &str, Option<f64>)]) -> Coverage {
         Coverage {
             complete: true,
@@ -577,6 +619,7 @@ mod tests {
             reasons: vec![],
             unprobed: Default::default(),
             hit_counts: None,
+            module_evaluations: None,
         }
     }
 

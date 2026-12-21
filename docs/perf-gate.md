@@ -75,7 +75,7 @@ Each run records:
   printed with its gap to the 0.80 goal and `phys_footprint` is printed beside it; neither is
   enforced, and the goal gap is shown for summed RSS only;
 * the mutation outcome digest (`outcome_sha256`: a digest of every exact mutation identity and its
-  outcome).
+  outcome, with the listed outcomes of an [unstable mutant](#unstable-mutants) counted as one).
 
 ## Rules
 
@@ -94,7 +94,8 @@ Per platform, workload and metric (wall, CPU, and the memory metrics the platfor
    harness Pss and `phys_footprint` are reference figures with no goal.
 3. **Outcome identity.** Head and base must produce the same `outcome_sha256` on every workload,
    in every round. A pull request that changes mutant generation or outcomes on purpose uses the
-   `perf-gate:outcomes-changed` label (see below).
+   `perf-gate:outcomes-changed` label (see below). Mutants listed as unstable are the one exception
+   (see [Unstable mutants](#unstable-mutants)).
 4. **Measurement problems fail.** A failed run, a workload gate violation (a changed mutant set,
    fewer workers than matched, memory-pressure pauses), or too few rounds fails the gate. The gate
    never passes because it could not measure, and no label downgrades this.
@@ -104,6 +105,29 @@ Tolerances start at 5% (wall, CPU, Pss and summed RSS) and are set in `benchmark
 Linux, 15% for wall and CPU and 6% for summed RSS on macOS. They layer, the later winning: the top
 level, the platform's, the workload's, the platform's setting for that workload. See
 [Noise and tolerances](#noise-and-tolerances) for how they were chosen.
+
+## Unstable mutants
+
+Some projects have tests that draw random numbers, so a mutant's outcome can change between two runs
+of the same commit. A workload names those mutants in `unstable_mutants` in `benchmarks/perf-gate.json`,
+each with its exact identity, the outcomes it may have and the reason. A listed mutant may vary among its
+listed outcomes. Any other outcome (a timeout, for example) or a missing mutant still fails rule 3.
+The raw outcome of every listed mutant is kept per run as `unstable_outcomes` in the workload's JSON.
+
+`es-toolkit-no-globalthis` lists three. In the 64 reports of the four nightly runs of 2026-12-17 to
+2026-12-20 (both platforms, base and head), these were the only ones of 4,283 mutants that changed:
+
+| mutant | killed | survived | no coverage | why |
+|---|---:|---:|---:|---|
+| `sampleSize.ts` line 32, `selected.has(index)` -> `false` | 56 | 8 | 0 | matters only when the draw repeats an index |
+| `sampleSize.ts` line 33, `{ index = step; }` -> `{}` | 39 | 15 | 10 | runs only when the draw repeats an index |
+| `shuffle.ts` line 16, `arr.slice()` -> `arr` | 63 | 1 | 0 | survives when the shuffle returns the original order (1 in 120) |
+
+The price is that the gate does not notice a change that always lets one of these three survive.
+
+When the outcome check fails because rounds of one candidate disagree, the summary names the mutants
+and the rounds. Read the project's test before listing one: a mutant belongs here only if the
+test itself is random. If the test is deterministic, the difference is a bug in Oximut.
 
 ## Labels
 

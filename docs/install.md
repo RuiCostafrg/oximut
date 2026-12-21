@@ -30,7 +30,7 @@ the same install and smoke directly on a disposable CI runner.
 ## From source
 
 Oximut supports source checkout installation. See the
-[2.1.0 release notes](release-notes-2.1.0.md) for the release channels and
+[2.3.0 release notes](release-notes-2.3.0.md) for the release channels and
 [source distribution](distribution.md) for the archive format and prerequisites.
 
 Source builds also work on Linux arm64 and on macOS arm64, the same platforms
