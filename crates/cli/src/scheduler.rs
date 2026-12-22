@@ -479,6 +479,13 @@ pub(crate) const LANE_REPORT_MS: u64 = 1000;
 /// slot. The controller refills a slot as soon as its lane finishes, so the batch
 /// barrier only remains at batch ends, and the response stays well under its limit.
 const ROLLING_MAX_ROUNDS: usize = 32;
+/// The adapter's request validation refuses a batch with more lanes.
+const MAX_BATCH_LANES: usize = 1024;
+
+/// The most lanes a rolling batch of `width` slots may hold.
+fn rolling_capacity(width: usize) -> usize {
+    (width * ROLLING_MAX_ROUNDS).min(MAX_BATCH_LANES)
+}
 /// The adapter's request validation bounds job deadlines.
 const MAX_DEADLINE_MS: u64 = 2_147_483_647;
 
@@ -514,7 +521,7 @@ fn lane_batch(batch: &[(usize, Request)], width: usize) -> Request {
         } else {
             width.max(batch.len())
         }
-        .min(1024),
+        .min(MAX_BATCH_LANES),
     );
     request.deadline_ms = batch_deadline_ms(batch, width);
     request.lanes = Some(batch.iter().map(|(_, r)| r.clone()).collect());
@@ -1252,7 +1259,7 @@ impl<'a> Scheduler<'a> {
                     self.options.rolling_lanes && (limit >= width || controller_holds_width);
                 width_admitted = rolling;
                 let capacity_lanes = if rolling {
-                    width * ROLLING_MAX_ROUNDS
+                    rolling_capacity(width)
                 } else {
                     limit.min(width)
                 };
@@ -2334,6 +2341,14 @@ mod tests {
             .lines()
             .map(|line| line.parse().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_rolling_batch_never_holds_more_lanes_than_the_adapter_accepts() {
+        assert_eq!(rolling_capacity(2), 64);
+        assert_eq!(rolling_capacity(32), 1024);
+        assert_eq!(rolling_capacity(33), 1024);
+        assert_eq!(rolling_capacity(crate::modes::MAX_WORKERS), 1024);
     }
 
     #[test]

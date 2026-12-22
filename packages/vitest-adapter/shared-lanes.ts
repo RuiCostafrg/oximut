@@ -1066,13 +1066,15 @@ export class SharedLanes {
         else pending = true;
         errors.push(...(state.errors ?? []));
       }
-    const messages = errors.map((error) => String(error.message ?? error).slice(0, messageLimit));
+    // Classify by the whole messages: a large batch leaves each only a few characters.
+    const whole = errors.map((error) => String(error.message ?? error));
+    const messages = whole.map((message) => message.slice(0, messageLimit));
     const failure =
       this.failures.get(name) ||
       (tests.failed && !errors.length ? 'Failed test without error evidence' : undefined);
     // Aggregate errors have lost project identity: conservatively taint all lanes.
     const untrusted = failure || (unattributed ? 'Unattributed batch error' : undefined);
-    const timedOut = messages.some((error) => /(?:Test|Hook) timed out in \d+ms/.test(error));
+    const timedOut = whole.some((error) => /(?:Test|Hook) timed out in \d+ms/.test(error));
     const invalid = moduleErrors.some((error) =>
       /Transform failed|Parse failure|Failed to parse source|Unexpected token|Expected.*but found/.test(
         String(error.message),
@@ -1082,7 +1084,7 @@ export class SharedLanes {
     let outcome: Result['outcome'] =
       stopped && !unattributed
         ? 'timeout'
-        : untrusted || messages.some((m) => /process\.exit unexpectedly called/.test(m))
+        : untrusted || whole.some((m) => /process\.exit unexpectedly called/.test(m))
           ? 'infrastructure-error'
           : invalid
             ? 'invalid'

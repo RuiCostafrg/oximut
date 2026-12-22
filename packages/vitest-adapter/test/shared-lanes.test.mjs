@@ -388,6 +388,30 @@ test('lane errors are bounded', { timeout: 90000 }, async (t) => {
   }
 });
 
+test('a lane is classified by its whole error message, however short the reported one is', async (t) => {
+  const s = await fixture(t);
+  const file = join(s.root, 'shared.test.ts');
+  const outcome = (message) => {
+    const lanes = new SharedLanes();
+    lanes.files.set('oximut-lane-0', [file]);
+    const failed = { result: () => ({ state: 'failed', errors: [{ message }] }) };
+    const module = {
+      project: { name: 'oximut-lane-0' },
+      moduleId: file,
+      state: () => 'failed',
+      errors: () => [],
+      children: { allSuites: () => [], allTests: () => [failed] },
+    };
+    // A batch of 1024 lanes leaves 16 characters for each message.
+    const result = lanes.laneResult(s.job('a'), 0, [module], false, 16);
+    assert.deepEqual(result.errors, [message.slice(0, 16)]);
+    return result.outcome;
+  };
+  assert.equal(outcome('Test timed out in 5000ms.'), 'timeout');
+  assert.equal(outcome('process.exit unexpectedly called with "1"'), 'infrastructure-error');
+  assert.equal(outcome('expected 1 to be 2 // Object.is equality'), 'failed');
+});
+
 test('a custom runner falls back to one controller per worker', { timeout: 90000 }, async (t) => {
   const s = await fixture(t);
   await writeFile(
