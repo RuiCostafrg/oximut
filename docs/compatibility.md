@@ -149,16 +149,20 @@ omission is diagnosed:
   class), TypeScript type positions, enums or namespaces. A template literal that is the
   quasi of a tagged template is not mutated either: a tag receives the template's parts,
   and Oximut's mutation switch would hand it a plain value.
+* **Vite's `import.meta.glob()` and `import.meta.hot.accept()`** calls have no mutants
+  inside: Vite reads their arguments from the source text and accepts only literals.
 * **Blocks** keep directives (`"use strict"`); static blocks and empty bodies have no
   mutant; the body of a constructor that calls `super(...)` is not emptied (a derived
   class that never calls `super` only throws when built). StrykerJS only protects
   such constructors in TypeScript classes with parameter properties or initialized fields.
+  A function body that declares a function's name twice (`var g; function g() {}`) is not
+  emptied either: the switch puts the body in a block, where that is a syntax error.
 * **`case` clauses** that declare names (`let`, `const`, `class`, `function`) are not
   emptied: the names belong to the whole `switch`.
 * **Optional chains** are mutated one `?.` at a time and switched as a whole chain, never
   as one element. A chain that is the operand of `delete` or the callee of a call or tagged
-  template (`delete a?.b`, `(a?.b)()`) is not mutated: parenthesizing it would turn a
-  reference into a value.
+  template (`delete a?.b`, `(a?.b)()`, `(a?.b as F)()`) is not mutated: parenthesizing it
+  would turn a reference into a value.
 * `arrow-function` replaces the arrow's body, so parameters, defaults and patterns still
   run (StrykerJS replaces the whole arrow with `() => undefined`).
 * `conditional-expression` follows StrykerJS in not mutating the test of a ternary unless it

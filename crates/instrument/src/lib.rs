@@ -778,6 +778,9 @@ struct Collector<'s> {
     skip_strings: std::collections::HashSet<u32>,
     /// Start offsets of function bodies whose statements must stay.
     skip_blocks: std::collections::HashSet<u32>,
+    /// Start offsets of expression statements after a statement without a `;`.
+    /// Text inserted there starts with `(`, which would continue that statement.
+    open_starts: std::collections::HashSet<u32>,
     /// Spans of expressions a switch must not wrap in parentheses because the
     /// surrounding syntax reads them as references: the operand of `delete` and
     /// the callee of a call (`(a?.b)()` keeps `this`).
@@ -827,6 +830,7 @@ impl<'s> Collector<'s> {
             logical_frames: vec![],
             skip_strings: Default::default(),
             skip_blocks: Default::default(),
+            open_starts: Default::default(),
             no_wrap: Default::default(),
             chain_spines: Default::default(),
             test_spans: Default::default(),
@@ -835,7 +839,90 @@ impl<'s> Collector<'s> {
     }
 }
 
+/// Whether a body declares a top-level function whose name a `var` or another
+/// function of the body also declares. That is legal for a function body, but a
+/// block, which a switch would make of it, may not redeclare a function.
+fn redeclares_function(body: &FunctionBody<'_>) -> bool {
+    struct Vars<'n, 'a> {
+        functions: &'n std::collections::HashSet<&'a str>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Vars<'_, '_> {
+        fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+            if it.kind == VariableDeclarationKind::Var {
+                self.found |= it.declarations.iter().any(|declarator| {
+                    declarator
+                        .id
+                        .get_binding_identifiers()
+                        .iter()
+                        .any(|name| self.functions.contains(name.name.as_str()))
+                });
+            }
+            walk::walk_variable_declaration(self, it);
+        }
+        // A nested function or class has its own `var` scope.
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+        fn visit_class(&mut self, _: &Class<'a>) {}
+    }
+    let mut functions = std::collections::HashSet::new();
+    for statement in &body.statements {
+        if let Statement::FunctionDeclaration(function) = statement
+            && function.body.is_some()
+            && let Some(id) = &function.id
+            && !functions.insert(id.name.as_str())
+        {
+            return true;
+        }
+    }
+    let mut vars = Vars {
+        functions: &functions,
+        found: false,
+    };
+    if !functions.is_empty() {
+        vars.visit_function_body(body);
+    }
+    vars.found
+}
+
+/// Calls whose arguments Vite reads from the source text, so they must stay
+/// literals: `import.meta.glob(..)` and `import.meta.hot.accept(..)`.
+fn reads_literal_arguments(callee: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = unwrapped(callee) else {
+        return false;
+    };
+    match (member.property.name.as_str(), unwrapped(&member.object)) {
+        ("glob", Expression::ImportMeta(_)) => true,
+        ("accept", Expression::StaticMemberExpression(hot)) => {
+            hot.property.name == "hot"
+                && matches!(unwrapped(&hot.object), Expression::ImportMeta(_))
+        }
+        _ => false,
+    }
+}
+
+fn is_identifier_part(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '$')
+}
+
 impl Collector<'_> {
+    /// Note an expression statement that only a line break separates from what
+    /// precedes it (`previous` ends without a `;`).
+    fn note_open_start(&mut self, previous: Span, statement: &Statement<'_>) {
+        if matches!(statement, Statement::ExpressionStatement(_))
+            && self.source.as_bytes().get(previous.end as usize - 1) != Some(&b';')
+        {
+            self.open_starts.insert(statement.span().start);
+        }
+    }
+
+    /// The first statement follows the directives, if there are any.
+    fn note_after_directives(&mut self, directives: &[Directive<'_>], body: &[Statement<'_>]) {
+        if let (Some(last), Some(first)) = (directives.last(), body.first()) {
+            self.note_open_start(last.span, first);
+        }
+    }
+
     /// Record that this value, when it is a function expression or arrow, is
     /// only created here and called later.
     fn defer_body(&mut self, value: &Expression<'_>) {
@@ -916,9 +1003,10 @@ impl Collector<'_> {
 
     /// Keep this operand a reference when it is an optional chain:
     /// `delete (a?.b)` and `(a?.b)()` mean something else once a switch makes the
-    /// chain the value of a conditional expression.
+    /// chain the value of a conditional expression. Erased TypeScript wrappers
+    /// (`(a?.b as F)()`, `(a?.b)!()`) leave it a reference.
     fn keep_reference(&mut self, operand: &Expression<'_>) {
-        if let Expression::ChainExpression(chain) = operand.without_parentheses() {
+        if let Expression::ChainExpression(chain) = unwrapped(operand) {
             self.no_wrap.insert((chain.span.start, chain.span.end));
         }
     }
@@ -1158,7 +1246,7 @@ fn token_is_isolated(source: &str, at: usize, replacement: &str) -> bool {
     match replacement.chars().next() {
         Some(first @ ('+' | '-')) => previous != first,
         Some(_) => true,
-        None => !(previous.is_alphanumeric() || matches!(previous, '_' | '$')),
+        None => !is_identifier_part(previous),
     }
 }
 
@@ -1333,6 +1421,18 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     fn visit_ts_import_equals_declaration(&mut self, _: &TSImportEqualsDeclaration<'a>) {}
 
+    fn visit_program(&mut self, it: &Program<'a>) {
+        self.note_after_directives(&it.directives, &it.body);
+        walk::walk_program(self, it);
+    }
+
+    fn visit_statements(&mut self, it: &oxc_allocator::ArenaVec<'a, Statement<'a>>) {
+        for pair in it.windows(2) {
+            self.note_open_start(pair[0].span(), &pair[1]);
+        }
+        walk::walk_statements(self, it);
+    }
+
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
         self.keep_literal(&it.source);
         walk::walk_import_expression(self, it);
@@ -1370,6 +1470,10 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if reads_literal_arguments(&it.callee) {
+            self.exclude(it.span, "Vite reads these arguments from the source text");
+            return;
+        }
         if matches!(&it.callee, Expression::Identifier(c) if matches!(c.name.as_str(), "require" | "Symbol"))
         {
             for argument in &it.arguments {
@@ -1490,7 +1594,10 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
-        if !self.skip_blocks.contains(&it.span.start) {
+        self.note_after_directives(&it.directives, &it.statements);
+        if redeclares_function(it) {
+            self.exclude(it.span, "a block cannot redeclare the body's functions");
+        } else if !self.skip_blocks.contains(&it.span.start) {
             self.remove_statements(BLOCK, &it.statements);
         }
         walk::walk_function_body(self, it);
@@ -2032,6 +2139,7 @@ fn switch_shared(
         skip: &[Skip],
         replacement: Option<&Edit>,
         probes: bool,
+        open_starts: &std::collections::HashSet<u32>,
         output: &mut Output,
     ) {
         let mut cursor = start;
@@ -2097,10 +2205,28 @@ fn switch_shared(
                         output.insert(&format!("{PROBE}({index}); "), a);
                     }
                 }
-                render(source, a, b, edits, &nested, None, probes, output);
+                render(
+                    source,
+                    a,
+                    b,
+                    edits,
+                    &nested,
+                    None,
+                    probes,
+                    open_starts,
+                    output,
+                );
                 output.insert(" }", b);
                 cursor = b;
                 continue;
+            }
+            // Only the outermost switch at this offset starts the statement.
+            let inside_another = skip.iter().any(|skip| {
+                matches!(skip, Skip::Edit(outer) if edits[*outer].0.kind == Kind::Expression
+                    && edits[*outer].0.expression.start == leader.expression.start)
+            });
+            if open_starts.contains(&leader.expression.start) && !inside_another {
+                output.insert(";", a);
             }
             for &index in &group {
                 let edit = edits[index].0;
@@ -2108,7 +2234,17 @@ fn switch_shared(
                 let mut gone = nested.clone();
                 gone.push(Skip::Within(edit.span));
                 output.insert(&format!("({SWITCH}({index}) ? ("), a);
-                render(source, a, b, edits, &gone, Some(edit), probes, output);
+                render(
+                    source,
+                    a,
+                    b,
+                    edits,
+                    &gone,
+                    Some(edit),
+                    probes,
+                    open_starts,
+                    output,
+                );
                 output.insert(") : (", a);
             }
             // The probes precede the original operands, exactly as in
@@ -2119,7 +2255,17 @@ fn switch_shared(
                 }
                 output.insert("(", a);
             }
-            render(source, a, b, edits, &nested, None, probes, output);
+            render(
+                source,
+                a,
+                b,
+                edits,
+                &nested,
+                None,
+                probes,
+                open_starts,
+                output,
+            );
             if probes {
                 output.insert(")", b);
             }
@@ -2140,6 +2286,7 @@ fn switch_shared(
             &[],
             None,
             probes,
+            &collector.open_starts,
             &mut output,
         );
         output.insert(&helpers(&edits, probes), source.len());
@@ -2505,6 +2652,9 @@ pub fn generate_probes(
             insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"); "));
         }
         if let Some(entries) = opens.get(&offset) {
+            if collector.open_starts.contains(&(offset as u32)) {
+                insert(";");
+            }
             for (_, id) in entries {
                 insert(&format!("(globalThis.__oximut_m3_hit__?.(\"{id}\"), ("));
             }
@@ -2603,7 +2753,15 @@ fn edited_code(source: &str, edit: &Edit) -> (String, Vec<usize>) {
         cursor = offset;
     }
     push(&source[cursor..start], cursor, None);
+    // `return!a&&b` needs a space before `true`: `returntrue` is a name.
+    let word = |text: &str| text.starts_with(is_identifier_part);
+    if word(&edit.replacement) && source[..start].ends_with(is_identifier_part) {
+        push(" ", start, Some(start));
+    }
     push(&edit.replacement, start, Some(start));
+    if edit.replacement.ends_with(is_identifier_part) && word(&source[end..]) {
+        push(" ", start, Some(start));
+    }
     cursor = end;
     for (offset, text) in after {
         push(&source[cursor..offset], cursor, None);
@@ -5139,5 +5297,144 @@ console.log(JSON.stringify([results, log]));
                 "{family}"
             );
         }
+    }
+
+    /// Every family, inactive: both the switched module and the separate probe
+    /// module must print what the source prints.
+    fn assert_inactive_matches(extension: &str, source: &str, expected: &str) -> Generated {
+        let path = format!("/project/src/a.{extension}");
+        let path = Path::new(&path);
+        let all = Families::new();
+        let input = if extension == "ts" {
+            "module-typescript"
+        } else {
+            "module"
+        };
+        let run = |code: &str| {
+            let result = std::process::Command::new("node")
+                .args([&format!("--input-type={input}"), "--eval", code])
+                .env("OXIMUT_ACTIVE_MUTANT", "")
+                .output()
+                .expect("Node is required for switching semantics tests");
+            let error = String::from_utf8_lossy(&result.stderr).into_owned();
+            assert!(result.status.success(), "{code}\n{error}");
+            String::from_utf8(result.stdout).unwrap()
+        };
+        assert_eq!(run(source), expected);
+        let (shared, _) = super::generate_switched_probed("a", path, source, &all).unwrap();
+        assert!(!shared.mutants.is_empty());
+        // One shared module, so the file did not fall back to static mutants.
+        assert!(
+            shared
+                .mutants
+                .iter()
+                .all(|m| m.code == shared.mutants[0].code)
+        );
+        assert_eq!(run(&shared.mutants[0].code), expected);
+        let probes = super::generate_probes("a", path, source, &all).unwrap();
+        assert_eq!(run(&probes.code), expected);
+        shared
+    }
+
+    #[test]
+    fn switches_do_not_continue_a_statement_that_has_no_semicolon() {
+        let source = r#"const log = []
+const cb = () => log.push('cb')
+const xs = ['b', 'a']
+xs.sort()
+let i = 0
+i++
+cb?.()
+if (i) xs.trim?.()
+else
+  cb?.()
+do cb?.()
+while (i > 1)
+cb?.()
+function strict() {
+  'use strict'
+  cb?.()
+  i++
+  switch (i) {
+    case 2:
+      log.push('two')
+      cb?.()
+  }
+}
+strict()
+i > 1 && xs.sort().reverse()
+console.log(xs.join(), i, log.join())
+"#;
+        assert_inactive_matches("js", source, "b,a 2 cb,cb,cb,cb,two,cb\n");
+        // A directive without a semicolon is followed by a call, not called.
+        assert_inactive_matches("js", "'use strict'\nconsole?.log(1 + 1)\n", "2\n");
+        // Code with semicolons is left as it was.
+        let path = Path::new("/project/src/a.js");
+        let source = "let i = 0; i++; if (i) i++;";
+        let shared = super::generate_switched("a", path, source, &select(&[UPDATE])).unwrap();
+        assert!(!shared.mutants[0].code.contains(";("));
+    }
+
+    #[test]
+    fn a_chain_behind_a_typescript_wrapper_stays_a_reference() {
+        let source = "type F = () => number; const o: any = { n: 7, f() { return this.n; }, d: 1 }; \
+            console.log((o?.f as F)(), (o?.f)!(), (o?.f satisfies F)(), delete (o?.d as any), o.d);";
+        assert_inactive_matches("ts", source, "7 7 7 true undefined\n");
+    }
+
+    #[test]
+    fn arguments_that_vite_reads_from_the_source_stay_literals() {
+        let path = Path::new("/project/src/a.ts");
+        for call in [
+            "import.meta.glob('./pages/*.ts', { eager: true, query: ['a'][0] })",
+            "import.meta.glob<Page>(['./a/*.ts', '!./b.ts'])",
+            "import.meta.hot.accept(['./a.ts'], () => true)",
+            "import.meta.hot?.accept('./a.ts', () => true)",
+        ] {
+            let source = format!("export const pages = {call}; export const n = 1 + 2;");
+            let (shared, coverage) =
+                super::generate_switched_probed("a", path, &source, &Families::new()).unwrap();
+            assert_eq!(shared.mutants.len(), 1, "{call}");
+            assert!(shared.mutants[0].code.contains(call), "{call}");
+            assert!(coverage.unwrap().code.contains(call), "{call}");
+            assert!(shared.diagnostics.iter().any(|d| d.contains("Vite reads")));
+        }
+        // Another object's `glob` is an ordinary call.
+        let source = "export const pages = fs.glob('./pages/*.ts');";
+        let ordinary = super::generate("a", path, source, &Families::new()).unwrap();
+        assert_eq!(ordinary.mutants.len(), 1);
+    }
+
+    #[test]
+    fn a_static_constant_does_not_fuse_with_the_keyword_before_it() {
+        let source = "function f(a,b){return!a&&b}console.log(f(1,2));";
+        let path = Path::new("/project/src/a.js");
+        let families = select(&[CONDITIONAL]);
+        let fresh = super::generate("a", path, source, &families).unwrap();
+        let shared = super::generate_switched("a", path, source, &families).unwrap();
+        assert_eq!(fresh.mutants.len(), 2);
+        for (fresh, switched) in fresh.mutants.iter().zip(&shared.mutants) {
+            assert_eq!(execute(&fresh.code, ""), format!("{}\n", fresh.replacement));
+            assert_eq!(
+                execute(&switched.code, &switched.id),
+                format!("{}\n", fresh.replacement)
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_that_redeclares_a_function_is_not_moved_into_a_block() {
+        let source = "function f() { var g; function g() { return 1; } return g(); }\n\
+            function h() { function k() { return 1; } function k() { return 2; } return k(); }\n\
+            function n(x) { if (x) { var m = 3; } function m() {} return m; }\n\
+            console.log(f(), h(), n(1));";
+        let shared = assert_inactive_matches("js", source, "1 2 3\n");
+        let skipped = |d: &&String| d.contains("cannot redeclare");
+        assert_eq!(shared.diagnostics.iter().filter(skipped).count(), 3);
+        // A nested function has its own names.
+        let source =
+            "function f() { function g() { var g = 1; return g; } return g(); }\nconsole.log(f());";
+        let shared = assert_inactive_matches("js", source, "1\n");
+        assert_eq!(shared.diagnostics.iter().filter(skipped).count(), 0);
     }
 }
