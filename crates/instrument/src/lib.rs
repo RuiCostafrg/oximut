@@ -1595,7 +1595,7 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
         self.note_after_directives(&it.directives, &it.statements);
-        if redeclares_function(it) {
+        if self.selects(BLOCK) && redeclares_function(it) {
             self.exclude(it.span, "a block cannot redeclare the body's functions");
         } else if !self.skip_blocks.contains(&it.span.start) {
             self.remove_statements(BLOCK, &it.statements);
@@ -5431,6 +5431,10 @@ console.log(xs.join(), i, log.join())
         let shared = assert_inactive_matches("js", source, "1 2 3\n");
         let skipped = |d: &&String| d.contains("cannot redeclare");
         assert_eq!(shared.diagnostics.iter().filter(skipped).count(), 3);
+        // A run without block mutants has nothing to report.
+        let path = Path::new("/project/src/a.js");
+        let other = super::generate("a", path, source, &select(&[UPDATE, ARITHMETIC])).unwrap();
+        assert!(!other.diagnostics.iter().any(|d| d.contains("redeclare")));
         // A nested function has its own names.
         let source =
             "function f() { function g() { var g = 1; return g; } return g(); }\nconsole.log(f());";
