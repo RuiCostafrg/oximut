@@ -153,7 +153,7 @@
         "mutantId": { "type": "string" },
         "tests": { "type": "array", "items": { "type": "string" } },
         "outsideTest": { "type": "boolean" },
-        "outsideFiles": { "type": "array", "items": { "type": "string" }, "description": "The test files whose workers evaluated the mutant while no test ran, when every such worker named its file." },
+        "outsideFiles": { "type": "array", "items": { "type": "string" }, "description": "The test files whose workers evaluated the mutant while no test ran, when every such worker named its file and some test file did not evaluate it." },
         "testRanges": {
           "type": "array",
           "items": {

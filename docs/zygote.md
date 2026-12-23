@@ -297,7 +297,7 @@ lanes (see [multi-project-benchmark.md](multi-project-benchmark.md)). Six things
   wall time on `colord-scale`). `OXIMUT_INITIAL_OLD_SPACE_MIB` and `OXIMUT_HEAP_GROWING_PERCENT` override the values
   (0 leaves V8's own); a flag of the same name in `NODE_OPTIONS` is never overridden. Only the controller takes them: lanes are short-lived and their garbage
   collection would be paid per mutant;
-- with rolling lanes, the controller runs a last-resort collection (`--expose-gc`) after a lane's
+- with rolling lanes, the controller runs a last-resort collection (V8's `gc`, which tests never see) after a lane's
   result, at most every 2 s and for at most 1% of the time (0.25% after 1000 lanes), which
   compacts its heap and returns the pages;
 - the controller avoids Node's TypeScript stripper, a WebAssembly parser of 25 to 30 MiB, while

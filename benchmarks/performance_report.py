@@ -117,7 +117,9 @@ def collect(comparison, controller, accounting=None, rejected_node=None):
                 for side in ('after','before') for tool in ('oximut','stryker','vitest')}
     require(seen == expected, 'measurement inventory differs from paired campaign')
     provenance = {side: groups[side,'oximut'][0]['execution_inputs'] for side in ('after','before')}
-    qualified = compare_candidates.evaluate(raw, summary['warmup_pairs'], summary['measured_pairs'], provenance)
+    qualified = compare_candidates.evaluate(raw, summary['warmup_pairs'], summary['measured_pairs'], provenance,
+                                            concurrency=summary.get('concurrency', 1),
+                                            workload_name=summary.get('workload', compare_candidates.workload.DEFAULT_WORKLOAD))
     require(qualified['correctness_gate']['passed'], 'raw workload requalification failed')
     medians = {}
     for (side, tool), rows in groups.items():
@@ -196,7 +198,7 @@ def collect(comparison, controller, accounting=None, rejected_node=None):
             provenance=read_json(accounting/'evidence-source.json')
             require(type(provenance['run']) is int and provenance['run'] > 0, 'invalid accounting run provenance')
             accounting_run['native_run']=provenance['run']
-    return {'medians': medians, 'phases': phases, 'comparisons': summary['comparisons'],
+    return {'workload': qualified['workload'], 'scope': qualified['scope'], 'medians': medians, 'phases': phases, 'comparisons': summary['comparisons'],
             'pairs': summary['measured_pairs'], 'warmups': summary['warmup_pairs'], 'build': metadata,
             'hashes': hashes, 'source': source, 'raw': [{k: row[k] for k in (*FIELDS,'tool','campaign_round','warmup')} |
                                      {'side': Path(row['subcampaign']).name.rsplit('-',1)[-1]} for row in raw],
@@ -309,8 +311,12 @@ def render(data):
                   for metric in data['comparisons']['after_vs_before']['metrics'].values())
     control_note=('Every after/before interval includes 1. No measured speedup is established.' if unchanged else
                   'Some after/before intervals exclude 1; inspect the control change and uncertainty. This profiling PR claims no optimization.')
-    content = f'''<p class="muted">Oximut · native Ubuntu 24.04 x86_64 · colord · {data['warmups']} warmup + {data['pairs']} pairs · <a href="https://github.com/RuiCostafrg/oximut/actions/runs/{data['source']['benchmark_run']}">benchmark {data['source']['benchmark_run']}</a></p>
-<section><h2>Performance goal is still unmet</h2><p>Exact workload and strict build integrity pass: 41 sources, 102 tests, five mutation files, ten exact killed arithmetic edits. Fresh forks remain the default. This is a same-engine control, with no attributable optimization.</p>{table(['Metric','Required CI upper bound','Oximut / Stryker [95% CI]','Gate'],target_rows)}</section>
+    if data['workload'] == compare_candidates.workload.DEFAULT_WORKLOAD:
+        scope = '41 sources, 102 tests, five mutation files, ten exact killed arithmetic edits.'
+    else:
+        scope = html.escape(data['scope'])
+    content = f'''<p class="muted">Oximut · native Ubuntu 24.04 x86_64 · {html.escape(data['workload'])} · {data['warmups']} warmup + {data['pairs']} pairs · <a href="https://github.com/RuiCostafrg/oximut/actions/runs/{data['source']['benchmark_run']}">benchmark {data['source']['benchmark_run']}</a></p>
+<section><h2>Performance goal is still unmet</h2><p>Exact workload and strict build integrity pass: {scope} Fresh forks remain the default. This is a same-engine control, with no attributable optimization.</p>{table(['Metric','Required CI upper bound','Oximut / Stryker [95% CI]','Gate'],target_rows)}</section>
 <section><h2>Paired ratios, not cross-run subtraction</h2><p class="muted">Median paired ratios and bootstrap 95% intervals. The mission thresholds supersede the older evaluator thresholds.</p><h3>After / Stryker</h3>{ratio_chart(data,'after_vs_stryker')}<details><summary>After / before — control</summary>{ratio_chart(data,'after_vs_before')}<p>{control_note}</p></details><details><summary>Before / Stryker</summary>{ratio_chart(data,'before_vs_stryker')}</details></section>
 <section><h2>Wall, CPU, memory and processes</h2>{table(['Candidate','Tool','Wall s','CPU s','User / sys s','Aggregate RSS MB','Peak / observed processes'],metrics)}<p class="muted">Decimal MB. Each column is an independent median, so median user + median sys need not equal median total CPU. RSS is the peak sum across the owned process tree; shared pages count per process.</p></section>
 <section><h2>Where wall time goes</h2>{bars([(k,phases[k]) for k in ('mutationExecution','originalBaseline','instrumentedBaseline','teardown')])}<details><summary>Every resources.phaseWallMs timing</summary>{table(['Phase','After median ms','Before median ms'],[[key,f'{value:.6f}',f'{data["phases"]["before"][key]:.6f}'] for key,value in phases.items()])}</details><p class="muted">Independent phase medians are not additive. The original baseline includes controller/Vitest initialization; mutation execution includes scheduling, sampling, workers, tests and cleanup. These are wall intervals, not CPU attribution.</p></section>

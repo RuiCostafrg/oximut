@@ -4,6 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setImmediate as waitForPoolBookkeeping } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { createVitest, ForksPoolWorker, ThreadsPoolWorker, version } from 'vitest/node';
 import { semiSpaceArgs } from './heap-flags.ts';
 import {
@@ -91,6 +93,21 @@ const COLLECT_TIME_SHARE = 0.01;
 const LONG_RUN_LANES = 1000;
 const LONG_RUN_COLLECT_TIME_SHARE = 0.0025;
 type Collect = (options: { type: 'major'; execution: 'sync'; flavor: 'last-resort' }) => void;
+
+/**
+ * V8's `gc`, without `--expose-gc` on the controller: that flag holds for the whole process,
+ * so tests in worker threads would see a `gc` global that their own Vitest run does not have.
+ */
+function collector(): Collect {
+  const { gc } = globalThis as { gc?: Collect };
+  if (gc) return gc;
+  setFlagsFromString('--expose-gc');
+  try {
+    return runInNewContext('gc') as Collect;
+  } finally {
+    setFlagsFromString('--no-expose-gc');
+  }
+}
 // Vitest's unattributed report of a pool worker that exited.
 const POOL_EXIT = /^\[vitest-pool\]: Worker oximut-lane-(?:forks|threads) emitted error\.$/;
 
@@ -211,6 +228,8 @@ export class SharedLanes {
   // Test files already checked to run in the Node environment.
   private nodeFiles = new Set<string>();
 
+  // Taken before any worker exists: the flag behind it is set for a moment.
+  private readonly gc = collector();
   // When the next collection of the controller's garbage may run, and the lanes finished so far.
   private nextCollection = 0;
   private finishedLanes = 0;
@@ -903,15 +922,13 @@ export class SharedLanes {
   }
 
   /**
-   * Called after each finished lane; see COLLECT_INTERVAL_MS. `gc` exists when the controller
-   * runs with `--expose-gc`.
+   * Called after each finished lane; see COLLECT_INTERVAL_MS.
    */
   private collectGarbage(): void {
     this.finishedLanes++;
-    const { gc } = globalThis as { gc?: Collect };
     const started = performance.now();
-    if (!gc || started < this.nextCollection) return;
-    gc({ type: 'major', execution: 'sync', flavor: 'last-resort' });
+    if (started < this.nextCollection) return;
+    this.gc({ type: 'major', execution: 'sync', flavor: 'last-resort' });
     const ms = performance.now() - started;
     const share =
       this.finishedLanes > LONG_RUN_LANES ? LONG_RUN_COLLECT_TIME_SHARE : COLLECT_TIME_SHARE;

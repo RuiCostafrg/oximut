@@ -114,6 +114,32 @@ test('hits are read from batched streams, with their test and outside-test attri
   }
 });
 
+test('the files that hit a mutant outside tests are listed only when some did not', () => {
+  const request = collecting([0, 1]);
+  const { support, vitest, directory } = begin(request);
+  try {
+    const modules = [moduleOf('a', 1), moduleOf('b', 1)];
+    for (const [name, outside] of [
+      ['a', [0, 1]],
+      ['b', [0]],
+    ])
+      stream(directory, `${name}-0`, [
+        { ready: true, file: `${root}/${name}.test.ts` },
+        { ids: [id(0), id(1)] },
+        { outside },
+      ]);
+    const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
+    assert.deepEqual(coverage.reasons, []);
+    const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
+    // No list selects the full suite, which is what a list of every file would select.
+    assert.equal(hits.get(id(0)).outsideTest, true);
+    assert.equal(hits.get(id(0)).outsideFiles, undefined);
+    assert.deepEqual(hits.get(id(1)).outsideFiles, [`${root}/a.test.ts`]);
+  } finally {
+    support.close();
+  }
+});
+
 test('a switched module lists the ids its probes report, hit or not', () => {
   const request = collecting([0]);
   // The shape crates/instrument's `helpers` writes: every id once, probes by position.

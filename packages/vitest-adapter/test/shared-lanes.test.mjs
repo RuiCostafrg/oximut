@@ -692,6 +692,33 @@ test('thread lane requests pass through the persistent controller', {
   await c.close();
 });
 
+test("tests in lane threads do not see the controller's gc", { timeout: 90000 }, async (t) => {
+  const s = await fixture(t);
+  await writeFile(
+    join(s.root, 'shared.test.ts'),
+    `
+import { runInNewContext } from 'node:vm';
+import { test, expect } from 'vitest';
+import { active } from './subject';
+test('no gc', () => {
+  expect(active).toMatch(/^thread/);
+  expect(typeof globalThis.gc).toBe('undefined');
+  expect(runInNewContext('typeof gc')).toBe('undefined');
+});`,
+  );
+  const c = await s.controller('threads');
+  const jobs = ['thread-1', 'thread-2'].map((id) => ({ ...s.job(id), pool: 'threads' }));
+  const result = await c.run({ ...jobs[0], lanes: jobs });
+  assert.deepEqual(
+    result.lanes.map((l) => [l.outcome, l.errors]),
+    [
+      ['passed', []],
+      ['passed', []],
+    ],
+  );
+  await c.close();
+});
+
 test('thread OOM preserves its healthy neighbour and the following batch', {
   timeout: 90000,
 }, async (t) => {

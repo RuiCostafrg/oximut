@@ -16,6 +16,10 @@ The original and the instrumented baseline each get `--baseline-timeout-ms`, **6
 should finish. With `--timeout-ms` and no `--baseline-timeout-ms`, the baseline gets the
 `--timeout-ms` value, as it always did.
 
+A mutant whose deadline passes before its tests start (the inputs are still being read, or
+the controller does not come up) is an `infrastructure-error`, not a `timeout`: nothing
+showed that the tests detect it.
+
 ## Mutants
 
 ```text

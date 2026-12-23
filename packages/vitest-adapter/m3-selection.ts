@@ -305,7 +305,10 @@ export class SelectionSupport {
           outsideTest: outside[slot] === 1,
         };
         const files = outsideFiles[slot];
-        if (files && !unnamed[slot]) hit.outsideFiles = [...files].sort();
+        // When every file did, the full suite runs with or without the list, which would
+        // repeat every path for every mutant.
+        if (files && !unnamed[slot] && [...suiteFiles].some((file) => !files.has(file)))
+          hit.outsideFiles = [...files].sort();
         if (!row) return hit;
         if (explicit)
           hit.tests = positions(row, tests.length)

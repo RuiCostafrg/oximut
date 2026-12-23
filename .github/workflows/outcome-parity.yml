@@ -112,7 +112,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/oximut-binary/oximut"
           echo "cpus: $(nproc)"
           python3 benchmarks/parity/run_parity.py --binary "$RUNNER_TEMP/oximut-binary/oximut" \
-            --projects "$PROJECT" --output "$RUNNER_TEMP/parity-results"
+            --projects "$PROJECT" --output "$RUNNER_TEMP/parity-results" --timeout 750
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

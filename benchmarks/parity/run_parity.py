@@ -165,6 +165,10 @@ def format_differences(project, mode, differences):
     return '\n'.join(lines)
 
 
+# What the scheduler reports when a rerun without the zygote disproves a timeout under it.
+ZYGOTE_DISABLED = 'zygote disabled for the rest of the run'
+
+
 def check_engagement(mode, report, counters):
     """Problems showing the mode did not actually run the way its name claims."""
     problems = []
@@ -176,6 +180,8 @@ def check_engagement(mode, report, counters):
     for needle in spec[1]:
         if needle in diagnostics:
             problems.append(f'{mode}: report unexpectedly has diagnostic {needle!r}')
+    if ZYGOTE_DISABLED in diagnostics:
+        problems.append(f'{mode}: a worker hung only under the zygote, which was then disabled')
     if 'zygote=on' in spec[0]:
         if counters['forks'] <= 0:
             problems.append(f'{mode}: the zygote forked nothing ({counters})')
@@ -221,9 +227,35 @@ def check_run(mode, report, exit_code, approved_timeouts=frozenset(), timeouts=f
 
 # --- running ---------------------------------------------------------------------------
 
+STOP_SECONDS = 30
+
+
 def git(*args, cwd):
-    return subprocess.run(['git', *args], cwd=cwd, check=True, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
+    result = subprocess.run(['git', *args], cwd=cwd, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise ParityError(f"git {' '.join(args)} failed (exit {result.returncode})\n{result.stdout[-4000:]}")
+    return result.stdout.strip()
+
+
+def run_oximut(command, env, timeout):
+    """(exit code, output), or None after `timeout`.
+
+    Oximut owns its workers: it stops them all on SIGTERM, while SIGKILL would leave them
+    running beside the next measurement.
+    """
+    with subprocess.Popen(command, env=env, cwd=ROOT, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        try:
+            output, _ = process.communicate(timeout=timeout)
+            return process.returncode, output
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.communicate(timeout=STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            return None
 
 
 def fetch_project(project, work_dir=WORK_DIR):
@@ -274,6 +306,9 @@ def read_counters(directory):
 def run_mode(binary, project, project_dir, mode, mode_args, workers, timeout, directory):
     report_path = directory / f"{project['name']}-{mode}.json"
     counters_dir = directory / f"{project['name']}-{mode}-counters"
+    # A reused --output directory must not lend this run an earlier one's evidence.
+    report_path.unlink(missing_ok=True)
+    shutil.rmtree(counters_dir, ignore_errors=True)
     counters_dir.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith('OXIMUT_ZYGOTE')}
     env['OXIMUT_ZYGOTE_COUNTERS_DIR'] = str(counters_dir)
@@ -283,18 +318,17 @@ def run_mode(binary, project, project_dir, mode, mode_args, workers, timeout, di
     env['OXIMUT_PRECOLLECT_MIN_LANES'] = '1'
     command = oximut_command(binary, project, project_dir, mode_args, report_path, workers)
     started = time.monotonic()
-    try:
-        result = subprocess.run(command, env=env, cwd=ROOT, text=True, timeout=timeout,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except subprocess.TimeoutExpired:
-        raise ParityError(f"{project['name']} / {mode}: timed out after {timeout:g} s") from None
+    finished = run_oximut(command, env, timeout)
+    if finished is None:
+        raise ParityError(f"{project['name']} / {mode}: timed out after {timeout:g} s")
+    exit_code, stdout = finished
     wall = time.monotonic() - started
     if not report_path.is_file():
-        raise ParityError(f"{project['name']} / {mode}: no report written (exit {result.returncode})\n"
-                          + result.stdout[-4000:])
+        raise ParityError(f"{project['name']} / {mode}: no report written (exit {exit_code})\n"
+                          + stdout[-4000:])
     report = json.loads(report_path.read_text())
-    return {'exit_code': result.returncode, 'wall_seconds': round(wall, 1), 'report': report,
-            'counters': read_counters(counters_dir), 'output_tail': result.stdout[-3000:]}
+    return {'exit_code': exit_code, 'wall_seconds': round(wall, 1), 'report': report,
+            'counters': read_counters(counters_dir), 'output_tail': stdout[-3000:]}
 
 
 def evaluate_project(binary, project, project_dir, modes, workers, timeout, directory):
@@ -420,13 +454,15 @@ def main(argv=None):
             print(f"{project['name']}: {len(mutants)} mutants")
         return 0
 
-    output = args.output or Path(tempfile.mkdtemp(prefix='oximut-parity-'))
+    # Oximut and its controllers run in other directories.
+    args.binary = args.binary.resolve()
+    output = args.output.resolve() if args.output else Path(tempfile.mkdtemp(prefix='oximut-parity-'))
     output.mkdir(parents=True, exist_ok=True)
     results, failed = [], False
     for project in projects:
         print(f"== {project['name']} @ {project['commit']}", flush=True)
-        project_dir = fetch_project(project, args.work_dir)
         try:
+            project_dir = fetch_project(project, args.work_dir)
             result = evaluate_project(args.binary, project, project_dir, args.modes, workers,
                                       args.timeout, output)
         except ParityError as error:

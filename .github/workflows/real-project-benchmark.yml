@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: real-project-benchmark-${{ github.event.pull_request.number || github.ref }}
+  group: real-project-benchmark-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workload }}
   cancel-in-progress: true
 
 jobs:

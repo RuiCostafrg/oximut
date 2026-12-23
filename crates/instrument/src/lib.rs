@@ -519,6 +519,16 @@ fn regex_mutations(pattern: &str, flags: &str) -> Option<Vec<RegexMutation>> {
     RegexParser::new(pattern, flags).parse()
 }
 
+/// Whether `/pattern/flags` is a regex literal the engine accepts. The module parser
+/// leaves the pattern alone, and one bad literal stops the whole file from loading.
+fn is_regex_literal(pattern: &str, flags: &str) -> bool {
+    let options = oxc_regular_expression::Options::default();
+    let allocator = Allocator::default();
+    oxc_regular_expression::LiteralParser::new(&allocator, pattern, Some(flags), options)
+        .parse()
+        .is_ok()
+}
+
 fn mutated_pattern(pattern: &str, mutation: &RegexMutation) -> String {
     let mut mutated = String::with_capacity(pattern.len() + mutation.replacement.len());
     mutated.push_str(&pattern[..mutation.start]);
@@ -1122,6 +1132,14 @@ impl Collector<'_> {
         let Some(Argument::StringLiteral(pattern)) = it.arguments.first() else {
             return;
         };
+        // `value` holds an encoded form of a lone surrogate, not the string itself.
+        if pattern.lone_surrogates {
+            self.exclude(
+                pattern.span,
+                "a RegExp string with a lone surrogate is not mutated",
+            );
+            return;
+        }
         let flags = match it.arguments.get(1) {
             Some(Argument::StringLiteral(flags)) => flags.value.as_str(),
             _ => "",
@@ -1353,8 +1371,20 @@ impl<'a> Visit<'a> for Collector<'_> {
             return;
         };
         for mutation in mutations {
-            let mutated = mutated_pattern(pattern, &mutation);
-            self.replace(REGEX, it.span, it.span, format!("/{mutated}/{flags}"));
+            let mut mutated = mutated_pattern(pattern, &mutation);
+            if mutated.is_empty() {
+                // `//` would start a comment.
+                mutated.push_str("(?:)");
+            }
+            let literal = format!("/{mutated}/{flags}");
+            // Such as `\V` or a negated property of strings, under `u` or `v`.
+            if !is_regex_literal(&mutated, flags) {
+                self.diagnostics.push(format!(
+                    "excluded the regex {literal}: it is not valid syntax"
+                ));
+                continue;
+            }
+            self.replace(REGEX, it.span, it.span, literal);
         }
     }
 
@@ -1878,12 +1908,18 @@ fn generate_with(
     let normalized_identity = identity.replace('\\', "/");
     let mut mutants = vec![];
     let mut distinct = BTreeSet::new();
+    let mut seen = std::collections::HashMap::new();
     let no_code: Arc<str> = Arc::from("");
     let no_map = Arc::new(serde_json::Value::Null);
     for edit in collector.edits {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
         let mut hash = Sha256::new();
+        let key = (start, end, edit.operator, edit.replacement.to_string());
+        let mut add = |item: &str| {
+            hash.update((item.len() as u64).to_le_bytes());
+            hash.update(item.as_bytes());
+        };
         for item in [
             &normalized_identity,
             source,
@@ -1892,9 +1928,15 @@ fn generate_with(
             edit.operator,
             edit.replacement.as_ref(),
         ] {
-            hash.update((item.len() as u64).to_le_bytes());
-            hash.update(item.as_bytes());
+            add(item);
         }
+        // Regex edits all span the whole literal, so `/^^/` yields the same edit twice.
+        // Only a repeat is numbered: every other ID stays what it was.
+        let repeats = seen.entry(key).or_insert(0usize);
+        if *repeats > 0 {
+            add(&repeats.to_string());
+        }
+        *repeats += 1;
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let id = hash
             .finalize()
@@ -3877,6 +3919,57 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             let mut actual = rewrites(source, REGEX);
             actual.sort();
             assert_eq!(actual, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_regex_mutant_is_always_a_valid_literal() {
+        let replacements = |source: &str| -> Vec<String> {
+            let mut found: Vec<_> = rewrites(source, REGEX).into_iter().map(|r| r.1).collect();
+            found.sort();
+            found
+        };
+        // Each is an early error, which would stop the whole file from loading.
+        assert!(replacements(r"const r = /\v/u;").is_empty());
+        assert!(replacements(r"const r = /\p{RGI_Emoji}/v;").is_empty());
+        assert!(replacements(r"const r = /[\p{RGI_Emoji}]/v;").is_empty());
+        let excluded = only(r"const r = /\v/u;", REGEX).diagnostics;
+        assert!(
+            excluded.iter().any(|d| d.contains(r"/\V/u")),
+            "{excluded:?}"
+        );
+        // The same edits stay where they are valid.
+        assert_eq!(replacements(r"const r = /\v/;"), [r"/\V/"]);
+        assert_eq!(
+            replacements(r"const r = /\p{Letter}/v;"),
+            [r"/\P{Letter}/v"]
+        );
+        // An empty literal would be a comment.
+        for source in ["f(/^|/);", "f(/|^/);", "f(/$|/);", "f(/|$/);"] {
+            assert_eq!(replacements(source), ["/(?:)/"], "{source}");
+        }
+    }
+
+    #[test]
+    fn a_regexp_string_with_a_lone_surrogate_is_left_alone() {
+        assert!(rewrites(r#"new RegExp("\ud800+");"#, REGEX).is_empty());
+        let excluded = only(r#"new RegExp("\ud800+");"#, REGEX).diagnostics;
+        assert!(excluded.iter().any(|d| d.contains("lone surrogate")));
+        assert!(!rewrites(r#"new RegExp("\ud83d\ude00+");"#, REGEX).is_empty());
+    }
+
+    #[test]
+    fn repeated_regex_edits_have_their_own_ids() {
+        let source = "export const r = /^^/;";
+        let generated = only(source, REGEX);
+        let ids: Vec<_> = generated.mutants.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        // Both can be switched on.
+        let switched =
+            super::generate_switched("a.ts", Path::new("a.ts"), source, &select(&[REGEX])).unwrap();
+        for mutant in &switched.mutants {
+            assert!(mutant.code.contains(&mutant.id), "{}", mutant.code);
         }
     }
 

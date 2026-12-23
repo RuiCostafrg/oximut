@@ -73,8 +73,7 @@ def evaluate(rows):
                 numerator, denominator = a.get(metric), b.get(metric)
                 valid = all(type(v) in (int, float) and math.isfinite(v)
                             for v in (numerator, denominator))
-                if (not valid or denominator <= 0 or numerator < 0
-                        or (metric != 'cpu_seconds' and numerator == 0)):
+                if not valid or denominator <= 0 or numerator <= 0:
                     errors.append(f'round {index}: unavailable {metric}')
                 else:
                     pairs[metric].append((a[metric], b[metric]))

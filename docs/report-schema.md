@@ -80,7 +80,7 @@ stale report, including files that have zero mutants (they are still listed).
 
 `baseline.coverage`, when present, has `complete`, `tests`, `hits`, and
 `reasons`. A test identity has `id`, `file`, and `name`. A hit has `mutantId`,
-test identity IDs in `tests`, and `outsideTest`; `outsideFiles`, when present, lists the test files that evaluated it while no test ran; it is absent when any such worker could not name its file, and then `outsideTest` alone makes selection run the full suite. For a very large suite (more than 250,000 hit
+test identity IDs in `tests`, and `outsideTest`; `outsideFiles`, when present, lists the test files that evaluated it while no test ran; it is absent when any such worker could not name its file, or when every test file evaluated it, and then `outsideTest` alone makes selection run the full suite. For a very large suite (more than 250,000 hit
 test ids in all), a hit lists its tests as `testRanges` instead: inclusive `[first, last]`
 index runs into `tests`, ascending and disjoint, with `tests` empty. Selection has `mode` (`full`,
 `files`, or `none` in current implementation), selected `files`,
