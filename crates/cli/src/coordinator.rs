@@ -1179,11 +1179,13 @@ impl Coordinator {
             Err(error) => return infrastructure(request, error.to_string()),
         };
         charge_lane_startup(&mut args, started.elapsed());
-        let reply = if Instant::now() >= deadline {
-            Err(Wait::Deadline)
-        } else {
-            controller.request(command, &serde_json::json!({ "request": args }), deadline)
-        };
+        if Instant::now() >= deadline {
+            return self.retire_with(
+                request,
+                unstarted("Job deadline exceeded before the tests started"),
+            );
+        }
+        let reply = controller.request(command, &serde_json::json!({ "request": args }), deadline);
         if !warm {
             self.jobs += 1;
             self.jobs_run += 1;

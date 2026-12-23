@@ -1134,6 +1134,10 @@ impl Collector<'_> {
         };
         // `value` holds an encoded form of a lone surrogate, not the string itself.
         if pattern.lone_surrogates {
+            self.exclude(
+                pattern.span,
+                "a RegExp string with a lone surrogate is not mutated",
+            );
             return;
         }
         let flags = match it.arguments.get(1) {
@@ -3949,6 +3953,8 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
     #[test]
     fn a_regexp_string_with_a_lone_surrogate_is_left_alone() {
         assert!(rewrites(r#"new RegExp("\ud800+");"#, REGEX).is_empty());
+        let excluded = only(r#"new RegExp("\ud800+");"#, REGEX).diagnostics;
+        assert!(excluded.iter().any(|d| d.contains("lone surrogate")));
         assert!(!rewrites(r#"new RegExp("\ud83d\ude00+");"#, REGEX).is_empty());
     }
 

@@ -1072,10 +1072,17 @@ impl<'a> Scheduler<'a> {
     }
     /// Zygote watchdog bookkeeping for a mutant response. Returns whether the
     /// mutant timed out under the zygote and must be rerun once without it.
-    /// A finished rerun disables the zygote when it disagrees with the timeout.
+    /// A finished rerun disables the zygote when it disagrees with the timeout; one that
+    /// failed for its own reasons says nothing about it.
     fn settle_rerun(&mut self, index: usize, request: &Request, response: &Response) -> bool {
         if self.zygote.rerunning.remove(&index) {
-            if response.outcome != TestOutcome::Timeout && !self.zygote.disabled {
+            let inconclusive = matches!(
+                response.outcome,
+                TestOutcome::Timeout
+                    | TestOutcome::InfrastructureError
+                    | TestOutcome::ResourceExhausted
+            );
+            if !inconclusive && !self.zygote.disabled {
                 self.zygote.disabled = true;
                 self.diagnostics.push(
                     "zygote worker timed out where a normal worker did not; zygote disabled for the rest of the run"
@@ -1706,6 +1713,26 @@ mod tests {
         // One that was in flight under the zygote when it was disabled still is.
         scheduler.zygote.disabled = true;
         assert!(scheduler.watching(&timed_out(Some(TimeoutKind::Idle)), false));
+    }
+
+    #[test]
+    fn only_a_rerun_that_ran_the_tests_can_disable_the_zygote() {
+        let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut options = options();
+        options.zygote = true;
+        let mut scheduler = Scheduler::new(&options).unwrap();
+        let rerun = request();
+        let mut settle = |outcome| {
+            let mut response = infrastructure(&rerun, "");
+            response.outcome = outcome;
+            scheduler.zygote.rerunning.insert(0);
+            assert!(!scheduler.settle_rerun(0, &rerun, &response));
+            scheduler.zygote.disabled
+        };
+        assert!(!settle(TestOutcome::InfrastructureError));
+        assert!(!settle(TestOutcome::ResourceExhausted));
+        assert!(!settle(TestOutcome::Timeout));
+        assert!(settle(TestOutcome::Passed));
     }
 
     #[test]

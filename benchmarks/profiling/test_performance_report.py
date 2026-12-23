@@ -51,6 +51,13 @@ class PerformanceReportTests(unittest.TestCase):
             self.assertIn(text,page)
         self.assertNotIn('<script src=',page)
 
+    def test_a_report_describes_the_workload_it_measured(self):
+        self.assertIn('ten exact killed arithmetic edits', report.render(self.data))
+        page=report.render({**self.data,'workload':'colord-scale','scope':'20 declared production mutation files'})
+        self.assertIn('colord-scale',page)
+        self.assertIn('20 declared production mutation files',page)
+        self.assertNotIn('ten exact killed arithmetic edits',page)
+
     def test_failed_workload_and_build_gates_cannot_render_as_qualified(self):
         """Reject campaigns whose stored qualification or build gate fails."""
         for gate in ['correctness_gate','build_integrity']:
