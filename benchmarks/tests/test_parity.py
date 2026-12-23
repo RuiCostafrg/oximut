@@ -183,6 +183,9 @@ class RunGateTests(unittest.TestCase):
         self.assertTrue(parity.check_engagement('zygote', report([{}], diagnostics), dict(counters, forks=0)))
         self.assertTrue(parity.check_engagement('zygote', report([{}], diagnostics), dict(counters, zygoteFailures=1)))
         self.assertTrue(parity.check_engagement('zygote', report([{}], ['zygote=off']), counters))
+        hung = [*diagnostics, 'zygote worker timed out where a normal worker did not; '
+                'zygote disabled for the rest of the run']
+        self.assertTrue(parity.check_engagement('zygote', report([{}], hung), counters))
 
     def test_non_zygote_modes_must_not_use_the_zygote(self):
         idle = dict(zygotes=0, forks=0, exits=0, zygoteFailures=0, fallbacks=0)
@@ -257,7 +260,8 @@ class EndToEndTests(ProjectCase):
     def run_main(self, flip):
         stdout, stderr = io.StringIO(), io.StringIO()
         results = Path(self.out.name) / 'results'
-        env = {'FAKE_FLIP': '1' if flip else '0'}
+        # Never append a stand-in's table to the summary of the CI job running this test.
+        env = {'FAKE_FLIP': '1' if flip else '0', 'GITHUB_STEP_SUMMARY': ''}
         with mock.patch.dict(os.environ, env), mock.patch.object(parity, 'fetch_project', return_value=self.project), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = parity.main(['--binary', str(self.binary), '--corpus', str(self.corpus),
@@ -282,6 +286,37 @@ class EndToEndTests(ProjectCase):
         self.assertNotIn('MISMATCH fake / persistent', stderr)
         self.assertEqual(set(summary[0]['mismatches']), {'zygote', 'defaults'})
         self.assertIn('**NO**', stdout)
+
+    def test_an_output_directory_can_be_reused(self):
+        self.assertEqual(self.run_main(flip=False)[0], 0)
+        code, _, stderr, _ = self.run_main(flip=False)
+        self.assertEqual(code, 0, stderr)
+
+    def test_a_project_that_cannot_be_fetched_fails_with_the_reason_of_git(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        results = Path(self.out.name) / 'results'
+
+        def fetch(project, work_dir):
+            parity.git('no-such-command', cwd=self.out.name)
+
+        with mock.patch.object(parity, 'fetch_project', fetch), \
+                mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': ''}), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = parity.main(['--binary', str(self.binary), '--corpus', str(self.corpus),
+                                '--output', str(results)])
+        self.assertEqual(code, 1)
+        self.assertIn('no-such-command', stderr.getvalue())
+        # What the other projects found is still written.
+        self.assertEqual(json.loads((results / 'summary.json').read_text()), [])
+
+    def test_a_run_over_its_time_is_asked_to_stop_its_workers(self):
+        stopped = Path(self.out.name) / 'stopped'
+        ready = Path(self.out.name) / 'ready'
+        script = (f"trap 'touch {stopped}; exit 0' TERM; touch {ready}; "
+                  'while :; do sleep 0.05; done')
+        self.assertIsNone(parity.run_oximut(['sh', '-c', script], dict(os.environ), 3))
+        self.assertTrue(ready.exists())
+        self.assertTrue(stopped.exists(), 'killed before it could stop its workers')
 
 
 class CorpusTests(unittest.TestCase):

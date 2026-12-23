@@ -117,7 +117,9 @@ def collect(comparison, controller, accounting=None, rejected_node=None):
                 for side in ('after','before') for tool in ('oximut','stryker','vitest')}
     require(seen == expected, 'measurement inventory differs from paired campaign')
     provenance = {side: groups[side,'oximut'][0]['execution_inputs'] for side in ('after','before')}
-    qualified = compare_candidates.evaluate(raw, summary['warmup_pairs'], summary['measured_pairs'], provenance)
+    qualified = compare_candidates.evaluate(raw, summary['warmup_pairs'], summary['measured_pairs'], provenance,
+                                            concurrency=summary.get('concurrency', 1),
+                                            workload_name=summary.get('workload', compare_candidates.workload.DEFAULT_WORKLOAD))
     require(qualified['correctness_gate']['passed'], 'raw workload requalification failed')
     medians = {}
     for (side, tool), rows in groups.items():

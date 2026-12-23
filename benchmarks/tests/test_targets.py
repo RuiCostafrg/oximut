@@ -70,6 +70,11 @@ class TargetTests(unittest.TestCase):
                     with self.subTest(value=value, metric=metric, index=index):
                         self.assertFalse(targets.evaluate(rows)['targets_met'])
 
+    def test_a_cpu_reading_of_zero_cannot_certify(self):
+        for item in targets.evaluate(evidence(cpu=0))['fixtures']:
+            self.assertEqual(item['status'], 'invalid workload')
+            self.assertTrue(any('unavailable cpu_seconds' in error for error in item['errors']))
+
     def test_fresh_reference_is_required_and_must_agree_in_every_round(self):
         self.assertFalse(targets.evaluate([r for r in evidence()
                                           if r['scenario'] != 'clean-fresh'])['targets_met'])
