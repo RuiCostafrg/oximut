@@ -91,18 +91,20 @@ export class TransformShare {
     this.services.add(service);
     const original = service.fetch.bind(service) as TransformService['fetch'];
     const prefixes = allowedPrefixes.map(normalizePrefix);
-    service.fetch = (url, importer, environment, makeTmpCopies, options, otelCarrier) =>
-      this.request({
-        original,
-        prefixes,
-        ns,
-        url,
-        importer,
-        environment,
-        makeTmpCopies,
-        options,
-        otelCarrier,
-      });
+    service.fetch = async (url, importer, environment, makeTmpCopies, options, otelCarrier) =>
+      evaluatedOnce(
+        await this.request({
+          original,
+          prefixes,
+          ns,
+          url,
+          importer,
+          environment,
+          makeTmpCopies,
+          options,
+          otelCarrier,
+        }),
+      );
   }
 
   private async request(call: Request): Promise<unknown> {
@@ -173,6 +175,16 @@ export class TransformShare {
   }
 }
 
+/**
+ * `invalidate` tells a worker to evaluate again a module it already evaluated, because this
+ * server had not transformed it yet: a file changed in watch mode. A lane's server also lacks
+ * a transform it was served from the share, so there the flag would evaluate a module twice.
+ * Every lane runs in a new worker that no file change can reach, so it never applies.
+ */
+function evaluatedOnce(result: unknown): unknown {
+  return isRecord(result) && result.invalidate === true ? { ...result, invalidate: false } : result;
+}
+
 function callOriginal(call: Request): Promise<unknown> {
   return call.original(
     call.url,
@@ -212,6 +224,8 @@ export interface ProjectLike {
 
 const LANE_TEST_KEYS = ['name', 'env', 'pool', 'runner'] as const;
 const MAX_DEPTH = 40;
+/** An object reachable by many paths is written once per path, which can be exponential. */
+const MAX_VALUES = 1_000_000;
 
 /**
  * A stable digest of everything that can change a project's transformed output.
@@ -277,20 +291,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function stable(value: unknown): string {
-  return serialize(value, [], 0);
+  return serialize(value, { stack: [], left: MAX_VALUES }, 0);
 }
 
-function serialize(value: unknown, stack: object[], depth: number): string {
+interface Walk {
+  /** The objects the current value is inside of. */
+  readonly stack: object[];
+  /** How many more values may be written. */
+  left: number;
+}
+
+function serialize(value: unknown, walk: Walk, depth: number): string {
   // Never collapse what lies below the cap: a lossy digest could let lanes with
   // different pipelines share results. The caller turns this into "no sharing".
   if (depth > MAX_DEPTH) throw new Error('Config too deep to fingerprint');
+  if (walk.left-- <= 0) throw new Error('Config too large to fingerprint');
   switch (typeof value) {
     case 'undefined':
       return 'undefined';
     case 'string':
       return JSON.stringify(value);
     case 'number':
-      return Object.is(value, -0) ? '-0' : JSON.stringify(value);
+      return Object.is(value, -0) ? '-0' : String(value);
     case 'bigint':
       return `${value}n`;
     case 'boolean':
@@ -305,6 +327,9 @@ function serialize(value: unknown, stack: object[], depth: number): string {
   if (value === null) return 'null';
   const object = value as object;
   if (object instanceof RegExp) return JSON.stringify(String(object));
+  if (object instanceof Date) return `Date(${object.getTime()})`;
+  if (object instanceof URL) return `URL(${JSON.stringify(object.href)})`;
+  const { stack } = walk;
   if (stack.includes(object)) return '"[circular]"';
   stack.push(object);
   try {
@@ -312,13 +337,13 @@ function serialize(value: unknown, stack: object[], depth: number): string {
       return `Map(${[...object]
         .map(
           ([key, item]) =>
-            `[${serialize(key, stack, depth + 1)},${serialize(item, stack, depth + 1)}]`,
+            `[${serialize(key, walk, depth + 1)},${serialize(item, walk, depth + 1)}]`,
         )
         .join(',')})`;
     if (object instanceof Set)
-      return `Set(${[...object].map((item) => serialize(item, stack, depth + 1)).join(',')})`;
+      return `Set(${[...object].map((item) => serialize(item, walk, depth + 1)).join(',')})`;
     if (Array.isArray(object)) {
-      return `[${object.map((item) => serialize(item, stack, depth + 1)).join(',')}]`;
+      return `[${object.map((item) => serialize(item, walk, depth + 1)).join(',')}]`;
     }
     const keys = Object.keys(object).sort();
     return `{${keys
@@ -326,7 +351,7 @@ function serialize(value: unknown, stack: object[], depth: number): string {
         (key) =>
           `${JSON.stringify(key)}:${serialize(
             (object as Record<string, unknown>)[key],
-            stack,
+            walk,
             depth + 1,
           )}`,
       )

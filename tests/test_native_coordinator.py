@@ -30,12 +30,13 @@ process.on('message', (message) => {
   if (command === 'initialize') {
     log({ event: 'initialize', job: args.jobId, lanes: args.lanes?.length });
     if (mode === 'warm-start-fail' && args.jobId === 'spare-warm') process.exit(3);
+    if (mode === 'mutant-init-hang' && !/baseline/.test(args.jobId)) return;
     if (mode === 'bad-init') return reply({ result: {} });
     return reply({ result: { controllerPid: process.pid,
       pool: args.pool === 'threads' ? 'threads' : 'forks',
       ...(mode === 'bad-pool' ? { pool: 'forks' } : {}),
       ...(mode === 'lanes-compact' ? { laneResidentEncoding: 'run-shared-lane-resident-v2' } : {}),
-      reuse: mode === 'fresh' ? 'fresh: test' : 'controller' } });
+      reuse: mode === 'fresh' || mode === 'mutant-init-hang' ? 'fresh: test' : 'controller' } });
   }
   if (command === 'close') {
     log({ event: 'close' });
@@ -1004,6 +1005,18 @@ class NativeCoordinator(unittest.TestCase):
         self.assertEqual(report['baseline']['outcome'], 'timeout', result.stderr)
         self.assertIn('owned processes reaped', json.dumps(report['baseline']['errors']))
         self.assertFalse(report['summary']['complete'])
+        self.assert_reaped(events)
+
+    def test_a_mutant_whose_controller_never_starts_is_not_a_detected_one(self):
+        result, report, events = self.run_cli('mutant-init-hang', full=True, timeout_ms=1500)
+        self.assertEqual(report['baseline']['outcome'], 'passed', result.stderr)
+        self.assertTrue(report['mutants'])
+        for mutant in report['mutants']:
+            self.assertEqual(mutant['outcome'], 'infrastructure-error', mutant)
+            self.assertIn('initialization timed out', json.dumps(mutant['errors']))
+        self.assertEqual(report['summary']['detected'], 0)
+        self.assertFalse(report['summary']['complete'])
+        self.assertEqual(result.returncode, 2, result.stderr)
         self.assert_reaped(events)
 
     def test_crash_and_error_replies_are_infrastructure_errors(self):

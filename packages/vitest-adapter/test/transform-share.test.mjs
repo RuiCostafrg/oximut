@@ -301,3 +301,39 @@ test('a config too deep to fingerprint is refused, not truncated', () => {
   }
   assert.throws(() => fingerprint(deep), /too deep/);
 });
+
+test('a config that repeats its objects too often is refused, not walked for minutes', () => {
+  const wide = project();
+  let node = { leaf: true };
+  for (let level = 0; level < 35; level++) node = { left: node, right: node };
+  wide.vite.config.plugins = [node];
+  assert.throws(() => fingerprint(wide), /too large/);
+});
+
+test('values JSON cannot tell apart have their own fingerprints', () => {
+  const digest = (value) => {
+    const candidate = project();
+    candidate.vite.config.plugins = [{ name: 'p', options: { value } }];
+    return fingerprint(candidate);
+  };
+  const values = [null, NaN, Infinity, -Infinity, {}, new Date(1), new Date(2)];
+  values.push(new URL('file:///a'), new URL('file:///b'));
+  assert.equal(new Set(values.map(digest)).size, values.length);
+});
+
+test('no result asks a lane to evaluate a module again', async () => {
+  const share = new TransformShare();
+  const fresh = { result: { invalidate: true } };
+  const [first, second] = [lane(share, fresh), lane(share, fresh)];
+  const fetch = ({ service }, options) =>
+    service.fetch('/src/a.ts', undefined, environment, true, options);
+  assert.equal((await fetch(first)).invalidate, false);
+  // A hit: the second lane's server never transforms the module, so it would report one
+  // the worker already evaluated as new.
+  assert.equal((await fetch(second)).invalidate, false);
+  assert.equal(second.calls.length, 0);
+  const again = await fetch(second, { cached: true });
+  assert.equal(second.calls.length, 1);
+  assert.equal(again.invalidate, false);
+  assert.equal(again.code, 'shared');
+});

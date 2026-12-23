@@ -1084,15 +1084,15 @@ impl<'a> Scheduler<'a> {
             }
             return false;
         }
-        request.kind == "mutant" && request.lanes.is_none() && self.watching(response)
+        request.kind == "mutant"
+            && request.lanes.is_none()
+            && self.watching(response, request.bypass_zygote == Some(true))
     }
-    /// Whether a timed-out mutant is a watchdog case: zygote on and not yet disabled,
-    /// and nothing shows the worker was alive and working when it timed out.
-    fn watching(&mut self, response: &Response) -> bool {
-        if !(self.options.zygote
-            && !self.zygote.disabled
-            && response.outcome == TestOutcome::Timeout)
-        {
+    /// Whether a timed-out mutant is a watchdog case: it ran under the zygote (which may
+    /// have been disabled since, while the job was in flight), and nothing shows the worker
+    /// was alive and working when it timed out.
+    fn watching(&mut self, response: &Response, bypassed: bool) -> bool {
+        if !(self.options.zygote && !bypassed && response.outcome == TestOutcome::Timeout) {
             return false;
         }
         if response.timeout_kind.is_some_and(TimeoutKind::is_genuine) {
@@ -1291,6 +1291,8 @@ impl<'a> Scheduler<'a> {
                 });
                 // This controller's tree holds `width` lanes: price it per lane.
                 self.budget.lanes_per_worker = width as u64;
+                // Dispatch bypasses the zygote for the whole batch once it is disabled.
+                let bypassed = self.zygote.disabled;
                 let response = self.execute(&lane_batch(&batch, width));
                 self.lanes_ran = true;
                 // Unsupported projects run with one controller per worker instead.
@@ -1324,7 +1326,7 @@ impl<'a> Scheduler<'a> {
                         missing.push((index, job));
                         continue;
                     };
-                    if self.watching(&item) {
+                    if self.watching(&item, bypassed || job.bypass_zygote == Some(true)) {
                         timed_out.push((index, job));
                         continue;
                     }
@@ -1686,22 +1688,24 @@ mod tests {
         let mut scheduler = Scheduler::new(&options).unwrap();
         // A worker that sat idle until its deadline, and an adapter that says
         // nothing, could be a deadlocked zygote child.
-        assert!(scheduler.watching(&timed_out(Some(TimeoutKind::Idle))));
-        assert!(scheduler.watching(&timed_out(None)));
+        assert!(scheduler.watching(&timed_out(Some(TimeoutKind::Idle)), false));
+        assert!(scheduler.watching(&timed_out(None), false));
         assert_eq!(scheduler.zygote.genuine, 0);
         // One that was burning CPU, or answered with the runner's own timeout, is
         // the mutant's: no rerun, and counted.
-        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::Busy))));
-        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::TestTimeout))));
+        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::Busy)), false));
+        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::TestTimeout)), false));
         assert_eq!(scheduler.zygote.genuine, 2);
         // Other outcomes are never watched.
         let mut passed = timed_out(Some(TimeoutKind::Idle));
         passed.outcome = TestOutcome::Passed;
-        assert!(!scheduler.watching(&passed));
-        // Once the zygote is disabled nothing is rerun at all.
+        assert!(!scheduler.watching(&passed, false));
+        // A job that ran without the zygote is never rerun.
+        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::Idle)), true));
+        assert!(!scheduler.watching(&timed_out(None), true));
+        // One that was in flight under the zygote when it was disabled still is.
         scheduler.zygote.disabled = true;
-        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::Idle))));
-        assert!(!scheduler.watching(&timed_out(None)));
+        assert!(scheduler.watching(&timed_out(Some(TimeoutKind::Idle)), false));
     }
 
     #[test]
@@ -1710,8 +1714,8 @@ mod tests {
         let mut options = options();
         options.zygote = false;
         let mut scheduler = Scheduler::new(&options).unwrap();
-        assert!(!scheduler.watching(&timed_out(None)));
-        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::Idle))));
+        assert!(!scheduler.watching(&timed_out(None), false));
+        assert!(!scheduler.watching(&timed_out(Some(TimeoutKind::Idle)), false));
         assert_eq!(scheduler.zygote.genuine, 0);
     }
 

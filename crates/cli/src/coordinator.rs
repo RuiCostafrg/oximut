@@ -606,11 +606,6 @@ impl Controller {
             env::var("OXIMUT_HEAP_GROWING_PERCENT").ok().as_deref(),
             env::var("NODE_OPTIONS").ok().as_deref(),
         ));
-        // The adapter collects the controller's garbage between lanes (shared-lanes.ts),
-        // which only runs with rolling lanes.
-        if options.rolling_lanes {
-            command.arg("--expose-gc");
-        }
         let prestrip = worker.with_file_name("prestrip.mjs");
         if prestrip.is_file()
             && let Some(url) = file_url(&prestrip)
@@ -1042,6 +1037,15 @@ impl Coordinator {
         let started = Instant::now();
         let deadline = started + Duration::from_millis(request.deadline_ms);
         let timeout = |message: &str| empty(request, TestOutcome::Timeout, message);
+        // A timeout counts as a detected mutant, so a mutant whose tests never started
+        // is a failure of the run instead.
+        let unstarted = |message: &str| {
+            if request.kind == "mutant" {
+                infrastructure(request, message)
+            } else {
+                timeout(message)
+            }
+        };
         if let Some(error) = &self.poisoned {
             return infrastructure(
                 request,
@@ -1057,7 +1061,10 @@ impl Coordinator {
             Ok(snapshot) => snapshot,
             // A timed-out job always retires its controller.
             Err(TakeError::Deadline) => {
-                return self.retire_with(request, timeout("Job deadline exceeded"));
+                return self.retire_with(
+                    request,
+                    unstarted("Job deadline exceeded before the tests started"),
+                );
             }
             Err(TakeError::Io(error)) => {
                 let failure = infrastructure(request, error);
@@ -1076,7 +1083,10 @@ impl Coordinator {
         let symlink = snapshot.symlink;
         self.fingerprint = Some(snapshot);
         if Instant::now() >= deadline {
-            return self.retire_with(request, timeout("Job deadline exceeded"));
+            return self.retire_with(
+                request,
+                unstarted("Job deadline exceeded before the tests started"),
+            );
         }
         let mut initialize_args = None;
         if self.controller.is_none() {
@@ -1129,7 +1139,7 @@ impl Coordinator {
                     request,
                     format!("{error}\n{}", controller.diagnostics()),
                 )),
-                Err(Wait::Deadline) => Some(timeout(
+                Err(Wait::Deadline) => Some(unstarted(
                     "Controller initialization timed out after verified cleanup",
                 )),
             };
