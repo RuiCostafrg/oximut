@@ -29,7 +29,8 @@ import m6  # noqa: E402  (exact edited-file identity and digest shared with the 
 
 CORPUS = HERE / 'corpus.json'
 WORK_DIR = ROOT / '.parity-work'
-COUNTER_KEYS = ('zygotes', 'forks', 'exits', 'zygoteFailures', 'fallbacks')
+# `templates` (built) and `templated` (forks taken from one) are written only when a template was built.
+COUNTER_KEYS = ('zygotes', 'forks', 'exits', 'zygoteFailures', 'fallbacks', 'templates', 'templated')
 REFERENCE = 'reference'
 
 # (name, extra Oximut arguments, diagnostics that must be reported, diagnostics that must be absent)
@@ -47,6 +48,10 @@ MODES = (
 MODE_NAMES = tuple(name for name, *_ in MODES)
 # Modes that skip tests by selection; only these may report a refinement (see explained_refinements).
 SELECTION_MODES = frozenset({'defaults'})
+# Modes that fork lanes from templates of already collected test files.
+TEMPLATE_MODES = frozenset({'defaults'})
+# The selection reason of a mutant that never forks from a template (docs/zygote.md).
+OUTSIDE_TEST_FILES = 'outside-test-execution-files'
 
 
 class ParityError(Exception):
@@ -169,7 +174,51 @@ def format_differences(project, mode, differences):
 ZYGOTE_DISABLED = 'zygote disabled for the rest of the run'
 
 
-def check_engagement(mode, report, counters):
+def check_selection(mode, report):
+    """Problems with which tests the mode ran: diagnostics only say what was asked for."""
+    selections = [m['selection'] for m in report.get('mutants', []) if m.get('selection')]
+    if mode not in SELECTION_MODES:
+        return [f'{mode}: {len(selections)} mutant(s) had their tests selected although selection is off'] \
+            if selections else []
+    if not any(selection['mode'] == 'files' for selection in selections):
+        return [f'{mode}: test selection narrowed no mutant to its test files']
+    return []
+
+
+def template_candidates(report):
+    """How many mutants may fork from a template, going by their selection alone.
+
+    An upper bound: the report does not say which mutants run at module load or have test
+    files that rule a template out, and neither kind uses one.
+    """
+    return sum(1 for m in report.get('mutants', [])
+               if (m.get('selection') or {}).get('mode') == 'files'
+               and OUTSIDE_TEST_FILES not in m['selection'].get('reasons', []))
+
+
+def check_templates(mode, report, counters, no_templates=False):
+    """Problems with how many forks came from a template.
+
+    `no_templates` is the corpus's `noTemplates`: the project's test files use an API that
+    rules a template out, so none may even be built. Otherwise there must be forks from a
+    template for at least half of the candidates (see template_candidates). That is a floor
+    showing the path is in use, not proof of which attempt gave each outcome.
+    """
+    built, templated = counters['templates'], counters['templated']
+    used = f'{built} template(s) built and {templated} fork(s) taken from one'
+    if mode not in TEMPLATE_MODES:
+        return [f'{mode}: {used} although templates are off'] if built or templated else []
+    if no_templates:
+        return [f'{mode}: {used} although corpus.json says none can be; update corpus.json'] \
+            if built or templated else []
+    candidates = template_candidates(report)
+    if templated == 0 or templated * 2 < candidates:
+        return [f'{mode}: only {templated} fork(s) came from a template, '
+                f'for {candidates} mutant(s) that may use one']
+    return []
+
+
+def check_engagement(mode, report, counters, no_templates=False):
     """Problems showing the mode did not actually run the way its name claims."""
     problems = []
     diagnostics = '\n'.join(report.get('diagnostics', []))
@@ -189,39 +238,28 @@ def check_engagement(mode, report, counters):
             problems.append(f'{mode}: zygote failures ({counters})')
     elif any(counters.values()):
         problems.append(f'{mode}: wrote zygote counters although the zygote is off ({counters})')
-    return problems
-
-
-def only_approved_timeouts(summary, timeouts, approved):
-    """True when timeouts are the run's only incompleteness and every one is pre-approved.
-
-    A mutant that never terminates (a loop counter turned the wrong way) exhausts its
-    deadline in every mode, and Oximut never counts a timeout as a kill, so such a run is
-    incomplete by design. The corpus may list those mutants, after someone checked that
-    each really does not terminate; any other timeout, or any other cause of
-    incompleteness, still fails the run.
-    """
-    blocking = sum(summary.get(key, 0) for key in
-                   ('invalid', 'infrastructureError', 'resourceExhausted', 'skipped'))
-    return bool(timeouts) and summary.get('timeout') == len(timeouts) and blocking == 0 \
-        and timeouts <= approved
+    return problems + check_selection(mode, report) + check_templates(mode, report, counters, no_templates)
 
 
 def check_run(mode, report, exit_code, approved_timeouts=frozenset(), timeouts=frozenset()):
     """A run is comparable only when it finished: survivors (exit 1) are fine, incomplete (2) is not.
 
-    `timeouts` are the keys (see refinement_key) of the mutants this run timed out;
-    runs whose only incompleteness is approved timeouts (see only_approved_timeouts) are comparable.
+    `timeouts` are the keys (see refinement_key) of the mutants this run timed out. Oximut
+    counts a timeout as detected, so neither the exit code nor `complete` tells a mutant that
+    never ends from a worker that hung or a deadline that was too short, and modes that share
+    such a fault still agree. So every timeout must be in the corpus, after someone checked
+    that the edited code really does not end.
     """
     problems = []
     summary = report.get('summary', {})
-    tolerated = only_approved_timeouts(summary, timeouts, approved_timeouts)
-    if exit_code not in (0, 1) and not (tolerated and exit_code == 2):
+    if exit_code not in (0, 1):
         problems.append(f'{mode}: exit code {exit_code}')
-    if summary.get('complete') is not True and not tolerated:
+    if summary.get('complete') is not True:
         problems.append(f'{mode}: run is not complete: {summary}')
     if not report.get('mutants'):
         problems.append(f'{mode}: report has no mutants')
+    problems += [f'{mode}: timeout {key} is not approved; if the mutant really never ends, '
+                 'add it to expectedTimeouts in corpus.json' for key in sorted(timeouts - approved_timeouts)]
     return problems
 
 
@@ -345,7 +383,7 @@ def evaluate_project(binary, project, project_dir, modes, workers, timeout, dire
         timed_out = {refinement_key(record) for record in records[mode].values()
                      if record['outcome'] == 'timeout'}
         mode_problems = check_run(mode, run['report'], run['exit_code'], approved_timeouts, timed_out) + \
-            check_engagement(mode, run['report'], run['counters'])
+            check_engagement(mode, run['report'], run['counters'], bool(project.get('noTemplates')))
         mode_problems += [f'{mode}: expected timeout {key} was not observed; update corpus.json'
                           for key in sorted(approved_timeouts - timed_out)]
         if mode_problems:

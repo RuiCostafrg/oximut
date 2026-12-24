@@ -334,6 +334,13 @@
         },
         {
           "file": "src/_path.ts",
+          "line": 108,
+          "original": "index >= -1",
+          "replacement": "true",
+          "reason": "The resolve loop then ends only at an absolute segment. With the test whose process.cwd() returns an empty string there is none, so the loop never ends (checked: no completion in 4 s)."
+        },
+        {
+          "file": "src/_path.ts",
           "line": 154,
           "original": "++",
           "replacement": "--",
@@ -581,6 +588,15 @@
           "replacement": "[\"Oximut was here\"]",
           "reason": "V8 block coverage of the corpus tests reports this code with zero executions: `parallelCaller` is deprecated and never called."
         }
+      ],
+      "expectedTimeouts": [
+        {
+          "file": "src/hookable.ts",
+          "line": 55,
+          "original": "dep = this._deprecatedHooks[name];\n      name = dep.to as NameT;",
+          "replacement": "",
+          "reason": "The body of `while (this._deprecatedHooks[name])` is what moves `name` to the replacement hook. Without it, registering a deprecated hook loops for ever (checked: no completion in 4 s)."
+        }
       ]
     },
     {
@@ -593,7 +609,8 @@
       "configFile": "oximut-parity.vitest.config.ts",
       "mutate": [
         "src/agents.ts"
-      ]
+      ],
+      "noTemplates": "test/agents.test.ts, the only test file the mutants select, calls vi.stubEnv. That changes process-wide state, so the adapter never builds a template for it."
     },
     {
       "name": "tslog",
@@ -624,10 +641,38 @@
         },
         {
           "file": "src/core/masking.ts",
+          "line": 253,
+          "original": "compiledPaths.length > 0",
+          "replacement": "false",
+          "reason": "inertClones is never built, so no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
           "line": 278,
           "original": "||",
           "replacement": "&&",
           "reason": "isPathInert needs both a suspended path and a full-depth stack, so inert clones are almost never reused and the diamond-graph tests re-walk shared references exponentially; no completion in 60 s locally (worker dies after ~52 s)."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 278,
+          "original": "ctx.pathsSuspended > 0 || ctx.segmentStack.length >= ctx.maxPathDepth",
+          "replacement": "false",
+          "reason": "isPathInert never holds for a stack at full depth, so no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 278,
+          "original": "ctx.segmentStack.length >= ctx.maxPathDepth",
+          "replacement": "false",
+          "reason": "isPathInert never holds for a stack at full depth, so no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 278,
+          "original": "return ctx.pathsSuspended > 0 || ctx.segmentStack.length >= ctx.maxPathDepth;",
+          "replacement": "",
+          "reason": "isPathInert never holds for a stack at full depth, so no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
         },
         {
           "file": "src/core/masking.ts",
@@ -652,10 +697,52 @@
         },
         {
           "file": "src/core/masking.ts",
+          "line": 388,
+          "original": "\"object\"",
+          "replacement": "\"\"",
+          "reason": "The condition for reusing a finished clone never holds. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 388,
+          "original": "typeof memoized === \"object\" && memoized !== null && ctx.inertClones?.has(memoized) && this.isPathInert(ctx)",
+          "replacement": "false",
+          "reason": "The condition for reusing a finished clone never holds. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 389,
+          "original": "return memoized as T;",
+          "replacement": "",
+          "reason": "A finished clone that may be reused is not returned, so its source is walked again. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
           "line": 457,
           "original": "++",
           "replacement": "--",
           "reason": "`index` in the array-masking loop (`index < source.length`) counts down, so the condition always holds and the loop never ends."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 490,
+          "original": "ctx.inertClones != null && this.isPathInert(ctx)",
+          "replacement": "false",
+          "reason": "No clone of an object is recorded as inert, so no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 491,
+          "original": "ctx.inertClones.add(baseObject);",
+          "replacement": "",
+          "reason": "No clone of an object is recorded as inert, so no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
+        },
+        {
+          "file": "src/core/masking.ts",
+          "line": 765,
+          "original": "let max = 0;\n  for (const compiled of paths) {\n    if (compiled.segments.length > max) {\n      max = compiled.segments.length;\n    }\n  }\n  return max;",
+          "replacement": "",
+          "reason": "maxSegments returns undefined, so the stack never counts as full depth and no finished clone is reused. The test of shared references under mask.paths walks a graph of 27 nodes with 2^26 paths, so it visits about 2^27 nodes instead of 28 (checked on smaller graphs: each level doubles the visits) and passes the deadline."
         },
         {
           "file": "src/core/masking.ts",

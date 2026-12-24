@@ -144,6 +144,13 @@ class RefinementTests(ProjectCase):
         self.assertEqual(len(parity.compare_records(reference, other, self.allowed(reference))), 1)
 
 
+COUNTERS = dict(zygotes=1, forks=5, exits=5, zygoteFailures=0, fallbacks=0, templates=0, templated=0)
+
+
+def selected(mode='files', *reasons):
+    return {'selection': {'mode': mode, 'files': [], 'reasons': list(reasons)}}
+
+
 def report(outcomes, diagnostics=(), complete=True, root=None):
     return {'summary': {'complete': complete}, 'diagnostics': list(diagnostics),
             'mutants': outcomes if outcomes is not None else []}
@@ -158,27 +165,23 @@ class RunGateTests(unittest.TestCase):
         self.assertTrue(parity.check_run('zygote', report([{}], complete=False), 0))
         self.assertTrue(parity.check_run('zygote', report([]), 0))
 
-    def test_a_run_is_comparable_with_timeouts_only_when_each_one_is_approved(self):
+    def test_every_timeout_must_be_approved_although_the_run_is_complete(self):
         key = ('src/a.ts', 2, '+', '-')
         other = ('src/a.ts', 3, '*', '/')
-
-        def timed_out(**extra):
-            summary = {'complete': False, 'timeout': 1, 'invalid': 0, 'infrastructureError': 0,
-                       'resourceExhausted': 0, 'skipped': 0, **extra}
-            return {'summary': summary, 'diagnostics': [], 'mutants': [{}]}
-        # The exit code is 2 for any timeout; approved ones are the only way that passes.
-        self.assertEqual(parity.check_run('zygote', timed_out(), 2, {key}, {key}), [])
-        self.assertTrue(parity.check_run('zygote', timed_out(), 2, set(), {key}))
-        self.assertTrue(parity.check_run('zygote', timed_out(timeout=2), 2, {key}, {key, other}))
-        # Nothing else that makes a run incomplete is tolerated alongside them.
-        for cause in ('invalid', 'infrastructureError', 'resourceExhausted', 'skipped'):
-            self.assertTrue(parity.check_run('zygote', timed_out(**{cause: 1}), 2, {key}, {key}), cause)
-        # Exit 2 stays an error when the run has no approved timeout to explain it.
-        self.assertTrue(parity.check_run('zygote', report([{}], complete=False), 2, {key}, frozenset()))
+        # Oximut counts a timeout as detected: the run is complete and exits 0 or 1.
+        ok = report([{}])
+        for exit_code in (0, 1):
+            self.assertEqual(parity.check_run('zygote', ok, exit_code, {key}, {key}), [])
+            self.assertTrue(parity.check_run('zygote', ok, exit_code, set(), {key}))
+        problems = parity.check_run('zygote', ok, 0, {key}, {key, other})
+        self.assertEqual(len(problems), 1)
+        self.assertIn(str(other), problems[0])
+        # An approved timeout does not excuse a run that is incomplete for another reason.
+        self.assertTrue(parity.check_run('zygote', report([{}], complete=False), 2, {key}, {key}))
 
     def test_zygote_mode_requires_forks_and_no_failures(self):
         diagnostics = ['execution=persistent; zygote=on']
-        counters = dict(zygotes=1, forks=5, exits=5, zygoteFailures=0, fallbacks=0)
+        counters = COUNTERS
         self.assertEqual(parity.check_engagement('zygote', report([{}], diagnostics), counters), [])
         self.assertTrue(parity.check_engagement('zygote', report([{}], diagnostics), dict(counters, forks=0)))
         self.assertTrue(parity.check_engagement('zygote', report([{}], diagnostics), dict(counters, zygoteFailures=1)))
@@ -188,18 +191,62 @@ class RunGateTests(unittest.TestCase):
         self.assertTrue(parity.check_engagement('zygote', report([{}], hung), counters))
 
     def test_non_zygote_modes_must_not_use_the_zygote(self):
-        idle = dict(zygotes=0, forks=0, exits=0, zygoteFailures=0, fallbacks=0)
+        idle = dict.fromkeys(COUNTERS, 0)
         self.assertEqual(parity.check_engagement('persistent', report([{}], ['execution=persistent']), idle), [])
         self.assertTrue(parity.check_engagement('persistent', report([{}], ['zygote=on']), idle))
         self.assertTrue(parity.check_engagement('reference', report([{}]), dict(idle, forks=1)))
 
     def test_fast_mode_must_report_each_flag_it_asked_for(self):
-        counters = dict(zygotes=1, forks=5, exits=5, zygoteFailures=0, fallbacks=0)
+        counters = dict(COUNTERS, templates=1, templated=1)
         mode = 'defaults'
         full = ['zygote=on; zygote-precollect=on; rolling-lanes=on']
-        self.assertEqual(parity.check_engagement(mode, report([{}], full), counters), [])
+        self.assertEqual(parity.check_engagement(mode, report([selected()], full), counters), [])
         partial = ['zygote=on; zygote-precollect=on; rolling-lanes=off']
-        self.assertTrue(parity.check_engagement(mode, report([{}], partial), counters))
+        self.assertTrue(parity.check_engagement(mode, report([selected()], partial), counters))
+
+    def engagement(self, mode, mutants, templated=0, no_templates=False, built=None):
+        diagnostics = {'defaults': ['zygote=on; zygote-precollect=on; rolling-lanes=on'], 'zygote': ['zygote=on']}
+        counters = dict(COUNTERS, templates=min(templated, 1) if built is None else built,
+                        templated=templated)
+        return parity.check_engagement(mode, report(mutants, diagnostics[mode]), counters, no_templates)
+
+    def test_default_mode_must_narrow_some_mutant_to_its_test_files(self):
+        self.assertEqual(self.engagement('defaults', [selected(), selected('full')], 1), [])
+        for mutants in ([{}], [selected('full')], [selected('none')]):
+            problems = self.engagement('defaults', mutants, 1)
+            self.assertTrue(any('narrowed no mutant' in p for p in problems), mutants)
+
+    def test_modes_without_selection_must_not_select_tests(self):
+        self.assertEqual(self.engagement('zygote', [{}]), [])
+        self.assertTrue(self.engagement('zygote', [{}, selected()]))
+
+    def test_default_mode_must_fork_most_mutants_that_may_use_a_template_from_one(self):
+        four = [selected()] * 4
+        self.assertEqual(self.engagement('defaults', four, 4), [])
+        self.assertEqual(self.engagement('defaults', four, 3), [])
+        self.assertTrue(self.engagement('defaults', four, 1))
+        self.assertTrue(self.engagement('defaults', four, 0))
+        # Mutants that never use a template are not counted, but some mutant must use one.
+        never = [selected('files', parity.OUTSIDE_TEST_FILES)] * 9 + [selected('full')] * 9
+        self.assertEqual(self.engagement('defaults', four + never, 4), [])
+        self.assertTrue(self.engagement('defaults', never, 0))
+
+    def test_a_project_declared_without_templates_must_use_none(self):
+        self.assertEqual(self.engagement('defaults', [selected()], 0, no_templates=True), [])
+        self.assertTrue(self.engagement('defaults', [selected()], 1, no_templates=True))
+        # A template that was built and then thrown away counts too.
+        self.assertTrue(self.engagement('defaults', [selected()], 0, no_templates=True, built=1))
+
+    def test_other_modes_must_not_use_a_template(self):
+        self.assertTrue(self.engagement('zygote', [{}], 1))
+        self.assertTrue(self.engagement('zygote', [{}], 0, built=1))
+
+    def test_template_counters_are_read_from_every_worker_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, counts in (('a', {'forks': 2, 'templates': 1, 'templated': 2}), ('b', {'forks': 1})):
+                (Path(directory) / name).write_text(json.dumps(counts))
+            counters = parity.read_counters(Path(directory))
+        self.assertEqual((counters['forks'], counters['templates'], counters['templated']), (3, 1, 2))
 
 
 FAKE_OXIMUT = textwrap.dedent('''\
@@ -221,18 +268,24 @@ FAKE_OXIMUT = textwrap.dedent('''\
         diagnostics.append('zygote-precollect=on')
     if rolling:
         diagnostics.append('rolling-lanes=on')
+    timeout = os.environ.get('FAKE_TIMEOUT') == '1'
     mutants = []
     for index, (replacement, line) in enumerate([('const', 1), ('let ', 2)]):
         outcome = 'killed'
         if flip and index == 1:
             outcome = 'survived'
+        if timeout and index == 0:
+            outcome = 'timeout'
         mutants.append({'id': 'id%d' % index, 'file': root + '/src/a.ts', 'operator': 'arithmetic',
-                        'replacement': replacement, 'outcome': outcome,
+                        'original': 'export', 'replacement': replacement, 'outcome': outcome,
                         'location': {'start': {'offset': 0, 'line': line, 'column': 1},
                                      'end': {'offset': 6, 'line': line, 'column': 7}}})
+        if '--no-test-selection' not in args:
+            mutants[-1]['selection'] = {'mode': 'files', 'files': ['a.test.ts'], 'reasons': []}
     if zygote:
         counters = os.environ['OXIMUT_ZYGOTE_COUNTERS_DIR']
-        json.dump({'zygotes': 1, 'forks': 2, 'exits': 2, 'zygoteFailures': 0, 'fallbacks': 0},
+        json.dump({'zygotes': 1, 'forks': 2, 'exits': 2, 'zygoteFailures': 0, 'fallbacks': 0,
+                   **({'templates': 1, 'templated': 2, 'ineligible': 0} if precollect else {})},
                   open(counters + '/worker.json', 'w'))
     json.dump({'summary': {'complete': True}, 'diagnostics': diagnostics, 'mutants': mutants,
                'resources': {'effectiveWorkers': int(value('--workers'))}}, open(value('--report'), 'w'))
@@ -257,11 +310,12 @@ class EndToEndTests(ProjectCase):
             'configFile': 'vitest.config.ts', 'mutate': ['src/a.ts']}]}))
         self.corpus = corpus
 
-    def run_main(self, flip):
+    def run_main(self, flip, timeout=False):
         stdout, stderr = io.StringIO(), io.StringIO()
         results = Path(self.out.name) / 'results'
         # Never append a stand-in's table to the summary of the CI job running this test.
-        env = {'FAKE_FLIP': '1' if flip else '0', 'GITHUB_STEP_SUMMARY': ''}
+        env = {'FAKE_FLIP': '1' if flip else '0', 'FAKE_TIMEOUT': '1' if timeout else '0',
+               'GITHUB_STEP_SUMMARY': ''}
         with mock.patch.dict(os.environ, env), mock.patch.object(parity, 'fetch_project', return_value=self.project), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = parity.main(['--binary', str(self.binary), '--corpus', str(self.corpus),
@@ -286,6 +340,19 @@ class EndToEndTests(ProjectCase):
         self.assertNotIn('MISMATCH fake / persistent', stderr)
         self.assertEqual(set(summary[0]['mismatches']), {'zygote', 'defaults'})
         self.assertIn('**NO**', stdout)
+
+    def test_a_timeout_every_mode_agrees_on_fails_until_the_corpus_approves_it(self):
+        code, _, stderr, summary = self.run_main(flip=False, timeout=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(summary[0]['mismatches'], {})
+        for mode in parity.MODE_NAMES:
+            self.assertIn(f"{mode}: timeout ('src/a.ts', 1, 'export', 'const') is not approved", stderr)
+        corpus = json.loads(self.corpus.read_text())
+        corpus['projects'][0]['expectedTimeouts'] = [
+            {'file': 'src/a.ts', 'line': 1, 'original': 'export', 'replacement': 'const', 'reason': 'x'}]
+        self.corpus.write_text(json.dumps(corpus))
+        code, _, stderr, _ = self.run_main(flip=False, timeout=True)
+        self.assertEqual(code, 0, stderr)
 
     def test_an_output_directory_can_be_reused(self):
         self.assertEqual(self.run_main(flip=False)[0], 0)
@@ -327,6 +394,15 @@ class CorpusTests(unittest.TestCase):
             self.assertTrue((parity.HERE / project['vitestConfig']).is_file(), project['name'])
             self.assertTrue(project['mutate'], project['name'])
             self.assertTrue(project['repository'].startswith('https://github.com/'), project['name'])
+
+    def test_every_approval_has_a_reason_and_is_listed_once(self):
+        for project in parity.load_corpus()['projects']:
+            self.assertTrue(project.get('noTemplates', 'absent').strip(), project['name'])
+            for kind in ('expectedRefinements', 'expectedTimeouts'):
+                entries = project.get(kind, [])
+                self.assertTrue(all(e['reason'].strip() for e in entries), (project['name'], kind))
+                keys = [(e['file'], e['line'], e['original'], e['replacement']) for e in entries]
+                self.assertEqual(len(keys), len(set(keys)), (project['name'], kind))
 
     def test_a_branch_name_instead_of_a_commit_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
