@@ -112,8 +112,8 @@ python3 -m unittest discover -s tests -p 'test_distribution.py' -v
 python3 -m unittest discover -s tests -p 'test_install.py' -v
 ```
 
-For RC3 notes, third-party licensing scope, and the manual source
-provenance gate, see [draft release notes](release-notes-1.0.0-rc.3.md),
+For RC3 notes, third-party licensing scope, and how releases are signed
+and verified, see [draft release notes](release-notes-1.0.0-rc.3.md),
 [notices](../NOTICE.md), and [source provenance](source-provenance.md).
 ## R3 exact artifact gate
 
@@ -222,9 +222,9 @@ compiler) is still a working install: the installer prints
 normal workers with identical outcomes. The musl fallback is exercised in CI by
 the `Zygote workers` workflow.
 
-Neither tarball nor evidence is a signed or attested binary: the attestation
-workflow (`source-candidate.yml`) attests the source archive and its metadata
-only.
+The files that `source-artifact.yml` uploads are not signed. Only the
+[release workflow](source-provenance.md) signs files, for each version tag, and it
+signs the compiled prefixes as well as the source archive.
 
 ## GitHub Action
 
