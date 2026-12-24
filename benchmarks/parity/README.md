@@ -24,8 +24,17 @@ is the digest of `{identity: outcome}`, as in the colord benchmark reports.
 
 Any difference fails the run: one line per differing mutant (id, `file:line`, mutator,
 reference outcome, mode outcome), and the digests of every mode in the job summary. A
-mode also fails when its diagnostics show it did not run as named (zygote off, no
-forks, a requested flag not reported on) or when the run is not complete.
+mode also fails when it did not run as named, or when the run is not complete:
+
+- its diagnostics must report every flag it asked for, and the zygote modes must fork;
+- `defaults` must narrow at least one mutant to its test files, and most of the mutants
+  that may fork from a collected template (`selection.mode` is `files`, without the reason
+  `outside-test-execution-files`) must have done so, by the zygote's own counters;
+- the other modes must neither select tests nor use a template.
+
+A project whose test files rule templates out has `noTemplates` in `corpus.json`, with the
+reason; its template count must then stay zero.
+
 A `survived` mutant that test selection reports as `no-coverage` counts as a
 difference; it is not normalised away.
 
@@ -37,9 +46,10 @@ longer observed:
   `no-coverage` and the full-suite modes as `survived`. Only that one change is
   approved, and only for the `defaults` mode.
 - `expectedTimeouts`: a mutant that does not terminate (a loop counter turned the wrong
-  way), which exhausts its deadline in every mode. Oximut never counts a timeout as a
-  kill, so such a run exits 2 and is incomplete; it is comparable when every timeout is
-  listed and nothing else made it incomplete. Modes still have to agree on each one.
+  way) or takes exponentially long, which exhausts its deadline in every mode. Oximut
+  counts a timeout as detected, so the run is complete and its exit code does not show it.
+  Any timeout that is not listed fails the run, even when every mode agrees on it: a fault
+  that all modes share, such as a deadline that is too short, would look the same.
 
 ```sh
 cargo build --release -p oximut-cli
