@@ -148,7 +148,8 @@ adapter saw that the worker was alive and working:
 - A lane that uses up its CPU budget before its deadline ([deadlines.md](deadlines.md))
   is stopped as `busy` without the sampling window: it has proved itself by its CPU time.
 - A `busy` or `test-timeout` timeout is the mutant's own: **no rerun**, the verdict
-  stands, and the diagnostics count it (`zygote watchdog: N timeouts kept without a
+  stands (unless `--timeout-ms` was [shorter than the tests](deadlines.md#a-limit-shorter-than-the-tests)),
+  and the diagnostics count it (`zygote watchdog: N timeouts kept without a
   rerun`).
 - Any other timeout (`idle`, no evidence, an adapter that reports none, a job that
   was not a lane) is **rerun once on a normal worker**. The rerun's result is the one

@@ -14,8 +14,10 @@
 //! The constant covers what the baseline does not measure: forking a worker,
 //! collecting the test files and, for the first job of a cold controller, its
 //! start-up (job deadlines include it). `--timeout-ms` keeps its documented
-//! meaning, an explicit deadline for every job, and turns the derivation off.
-use oximut_core::{Coverage, FileTiming, Response, Selection};
+//! meaning, an explicit deadline for every job, and turns the derivation off. When it is
+//! shorter than a mutant's tests take, running out of time is no detection: see
+//! [`ShortLimit`].
+use oximut_core::{Coverage, FileTiming, Response, Selection, TestOutcome, TimeoutKind};
 use std::collections::{BTreeMap, HashMap};
 
 /// The longest any job may be given, the bound `--timeout-ms` always had.
@@ -175,6 +177,18 @@ impl Deadlines {
         self.constant_ms.saturating_sub(self.lane_constant_ms)
     }
 
+    /// `--timeout-ms` when it is shorter than the baseline time of the tests a mutant
+    /// job runs, the time its derived deadline would be built on.
+    pub fn short_limit(
+        &self,
+        timings: &SuiteTimings,
+        selection: Option<&Selection>,
+    ) -> Option<ShortLimit> {
+        let limit_ms = self.fixed_ms?;
+        let tests_ms = timings.run_time_ms(selection);
+        (tests_ms > limit_ms as f64).then_some(ShortLimit { limit_ms, tests_ms })
+    }
+
     fn derive(&self, timings: &SuiteTimings, selection: Option<&Selection>, constant: u64) -> u64 {
         if let Some(fixed) = self.fixed_ms {
             return fixed;
@@ -187,6 +201,36 @@ impl Deadlines {
             MAX_TIMEOUT_MS
         };
         scaled.saturating_add(constant).clamp(1, MAX_TIMEOUT_MS)
+    }
+}
+
+/// An explicit deadline that the unchanged code would miss too, so a mutant that misses
+/// it has shown nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShortLimit {
+    limit_ms: u64,
+    tests_ms: f64,
+}
+
+impl ShortLimit {
+    /// Turns a job that ran out of time into a failure of the run. A timeout of the test
+    /// runner's own (`testTimeout`) is not about this limit and stays a detection.
+    pub fn reject_timeout(&self, response: &mut Response) {
+        if response.outcome != TestOutcome::Timeout
+            || response.timeout_kind == Some(TimeoutKind::TestTimeout)
+        {
+            return;
+        }
+        response.outcome = TestOutcome::InfrastructureError;
+        response.timeout_kind = None;
+        response.errors.insert(
+            0,
+            format!(
+                "--timeout-ms {} is too short: going by the baseline, the tests this mutant runs need about {:.0} ms, so running out of time does not show that they detect it. Use a longer limit, or leave --timeout-ms out",
+                self.limit_ms,
+                self.tests_ms.ceil()
+            ),
+        );
     }
 }
 
@@ -534,6 +578,66 @@ mod tests {
         );
         assert_eq!(deadlines.warm_ms(), 1_234);
         assert_eq!(Deadlines::default().warm_ms(), WARM_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn only_an_explicit_limit_below_the_tests_baseline_time_is_short() {
+        let fixed = |ms| Deadlines {
+            fixed_ms: Some(ms),
+            ..Deadlines::default()
+        };
+        let selection = files(&["/a.test.ts"], 4, 10);
+        let short = |deadlines: Deadlines, selection| {
+            deadlines
+                .short_limit(&suite(), selection)
+                .map(|limit| (limit.limit_ms, limit.tests_ms))
+        };
+        assert_eq!(short(fixed(199), Some(&selection)), Some((199, 200.0)));
+        // Compared with the baseline time alone, without the factor or the constant.
+        assert_eq!(short(fixed(200), Some(&selection)), None);
+        // The same limit can be short for a mutant that runs more tests.
+        assert_eq!(short(fixed(200), None), Some((200, 40_200.0)));
+        // A derived deadline is never short.
+        assert_eq!(short(Deadlines::default(), None), None);
+        // Nothing measured, nothing to compare with.
+        assert_eq!(fixed(1).short_limit(&SuiteTimings::new(4), None), None);
+    }
+
+    #[test]
+    fn a_short_limit_rejects_only_running_out_of_time() {
+        let limit = ShortLimit {
+            limit_ms: 6_000,
+            tests_ms: 8_011.2,
+        };
+        let settle = |outcome, timeout_kind| {
+            let mut response = baseline(&[], 1);
+            response.outcome = outcome;
+            response.timeout_kind = timeout_kind;
+            response.errors = vec!["Job deadline exceeded".into()];
+            limit.reject_timeout(&mut response);
+            (response.outcome, response.errors)
+        };
+        for kind in [None, Some(TimeoutKind::Idle), Some(TimeoutKind::Busy)] {
+            let (outcome, errors) = settle(TestOutcome::Timeout, kind);
+            assert_eq!(outcome, TestOutcome::InfrastructureError);
+            assert!(
+                errors[0].contains("--timeout-ms 6000 is too short")
+                    && errors[0].contains("about 8012 ms"),
+                "{errors:?}"
+            );
+            assert_eq!(errors[1], "Job deadline exceeded");
+        }
+        // Vitest's own test timeout, and every verdict reached in time, stand.
+        for (outcome, kind) in [
+            (TestOutcome::Timeout, Some(TimeoutKind::TestTimeout)),
+            (TestOutcome::Failed, None),
+            (TestOutcome::Passed, None),
+        ] {
+            assert_eq!(
+                settle(outcome, kind),
+                (outcome, vec!["Job deadline exceeded".to_string()])
+            );
+        }
     }
 
     #[test]

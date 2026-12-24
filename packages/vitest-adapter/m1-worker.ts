@@ -196,6 +196,8 @@ async function command(name: string, args: Request): Promise<unknown> {
     tests,
     errors: errors.slice(0, 8).map((error) => String(error.message ?? error).slice(0, 2048)),
   };
+  // Vitest's own timeout, not the job deadline: the CLI judges the two apart.
+  if (outcome === 'timeout') result.timeoutKind = 'test-timeout';
   result.coverage = selectionSupport.finish(vitest, job, modules, result);
   attachBaselineEvidence(job, modules, result);
   selectionSupport.close();

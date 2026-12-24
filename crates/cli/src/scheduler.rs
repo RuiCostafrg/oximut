@@ -2,6 +2,7 @@
 //! so detached grandchildren can never be mistaken for a sibling slot's work.
 use super::trace;
 use super::*;
+use crate::deadlines::ShortLimit;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -369,6 +370,8 @@ pub struct Scheduler<'a> {
     cleanup_ok: bool,
     spares: VecDeque<(usize, Request)>,
     lanes_ran: bool,
+    /// See [`Scheduler::run_jobs`].
+    short_limits: HashMap<usize, ShortLimit>,
     /// Lanes re-run on an ordinary worker after their shared batch failed.
     lanes_redispatched: u64,
     zygote: ZygoteWatchdog,
@@ -638,6 +641,7 @@ impl<'a> Scheduler<'a> {
             cleanup_ok: true,
             spares: VecDeque::new(),
             lanes_ran: false,
+            short_limits: HashMap::new(),
             lanes_redispatched: 0,
             zygote: ZygoteWatchdog::default(),
         })
@@ -1181,7 +1185,25 @@ impl<'a> Scheduler<'a> {
             self.close_slots(&(0..self.slots.len()).collect::<Vec<_>>());
         }
     }
-    pub fn run_jobs(&mut self, jobs: Vec<(usize, Request)>, results: &mut [MutantResult]) {
+    /// Writes a mutant's final response into its result.
+    fn record(&self, results: &mut [MutantResult], index: usize, mut response: Response) {
+        if let Some(limit) = self.short_limits.get(&index) {
+            limit.reject_timeout(&mut response);
+        }
+        let result = &mut results[index];
+        result.outcome = response.mutant_outcome();
+        result.tests = response.tests;
+        result.errors = response.errors;
+    }
+    /// Runs the mutant jobs. `short_limits` names, by result index, those whose
+    /// `--timeout-ms` is shorter than their tests take: their timeouts are no evidence.
+    pub fn run_jobs(
+        &mut self,
+        jobs: Vec<(usize, Request)>,
+        results: &mut [MutantResult],
+        short_limits: HashMap<usize, ShortLimit>,
+    ) {
+        self.short_limits = short_limits;
         // Mutant jobs are priced per job until a lane batch says otherwise.
         self.budget.lanes_per_worker = 1;
         if self.options.shared_controller && self.slots.len() >= 2 {
@@ -1197,9 +1219,7 @@ impl<'a> Scheduler<'a> {
                     || serde_json::json!({ "count": unshared.len() }),
                 );
                 for (index, response) in self.dispatch(unshared.into(), false) {
-                    results[index].outcome = response.mutant_outcome();
-                    results[index].tests = response.tests;
-                    results[index].errors = response.errors;
+                    self.record(results, index, response);
                 }
                 self.budget.lanes_per_worker = 1;
             }
@@ -1227,9 +1247,7 @@ impl<'a> Scheduler<'a> {
                 if sizes.batch_len(&mut first.1) > MAX_LANE_BATCH {
                     self.retire_lane_controllers();
                     for (index, response) in self.dispatch(VecDeque::from([first]), false) {
-                        results[index].outcome = response.mutant_outcome();
-                        results[index].tests = response.tests;
-                        results[index].errors = response.errors;
+                        self.record(results, index, response);
                     }
                     continue;
                 }
@@ -1317,9 +1335,7 @@ impl<'a> Scheduler<'a> {
                     let mut rest: Vec<_> = batch;
                     rest.extend(pending);
                     for (index, response) in self.dispatch(rest.into(), false) {
-                        results[index].outcome = response.mutant_outcome();
-                        results[index].tests = response.tests;
-                        results[index].errors = response.errors;
+                        self.record(results, index, response);
                     }
                     return;
                 }
@@ -1337,9 +1353,7 @@ impl<'a> Scheduler<'a> {
                         timed_out.push((index, job));
                         continue;
                     }
-                    results[index].outcome = item.mutant_outcome();
-                    results[index].tests = item.tests;
-                    results[index].errors = item.errors;
+                    self.record(results, index, item);
                 }
                 // Lanes with their own result keep it. The others lost their
                 // controller (or its report), not a verdict: each runs once more
@@ -1357,17 +1371,13 @@ impl<'a> Scheduler<'a> {
                                 format!("Shared batch failed: {}", response.errors.join("; ")),
                             )
                         };
-                        results[index].outcome = item.mutant_outcome();
-                        results[index].tests = item.tests;
-                        results[index].errors = item.errors;
+                        self.record(results, index, item);
                     }
                 } else if retry {
                     self.lanes_redispatched += missing.len() as u64;
                     self.retire_lane_controllers();
                     for (index, response) in self.dispatch(missing.into(), false) {
-                        results[index].outcome = response.mutant_outcome();
-                        results[index].tests = response.tests;
-                        results[index].errors = response.errors;
+                        self.record(results, index, response);
                     }
                     failed_batches += 1;
                     if failed_batches >= 2 && !pending.is_empty() {
@@ -1378,9 +1388,7 @@ impl<'a> Scheduler<'a> {
                         );
                         for (index, response) in self.dispatch(std::mem::take(&mut pending), false)
                         {
-                            results[index].outcome = response.mutant_outcome();
-                            results[index].tests = response.tests;
-                            results[index].errors = response.errors;
+                            self.record(results, index, response);
                         }
                     }
                 } else {
@@ -1397,18 +1405,14 @@ impl<'a> Scheduler<'a> {
                         || serde_json::json!({ "count": reruns.len() }),
                     );
                     for (index, response) in reruns {
-                        results[index].outcome = response.mutant_outcome();
-                        results[index].tests = response.tests;
-                        results[index].errors = response.errors;
+                        self.record(results, index, response);
                     }
                 }
             }
             return;
         }
         for (index, response) in self.dispatch(jobs.into(), false) {
-            results[index].outcome = response.mutant_outcome();
-            results[index].tests = response.tests;
-            results[index].errors = response.errors;
+            self.record(results, index, response);
         }
     }
     pub fn finish(&mut self, diagnostics: &mut Vec<String>) -> bool {
@@ -2357,7 +2361,7 @@ mod tests {
         ];
         let jobs: Vec<_> = (0..70).map(|index| (index, request.clone())).collect();
         let mut results: Vec<MutantResult> = (0..70).map(|_| unfinished_result()).collect();
-        scheduler.run_jobs(jobs, &mut results);
+        scheduler.run_jobs(jobs, &mut results, HashMap::new());
         assert!(
             results.iter().all(|r| r.errors.is_empty()),
             "{:?} {:?}",
