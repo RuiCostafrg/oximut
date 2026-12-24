@@ -193,7 +193,7 @@ When N is shorter than the baseline time of the tests a mutant runs, the unchang
 run out of time too, so running out shows nothing about the mutant. Such a mutant is an
 `infrastructure-error`, not a `timeout`: it is not scored, the run is incomplete and exits
 with 2, and the first error says that the limit is too short and about how much time the tests
-took. The baseline time is the one a derived deadline is built on (the sum over the selected
+need. The baseline time is the one a derived deadline is built on (the sum over the selected
 files, per-test selection included), without the factor and the constant. Up to 2.3.0 these
 mutants counted as detected, so a limit that was far too short scored 100%.
 
@@ -201,10 +201,15 @@ mutants counted as detected, so a limit that was far too short scored 100%.
   is still a `timeout`, and one with slow tests is an `infrastructure-error`.
 * A verdict reached within the limit stands: a mutant whose test fails in time is `killed`.
 * A timeout of Vitest's own (`testTimeout`, `hookTimeout`) is not about the limit and stays a
-  `timeout`.
+  `timeout`. An adapter of your own has to report it with `timeoutKind` `test-timeout`; without
+  that, it counts as running out of the limit.
 * The hit limit, the evaluation limit and the CPU budget are off under `--timeout-ms`, so an
   endless loop in a mutant with slow tests is not told apart from slow tests: it is an
   `infrastructure-error` too.
+* The baseline time of a file includes its import and setup. A rolling lane forked from a
+  collected template has done those before its clock starts, so it can need less than the
+  comparison assumes. An endless loop is then an `infrastructure-error` where the limit was
+  in fact enough: the rule rather leaves a mutant unscored than claims a detection.
 * Without measured file times the comparison uses the same estimate as a derived deadline (see
   above). That estimate can be higher than the real time. A run then ends incomplete rather
   than claim a detection.

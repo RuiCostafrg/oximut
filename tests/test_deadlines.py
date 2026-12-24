@@ -38,8 +38,10 @@ class ScaledDeadlines(unittest.TestCase):
         self.assertGreaterEqual(len(report['mutants']), 2)
         self.assertEqual({m['outcome'] for m in report['mutants']}, {'infrastructure-error'}, report['mutants'])
         self.assertEqual({m['deadlineMs'] for m in report['mutants']}, {6000})
+        needed = math.ceil(report['baseline']['fileTimings'][0]['durationMs'])
+        self.assertGreaterEqual(needed, 8000 - 10)
         for mutant in report['mutants']:
-            self.assertRegex(mutant['errors'][0], r'^--timeout-ms 6000 is too short: .* about 8\d{3} ms ')
+            self.assertRegex(mutant['errors'][0], rf'^--timeout-ms 6000 is too short: .* about {needed} ms,')
         self.assertFalse(report['summary']['complete'])
         self.assertEqual(report['summary']['detected'], 0)
         self.assertIsNone(report['summary']['score'])

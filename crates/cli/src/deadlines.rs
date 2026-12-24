@@ -226,7 +226,7 @@ impl ShortLimit {
         response.errors.insert(
             0,
             format!(
-                "--timeout-ms {} is too short: the tests this mutant runs took about {:.0} ms in the baseline, so running out of time does not show that they detect it. Use a longer limit, or leave --timeout-ms out",
+                "--timeout-ms {} is too short: going by the baseline, the tests this mutant runs need about {:.0} ms, so running out of time does not show that they detect it. Use a longer limit, or leave --timeout-ms out",
                 self.limit_ms,
                 self.tests_ms.ceil()
             ),
@@ -593,7 +593,7 @@ mod tests {
                 .map(|limit| (limit.limit_ms, limit.tests_ms))
         };
         assert_eq!(short(fixed(199), Some(&selection)), Some((199, 200.0)));
-        // Exactly the baseline time, without the factor or the constant, is enough.
+        // Compared with the baseline time alone, without the factor or the constant.
         assert_eq!(short(fixed(200), Some(&selection)), None);
         // The same limit can be short for a mutant that runs more tests.
         assert_eq!(short(fixed(200), None), Some((200, 40_200.0)));
