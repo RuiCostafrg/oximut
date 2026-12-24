@@ -13,15 +13,16 @@ score, and the run is incomplete:
 
 - **`--timeout-ms` is shorter than the tests take.** The unchanged code would
   run out of time too. A project whose only test takes 8 seconds scored 100%
-  under a 6 second limit. The error now says that the limit is too short and
+  with `--timeout-ms 6000 --baseline-timeout-ms 120000`. The error now says that the limit is too short and
   about how much time the tests need. Use a longer limit, or leave
   `--timeout-ms` out: by default, Oximut works out each mutant's limit from the
   time its tests take. A mutant whose test fails within the limit is still
   `killed`.
   See [#187](https://github.com/RuiCostafrg/oximut/pull/187) and
   [the rule in detail](https://github.com/RuiCostafrg/oximut/blob/v2.3.1/docs/deadlines.md#a-limit-shorter-than-the-tests).
-- **The time ran out before the tests started**, for example because the test
-  runner was slow to start on a busy machine.
+- **The time ran out before the test run could begin**, because Oximut was still
+  reading the project's files or the test runner was still starting. Once the
+  test run has been requested, running out of time counts as before.
   See [#186](https://github.com/RuiCostafrg/oximut/pull/186).
 
 Two more fixes can change results:
