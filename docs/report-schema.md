@@ -244,10 +244,18 @@ Normal reports and `--list` are separate interfaces. Consumers must check the
 integer `schemaVersion` before interpreting either. For normal reports, adding
 optional fields is compatible within version 1; consumers should ignore unknown
 fields. Removing or renaming fields, changing their types or meanings, changing
-required fields, or changing outcome/score/exit semantics requires a new schema
-version and migration notes. Diagnostic text and timing values are observations,
-not stable identifiers. Consumers should tolerate new diagnostic reasons and
-profiling phase names; the checked-in schema is updated when these are added.
+required fields, or changing what an outcome means, how the score is calculated, or
+what an exit code means requires a new schema version and migration notes.
+A release can still give a mutant a different outcome within version 1, for example
+through a bug fix or a new limit; its release notes say so.
+
+There is one exception. The release candidates (up to `1.0.0-rc.3`) also wrote
+version 1, but they left timeouts out of the score, and a run with a timeout was
+incomplete and exited 2. Since 1.0.0 a timeout counts as detected. Reports from the
+release candidates have no `summary.detected`; do not compare their scores with later ones.
+
+Diagnostic text and timing values are observations, not stable identifiers.
+Consumers should tolerate new diagnostic reasons and profiling phase names; the checked-in schema is updated when these are added.
 
 `--list` version 1 emits an object containing `schemaVersion`, `mutants`, and
 `diagnostics`, without running a baseline or mutation jobs. Each mutant contains

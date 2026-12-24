@@ -1,35 +1,24 @@
-# Manual source candidate provenance gate
+# Source and release provenance
 
-This gate produces candidate artifacts only. It never creates tags, GitHub
-releases/drafts, npm/crates publications, or stable promotions. The workflow must
-first be reviewed and merged to the repository's trusted default branch. Protect
-that branch and its workflow/scripts through the repository's normal review
-policy. This gate does not configure repository protection rules.
+The [Stable release workflow](../.github/workflows/release.yml) builds, validates and
+signs everything in a release. It replaced a separate manual workflow
+(`source-candidate.yml`) that only accepted `1.0.0-rc.3` and never published anything.
+[Stable release](stable-release.md) lists the release steps; this page explains what the
+signatures cover and how to check them.
 
-Dispatch **Source candidate provenance (not release approval)** on the default
-branch with `revision` set to the full lowercase 40-character candidate commit
-SHA. The default-branch condition selects the intended run; it is not a trust
-boundary because a dispatch can use a modified workflow from another ref.
-Consumers must pin `--source-ref refs/heads/main` and the independently reviewed
-`--signer-digest`. Repository branch rulesets or push restrictions must limit who
-can create or update refs; this gate does not configure or verify those rules.
-The job checks out `github.workflow_sha`, requires it to equal the dispatch SHA,
-and requires the candidate to be an ancestor of that workflow commit. Archive
-construction reads candidate Git objects as data. Candidate installation and
-execution occur only inside the validation sandbox described below. This permits an older reviewed candidate with a newer trusted builder;
-both revisions and both script digests are recorded. Only `1.0.0-rc.3` is accepted,
-and the builder checks all committed package versions against it.
+A pull request or manual run of the workflow stops after validation. Only a pushed
+`vX.Y.Z` tag signs and publishes.
 
-The trusted builder creates the archive. The metadata script independently
-rebuilds it in the same environment and compares the compressed archive SHA-256
-before producing external sidecars:
+## What is built
 
-- `oximut-1.0.0-rc.3-source.tar.gz` and its `.sha256` file;
-- `.tar.gz.spdx.json`: SPDX 2.3 package inventory from the full root npm/Cargo
-  locks, with no registry requests or license guesses;
-- `.tar.gz.evidence.json`: candidate/workflow commits, script/archive/inventory/
-  lockfile digests, source-format result, and explicit pending R3/release status;
-- `provenance.sigstore.json`: verification bundle for source and metadata subjects.
+The `source` job builds the source archive once, from the Git objects of the tagged
+commit. `scripts/source-release-metadata.py` builds it again in the same environment,
+compares the SHA-256 of the two, and writes these files beside the archive:
+
+- `oximut-VERSION-source.tar.gz.spdx.json`: SPDX 2.3 package inventory from the full root
+  npm and Cargo locks, with no registry requests or license guesses;
+- `oximut-VERSION-source.tar.gz.evidence.json`: commits, digests of the scripts, archive,
+  inventory and lockfiles, and the source-format result.
 
 The SPDX inventory retains every npm lock location, including nested duplicate
 versions, development, optional, and platform entries, plus every workspace Cargo
@@ -39,81 +28,62 @@ fields remain `NOASSERTION`; missing data stays missing. It does not assert a
 resolved dependency-edge graph, installed-platform completeness, dependency
 license clearance, or vendored third-party notices. See [NOTICE.md](../NOTICE.md).
 
-`actions/attest-build-provenance` attests the archive, the two source metadata JSON
-sidecars, and the successful R3 evidence JSON. No compiled binaries are built or attested. The job grants only
-`contents: read`, `id-token: write`, and `attestations: write`; storage-record
-creation is disabled, so artifact-metadata permission is unnecessary. The
-attestation service may require Enterprise Cloud for private repositories. The
-Actions artifact has a unique run/attempt name, no overwrite, 30-day retention,
-and an immutable artifact ID/ZIP digest recorded in the run summary. The inner
-archive SHA-256 is a separate identity from the upload ZIP digest. Retention
-expiry/deletion still removes an artifact; preserve reviewed evidence before it
-expires. Attestations and Actions uploads do not create a GitHub Release.
+## Validation before signing
+
+Each platform job downloads that same archive by its immutable artifact ID; a digest
+mismatch is an error. The job runs `scripts/validate-source.py`, which compiles and
+installs once, removes the extracted source, checks fresh and persistent execution and
+cache behavior, and repeats the checks after moving the installation.
+`scripts/check-source-evidence.py` then verifies the archive SHA-256, commit, version,
+single build, source removal, binary digest, and both successful phases. These jobs have
+read-only repository permission and no signing credentials.
+
+The result is `oximut-VERSION-PLATFORM-r3-validation.evidence.json`. The earlier
+`.evidence.json` file says `NOT_RUN` for this validation, because it is written before it.
+
+The `publish` job checks the bytes against `SHA256SUMS` and signs every release file with
+`actions/attest-build-provenance`, including the compiled prefixes and npm packages. It
+runs no candidate code. The signed bundle is attached as `provenance.sigstore.json`.
+
+## Verify a release
+
+Set `REVIEWED_COMMIT` to the full SHA of the release commit, from a source other than the
+download. Pinning the tag and the commit matters: the workflow path alone does not
+distinguish an unreviewed version of the workflow run from another ref.
+
+```sh
+: "${REVIEWED_COMMIT:?Set the full reviewed release commit SHA}"
+version=2.3.1
+gh release download "v$version" --repo RuiCostafrg/oximut --dir oximut-release
+cd oximut-release
+sha256sum --strict --check SHA256SUMS
+gh attestation verify SHA256SUMS --repo RuiCostafrg/oximut \
+  --signer-workflow RuiCostafrg/oximut/.github/workflows/release.yml \
+  --source-ref "refs/tags/v$version" --signer-digest "$REVIEWED_COMMIT"
+```
+
+Every command must succeed. `SHA256SUMS` lists all other release files except the
+provenance bundle, so verifying it covers them too. Each file is also signed on its own.
 
 ## Local format check
 
-Use a clean checkout of the trusted workflow commit and an external output path:
+Use a clean checkout and an output path outside it. This signs nothing.
 
 ```sh
-origin=$(git rev-parse HEAD)
-candidate=$origin # or an explicit reviewed ancestor SHA
-python3 scripts/build-source.py --revision "$candidate" --version 1.0.0-rc.3 \
+revision=$(git rev-parse HEAD)
+version=$(node -p 'require("./package.json").version')
+python3 scripts/build-source.py --revision "$revision" --version "$version" \
   --output-dir /tmp/oximut-source-provenance
-python3 scripts/source-release-metadata.py --revision "$candidate" \
-  --workflow-commit "$origin" \
-  --archive /tmp/oximut-source-provenance/oximut-1.0.0-rc.3-source.tar.gz
+python3 scripts/source-release-metadata.py --revision "$revision" \
+  --workflow-commit "$revision" --version "$version" \
+  --archive "/tmp/oximut-source-provenance/oximut-$version-source.tar.gz"
 python3 -m unittest discover -s tests -p 'test_source_release_metadata.py' -v
 ```
 
-No local signature is generated. Consumers should verify the inner checksum and
-GitHub attestation against the expected repository and signer workflow identity,
-then compare the attested evidence's candidate SHA and workflow SHA with the
-reviewed commits. The signed workflow identity is the trusted builder origin;
-when candidate and workflow commits differ, the evidence sidecar binds the
-candidate. Pin both the source ref and signer digest: the workflow path alone
-does not distinguish an unreviewed workflow dispatched from another branch.
-Set `REVIEWED_WORKFLOW_SHA` to the full reviewed workflow commit, obtained
-independently of the downloaded candidate. For example, with the GitHub CLI:
+## Candidate execution boundary
 
-```sh
-: "${REVIEWED_WORKFLOW_SHA:?Set the full reviewed workflow commit SHA}"
-gh attestation verify oximut-1.0.0-rc.3-source.tar.gz \
-  --repo RuiCostafrg/oximut --signer-workflow RuiCostafrg/oximut/.github/workflows/source-candidate.yml \
-  --source-ref refs/heads/main --signer-digest "$REVIEWED_WORKFLOW_SHA"
-gh attestation verify oximut-1.0.0-rc.3-source.tar.gz.evidence.json \
-  --repo RuiCostafrg/oximut --signer-workflow RuiCostafrg/oximut/.github/workflows/source-candidate.yml \
-  --source-ref refs/heads/main --signer-digest "$REVIEWED_WORKFLOW_SHA"
-gh attestation verify r3-validation.evidence.json \
-  --repo RuiCostafrg/oximut --signer-workflow RuiCostafrg/oximut/.github/workflows/source-candidate.yml \
-  --source-ref refs/heads/main --signer-digest "$REVIEWED_WORKFLOW_SHA"
-gh attestation verify oximut-1.0.0-rc.3-source.tar.gz.spdx.json \
-  --repo RuiCostafrg/oximut --signer-workflow RuiCostafrg/oximut/.github/workflows/source-candidate.yml \
-  --source-ref refs/heads/main --signer-digest "$REVIEWED_WORKFLOW_SHA"
-```
-
-Require every verification command above to succeed before relying on the archive,
-R3 installation/relocation evidence, or dependency inventory.
-
-## Exact artifact validation before attestation
-
-The workflow uploads the source once, then a separate job downloads it by immutable
-artifact ID with digest mismatch treated as an error. That job runs the trusted
-`scripts/validate-source.py` against the same archive and expected candidate tree.
-It compiles/installs once, removes extracted source, validates fresh/persistent
-execution and cache behavior, and repeats after relocation. This job has read-only
-repository permission and no signing credentials.
-
-A final signing job downloads the original source artifact and successful R3
-evidence by their immutable IDs. `scripts/check-source-evidence.py` verifies the
-archive SHA-256, candidate commit, version, one-build record, source removal,
-binary digest, and both successful lifecycle phases before attestation. No
-candidate build code executes in that job. The earlier source-format sidecar's
-`NOT_RUN` value remains an accurate point-in-time record; the separately attested
-`r3-validation.evidence.json` supplies subsequent evidence for those exact bytes.
-A failed validation blocks signing. No release publication path exists here;
-success still requires explicit release review before any attachment/promotion.
-
-### Candidate execution boundary
+This section describes the Linux jobs. macOS has no equivalent sandbox: that job runs
+directly on the disposable runner and records `isolation: unsandboxed-darwin-v1`.
 
 On native Ubuntu 24.04, `candidate-sandbox.py` requires bubblewrap user, mount,
 PID, IPC, network and UTS namespaces. CI provisions Ubuntu's archive bubblewrap (0.9.0 on Noble) using
