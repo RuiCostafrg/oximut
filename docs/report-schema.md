@@ -209,6 +209,9 @@ score is `100 * detected / denominator`, or JSON `null` when the denominator is
 zero; this is the StrykerJS mutation score. Invalid, infrastructure-error,
 resource-exhausted, or skipped results make the summary incomplete and are
 excluded from the denominator. A timeout does not make the summary incomplete.
+A mutant that runs out of a `--timeout-ms` shorter than its tests took in the
+baseline is an `infrastructure-error`, not a `timeout`
+([deadlines.md](deadlines.md#a-limit-shorter-than-the-tests)).
 
 A timeout depends on the machine's speed and load, so outcome caching never
 replays one: a run with any `timeout` is complete and scored but is not persisted

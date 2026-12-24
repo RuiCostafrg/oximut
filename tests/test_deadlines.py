@@ -1,9 +1,9 @@
-"""A mutant whose tests take longer than a short fixed deadline still gets a verdict.
+"""Deadlines follow the time a mutant's tests take, and a fixed one that is too short says so.
 
 The `deadlines` fixture's one test sleeps 8 s. With an explicit 6 s deadline, long
-enough to start a cold controller, every mutant that runs it times out; with the derived
-deadline (the baseline time of the selected file times 1.5, plus a constant) the same
-mutants are killed. This is what a fixed 30 s deadline got wrong for suites of a minute
+enough to start a cold controller, no mutant that runs it gets a verdict: the unchanged
+code would run out of time too. With the derived deadline (the baseline time of the
+selected file times 1.5, plus a constant) the same mutants are killed. This is what a fixed 30 s deadline got wrong for suites of a minute
 and mutants that load the whole suite. Build `cargo build -p oximut-cli --locked` first.
 """
 import json
@@ -19,28 +19,48 @@ ROOT = REPO / 'fixtures/deadlines'
 
 
 class ScaledDeadlines(unittest.TestCase):
-    def run_cli(self, *flags):
+    def run_cli(self, *flags, config='vitest.config.ts', sources=('src/subject.ts',),
+                mutators='arithmetic,boolean-literal,comparison-boundary'):
         with tempfile.TemporaryDirectory(prefix='oximut-deadlines-') as directory:
             report = pathlib.Path(directory) / 'report.json'
             result = subprocess.run(
-                [str(BINARY), '--root', str(ROOT), '--config', str(ROOT / 'vitest.config.ts'),
-                 '--source', 'src/subject.ts', '--no-cache', '--workers', '1',
-                 '--report', str(report), '--mutators', 'arithmetic,boolean-literal,comparison-boundary', *flags],
+                [str(BINARY), '--root', str(ROOT), '--config', str(ROOT / config),
+                 *(part for source in sources for part in ('--source', source)),
+                 '--no-cache', '--workers', '1',
+                 '--report', str(report), '--mutators', mutators, *flags],
                 cwd=REPO, text=True, capture_output=True, timeout=240)
             self.assertTrue(report.exists(), result.stdout + result.stderr)
             return json.loads(report.read_text()), result
 
-    def test_an_explicit_short_deadline_times_the_slow_mutants_out(self):
+    def test_running_out_of_a_limit_shorter_than_the_tests_is_not_a_detection(self):
         report, result = self.run_cli('--timeout-ms', '6000', '--baseline-timeout-ms', '120000')
         self.assertEqual(report['baseline']['outcome'], 'passed', result.stdout + result.stderr)
         self.assertGreaterEqual(len(report['mutants']), 2)
-        self.assertEqual({m['outcome'] for m in report['mutants']}, {'timeout'}, report['mutants'])
+        self.assertEqual({m['outcome'] for m in report['mutants']}, {'infrastructure-error'}, report['mutants'])
         self.assertEqual({m['deadlineMs'] for m in report['mutants']}, {6000})
-        # A timeout is a detection (StrykerJS semantics): the run is complete and exits 0.
+        for mutant in report['mutants']:
+            self.assertRegex(mutant['errors'][0], r'^--timeout-ms 6000 is too short: .* about 8\d{3} ms ')
+        self.assertFalse(report['summary']['complete'])
+        self.assertEqual(report['summary']['detected'], 0)
+        self.assertIsNone(report['summary']['score'])
+        self.assertEqual(result.returncode, 2)
+
+    def test_a_fixed_limit_keeps_the_verdicts_reached_under_it(self):
+        # Both under 6 s: a kill by the first test of a file that takes 8 s, and an endless
+        # loop whose tests take milliseconds.
+        report, result = self.run_cli(
+            '--timeout-ms', '6000', '--baseline-timeout-ms', '120000', config='short-limit.config.ts',
+            sources=('src/quick.ts', 'src/loop.ts'), mutators='arithmetic,comparison-boundary')
+        self.assertEqual(report['baseline']['outcome'], 'passed', result.stdout + result.stderr)
+        timings = {pathlib.Path(t['file']).name: t['durationMs']
+                   for t in report['baseline']['fileTimings']}
+        self.assertGreater(timings['quick.test.ts'], 6000)
+        self.assertLess(timings['loop.test.ts'], 6000)
+        outcomes = {(pathlib.Path(m['file']).name, m['outcome']) for m in report['mutants']}
+        self.assertEqual(outcomes, {('quick.ts', 'killed'), ('loop.ts', 'timeout')}, report['mutants'])
         self.assertTrue(report['summary']['complete'])
-        self.assertEqual(report['summary']['detected'], len(report['mutants']))
         self.assertEqual(report['summary']['score'], 100.0)
-        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_the_derived_deadline_follows_the_time_the_mutants_tests_take(self):
         # A small constant keeps the check quick; 1.5 times the file's 8 s is the rest.

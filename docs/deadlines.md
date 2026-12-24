@@ -187,6 +187,36 @@ disables it rather than breaks the run.
 mutants, with no derivation. Use it to reproduce a fixed policy or to make timeouts fast in
 tests. `--baseline-timeout-ms` can still give the baseline its own.
 
+### A limit shorter than the tests
+
+When N is shorter than the baseline time of the tests a mutant runs, the unchanged code would
+run out of time too, so running out shows nothing about the mutant. Such a mutant is an
+`infrastructure-error`, not a `timeout`: it is not scored, the run is incomplete and exits
+with 2, and the first error says that the limit is too short and about how much time the tests
+took. The baseline time is the one a derived deadline is built on (the sum over the selected
+files, per-test selection included), without the factor and the constant. Up to 2.3.0 these
+mutants counted as detected, so a limit that was far too short scored 100%.
+
+* The rule looks at each mutant's own tests. In one run, a mutant with quick tests that loops
+  is still a `timeout`, and one with slow tests is an `infrastructure-error`.
+* A verdict reached within the limit stands: a mutant whose test fails in time is `killed`.
+* A timeout of Vitest's own (`testTimeout`, `hookTimeout`) is not about the limit and stays a
+  `timeout`.
+* The hit limit, the evaluation limit and the CPU budget are off under `--timeout-ms`, so an
+  endless loop in a mutant with slow tests is not told apart from slow tests: it is an
+  `infrastructure-error` too.
+* Without measured file times the comparison uses the same estimate as a derived deadline (see
+  above). That estimate can be higher than the real time. A run then ends incomplete rather
+  than claim a detection.
+* The zygote watchdog still reruns such a mutant once. The rerun's verdict counts if it
+  finishes in time; if it runs out of time as well, the rule applies to it.
+* The outcome cache needs no migration: it never stored a run with a `timeout`, and it does not
+  store an incomplete one.
+
+A limit only a little longer than the tests can still be too short in practice, because it also
+covers what the baseline time leaves out, such as starting a worker. Leave a margin, or leave
+`--timeout-ms` out.
+
 ## Lanes, rolling lanes and the zygote watchdog
 
 * The deadline is part of each mutant's request, so every path that runs the job uses it:
@@ -209,7 +239,8 @@ Each executed mutant records the deadline it ran under in `deadlineMs`
 selected files' baseline time means the mutant really did not finish; one close to the
 constant means the files were fast and the mutant looped.
 
-A `timeout` is a detection, as in StrykerJS: it counts in the score's numerator
+A `timeout` is a detection, as in StrykerJS (but see
+[a limit shorter than the tests](#a-limit-shorter-than-the-tests)): it counts in the score's numerator
 and denominator (`summary.detected = killed + timeout`), does not make the run
 incomplete, and exits like a kill. It stays its own outcome so you can see it, and
 outcome caching never reuses it because it depends on the machine's speed.

@@ -15,7 +15,7 @@ use oximut_core::{
 };
 use std::sync::Arc;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env, fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -1861,6 +1861,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     let planning_started = Instant::now();
     // (eligible for a collected template, load time, other ordinary-path reasons)
     let mut precollect_counts = (0usize, 0usize, 0usize);
+    let mut short_limits = HashMap::new();
     if !options.baseline_only {
         for (index, mutant) in mutants.into_iter().enumerate() {
             let selection = selection_for(&baseline, &mutant, options.granularity);
@@ -1931,6 +1932,12 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                         )
                     });
                 deadline_ms = Some(request.deadline_ms);
+                if let Some(limit) = options
+                    .deadlines
+                    .short_limit(&suite_timings, selection.as_ref())
+                {
+                    short_limits.insert(results.len(), limit);
+                }
                 // A mutant evaluated at load or collection would never see its mutation
                 // in a worker that already did both, so it keeps the ordinary zygote
                 // path, as does anything that is not a selection of test files.
@@ -2032,7 +2039,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     }
     // Planning is over and its working set freed, before anything is measured beside it.
     memory::release_freed();
-    scheduler.run_jobs(jobs, &mut results);
+    scheduler.run_jobs(jobs, &mut results, short_limits);
     phase_wall_ms.insert(
         "mutationExecution",
         fresh_work_started.elapsed().as_secs_f64() * 1000.0,
