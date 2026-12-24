@@ -186,7 +186,11 @@ def check_selection(mode, report):
 
 
 def template_candidates(report):
-    """How many mutants may fork from a template, going by their selection alone."""
+    """How many mutants may fork from a template, going by their selection alone.
+
+    An upper bound: the report does not say which mutants run at module load or have test
+    files that rule a template out, and neither kind uses one.
+    """
     return sum(1 for m in report.get('mutants', [])
                if (m.get('selection') or {}).get('mode') == 'files'
                and OUTSIDE_TEST_FILES not in m['selection'].get('reasons', []))
@@ -196,16 +200,17 @@ def check_templates(mode, report, counters, no_templates=False):
     """Problems with how many forks came from a template.
 
     `no_templates` is the corpus's `noTemplates`: the project's test files use an API that
-    rules a template out, so the count must stay zero. Otherwise most of the mutants that
-    may use a template must have done so; a few can fall back to the ordinary zygote path.
+    rules a template out, so none may even be built. Otherwise there must be forks from a
+    template for at least half of the candidates (see template_candidates). That is a floor
+    showing the path is in use, not proof of which attempt gave each outcome.
     """
-    templated = counters['templated']
+    built, templated = counters['templates'], counters['templated']
+    used = f'{built} template(s) built and {templated} fork(s) taken from one'
     if mode not in TEMPLATE_MODES:
-        return [f'{mode}: {templated} fork(s) came from a template although templates are off'] \
-            if templated else []
+        return [f'{mode}: {used} although templates are off'] if built or templated else []
     if no_templates:
-        return [f'{mode}: {templated} fork(s) came from a template although corpus.json says none can; '
-                'update corpus.json'] if templated else []
+        return [f'{mode}: {used} although corpus.json says none can be; update corpus.json'] \
+            if built or templated else []
     candidates = template_candidates(report)
     if templated == 0 or templated * 2 < candidates:
         return [f'{mode}: only {templated} fork(s) came from a template, '

@@ -27,13 +27,15 @@ reference outcome, mode outcome), and the digests of every mode in the job summa
 mode also fails when it did not run as named, or when the run is not complete:
 
 - its diagnostics must report every flag it asked for, and the zygote modes must fork;
-- `defaults` must narrow at least one mutant to its test files, and most of the mutants
-  that may fork from a collected template (`selection.mode` is `files`, without the reason
-  `outside-test-execution-files`) must have done so, by the zygote's own counters;
+- `defaults` must narrow at least one mutant to its test files, and the zygote must count
+  forks from collected templates for at least half of the mutants whose selection allows
+  one (`selection.mode` is `files`, without the reason `outside-test-execution-files`).
+  This is a floor that shows the path is in use: the report does not say which of those
+  mutants could not use a template for another reason, or which attempt gave an outcome;
 - the other modes must neither select tests nor use a template.
 
 A project whose test files rule templates out has `noTemplates` in `corpus.json`, with the
-reason; its template count must then stay zero.
+reason; it must then build no template at all.
 
 A `survived` mutant that test selection reports as `no-coverage` counts as a
 difference; it is not normalised away.

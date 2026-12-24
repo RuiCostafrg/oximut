@@ -204,9 +204,10 @@ class RunGateTests(unittest.TestCase):
         partial = ['zygote=on; zygote-precollect=on; rolling-lanes=off']
         self.assertTrue(parity.check_engagement(mode, report([selected()], partial), counters))
 
-    def engagement(self, mode, mutants, templated=0, no_templates=False):
+    def engagement(self, mode, mutants, templated=0, no_templates=False, built=None):
         diagnostics = {'defaults': ['zygote=on; zygote-precollect=on; rolling-lanes=on'], 'zygote': ['zygote=on']}
-        counters = dict(COUNTERS, templates=min(templated, 1), templated=templated)
+        counters = dict(COUNTERS, templates=min(templated, 1) if built is None else built,
+                        templated=templated)
         return parity.check_engagement(mode, report(mutants, diagnostics[mode]), counters, no_templates)
 
     def test_default_mode_must_narrow_some_mutant_to_its_test_files(self):
@@ -233,9 +234,12 @@ class RunGateTests(unittest.TestCase):
     def test_a_project_declared_without_templates_must_use_none(self):
         self.assertEqual(self.engagement('defaults', [selected()], 0, no_templates=True), [])
         self.assertTrue(self.engagement('defaults', [selected()], 1, no_templates=True))
+        # A template that was built and then thrown away counts too.
+        self.assertTrue(self.engagement('defaults', [selected()], 0, no_templates=True, built=1))
 
     def test_other_modes_must_not_use_a_template(self):
         self.assertTrue(self.engagement('zygote', [{}], 1))
+        self.assertTrue(self.engagement('zygote', [{}], 0, built=1))
 
     def test_template_counters_are_read_from_every_worker_file(self):
         with tempfile.TemporaryDirectory() as directory:
