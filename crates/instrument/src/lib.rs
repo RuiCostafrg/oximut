@@ -1142,15 +1142,28 @@ impl Collector<'_> {
             );
             return;
         }
-        let flags = match it.arguments.get(1) {
-            Some(Argument::StringLiteral(flags)) => flags.value.as_str(),
-            _ => "",
+        let (flags, known) = match it.arguments.get(1) {
+            Some(Argument::StringLiteral(flags)) => (flags.value.as_str(), true),
+            None => ("", true),
+            Some(_) => ("", false),
         };
         let Some(mutations) = regex_mutations(&pattern.value, flags) else {
             return;
         };
+        // Judged only against a pattern that is valid itself: with flags this cannot read,
+        // or a pattern the check refuses, nothing is known about the mutant.
+        let checked = known && is_regex_literal(&pattern.value, flags);
         for mutation in mutations {
             let mutated = mutated_pattern(&pattern.value, &mutation);
+            // It would throw wherever it is evaluated and count as killed, such as `\V`
+            // under `u`. An empty pattern is a valid string, unlike an empty literal.
+            if checked && !mutated.is_empty() && !is_regex_literal(&mutated, flags) {
+                self.diagnostics.push(format!(
+                    "excluded new RegExp({}) with flags \"{flags}\": it is not valid syntax",
+                    js_string_literal(&mutated)
+                ));
+                continue;
+            }
             self.replace(
                 REGEX,
                 pattern.span,
@@ -3967,6 +3980,32 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
         for source in ["f(/^|/);", "f(/|^/);", "f(/$|/);", "f(/|$/);"] {
             assert_eq!(replacements(source), ["/(?:)/"], "{source}");
         }
+    }
+
+    #[test]
+    fn a_regexp_constructor_mutant_never_throws_for_its_syntax() {
+        let replacements = |source: &str| -> Vec<String> {
+            let mut found: Vec<_> = rewrites(source, REGEX).into_iter().map(|r| r.1).collect();
+            found.sort();
+            found
+        };
+        let source = r#"new RegExp("^\\v\\n", "u");"#;
+        assert_eq!(replacements(source), [r#""\\v\\n""#]);
+        let excluded = only(source, REGEX).diagnostics;
+        assert!(
+            excluded
+                .iter()
+                .any(|d| d.contains(r#"new RegExp("^\\V\\n") with flags "u""#)),
+            "{excluded:?}"
+        );
+        assert!(replacements(r#"new RegExp("\\p{RGI_Emoji}", "v");"#).is_empty());
+        // Valid without the flag, and not judged when the flags are unknown.
+        assert_eq!(replacements(r#"new RegExp("\\v");"#), [r#""\\V""#]);
+        assert_eq!(replacements(r#"new RegExp("\\v", flags);"#), [r#""\\V""#]);
+        // A string may hold what a literal cannot, and may become empty.
+        assert_eq!(replacements(r#"new RegExp("/+");"#), [r#""/""#]);
+        assert_eq!(replacements(r#"new RegExp("\n+");"#), [r#""\n""#]);
+        assert_eq!(replacements(r#"new RegExp("^|");"#), [r#""""#]);
     }
 
     #[test]
