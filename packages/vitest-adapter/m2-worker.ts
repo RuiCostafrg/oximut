@@ -11,6 +11,7 @@ import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
 import {
   type Request,
   type Result,
+  restoreCoverageMaps,
   restoreLaneResidents,
   SHARED_LANE_RESIDENT,
   selectionMatches,
@@ -270,6 +271,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   const job = (args as unknown as { request: Request }).request;
   if (name === SHARED_LANE_RESIDENT) restoreLaneResidents(job);
   validateRequest(job);
+  const coverageMaps = restoreCoverageMaps(job);
   if ((job.pool === 'threads' ? 'threads' : 'forks') !== pool)
     throw new Error('Pool cannot change after initialization');
   if (job.lanes) {
@@ -288,8 +290,7 @@ async function command(name: string, args: Request): Promise<unknown> {
     }
   }
   const next = job.mutation;
-  const probesChanged = JSON.stringify(probes) !== JSON.stringify(job.collectCoverage);
-  if (probesChanged || job.collectCoverage) {
+  if (probes || job.collectCoverage) {
     // Probe changes affect every source file and attribution dependency.
     // Repeated probes also need fresh transforms for this job's observed set.
     for (const project of vitest.projects) project.vite.moduleGraph.invalidateAll();
@@ -454,6 +455,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   // Acknowledge the resident modules this job served; the CLI rejects
   // executed results from adapters that ignore them.
   if (job.resident) result.resident = job.resident.length;
+  if (coverageMaps !== undefined) result.coverageMaps = coverageMaps;
   result.coverage = selectionSupport.finish(vitest, job, modules, result);
   attachBaselineEvidence(job, modules, result);
   selectionSupport.close();

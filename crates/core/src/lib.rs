@@ -109,10 +109,15 @@ pub struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collect_coverage: Option<Vec<Mutation>>,
     /// Baselines that collect coverage only: an absolute directory the CLI created
-    /// for this run (private, empty), where an adapter may write a coverage payload
+    /// for this run (private), where an adapter may write a coverage payload
     /// too large for a response and name it in `Response::coverage_file`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_dir: Option<String>,
+    /// The name of a file in `coverage_dir` holding the source maps of
+    /// `collect_coverage`, whose own maps are then empty: an array of `{file, map}`
+    /// in the same order. Set only when the maps do not fit in the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_maps: Option<String>,
     /// Shared switched modules served for every listed file throughout a job.
     /// The instrumented baseline validates exactly these with no active mutant;
     /// mutant jobs keep serving them so executed code equals validated code.
@@ -524,6 +529,11 @@ pub struct Response {
     /// Only a plain file name; the CLI reads and validates the file itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_file: Option<String>,
+    /// How many source maps the adapter took from the request's `coverage_maps`
+    /// file. Optional: without it the CLI assumes that the run had no maps, which
+    /// can only fail tests that check error positions, never select wrong tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_maps: Option<usize>,
     /// Number of resident modules the adapter registered for this job. An
     /// adapter that ignores `resident` cannot report a validated execution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -627,6 +637,12 @@ impl Response {
                 || !is_plain_file_name(name))
         {
             return Err("invalid or unsolicited coverage file".into());
+        }
+        if let Some(count) = self.coverage_maps
+            && (request.coverage_maps.is_none()
+                || Some(count) != request.collect_coverage.as_ref().map(Vec::len))
+        {
+            return Err("invalid or unsolicited source map acknowledgement".into());
         }
         if let Some(timings) = &self.file_timings
             && (request.kind != "baseline"
@@ -944,6 +960,7 @@ mod tests {
             mutation: None,
             collect_coverage: None,
             coverage_dir: None,
+            coverage_maps: None,
             resident: None,
             selection: None,
             bypass_zygote: None,
@@ -963,6 +980,7 @@ mod tests {
             errors: vec!["crash".into()],
             coverage: None,
             coverage_file: None,
+            coverage_maps: None,
             resident: None,
             file_timings: None,
             timeout_kind: None,
@@ -1003,6 +1021,7 @@ mod tests {
             mutation: None,
             collect_coverage: None,
             coverage_dir: None,
+            coverage_maps: None,
             resident: None,
             selection: None,
             bypass_zygote: None,
@@ -1022,6 +1041,7 @@ mod tests {
             errors: vec![],
             coverage: None,
             coverage_file: None,
+            coverage_maps: None,
             resident: None,
             file_timings: None,
             timeout_kind: None,
@@ -1663,6 +1683,7 @@ mod tests {
             errors: vec![],
             coverage: None,
             coverage_file: None,
+            coverage_maps: None,
             resident: None,
             file_timings: None,
             timeout_kind: None,
@@ -1724,6 +1745,7 @@ mod tests {
             errors: vec![],
             coverage: None,
             coverage_file: None,
+            coverage_maps: None,
             resident: None,
             file_timings: None,
             timeout_kind: None,
@@ -1769,6 +1791,7 @@ mod tests {
             errors: vec![],
             coverage: None,
             coverage_file: None,
+            coverage_maps: None,
             resident: Some(1),
             file_timings: None,
             timeout_kind: None,

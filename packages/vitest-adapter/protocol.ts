@@ -3,6 +3,7 @@ export {
   envelope,
   MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
+  restoreCoverageMaps,
   restoreLaneResidents,
   SHARED_LANE_RESIDENT,
   selectionMatches,
@@ -89,6 +90,12 @@ export interface Request {
    * `Result.coverageFile`. Optional; an adapter that ignores it sends coverage inline.
    */
   coverageDir?: string;
+  /**
+   * The plain name of a file in `coverageDir` holding the source maps of
+   * `collectCoverage`, whose own maps are then empty: `{ file, map }[]` in the same
+   * order. Present only when the maps do not fit in the request.
+   */
+  coverageMaps?: string;
   /** Shared switched modules served for every listed file throughout the job. */
   resident?: NonNullable<Request['mutation']>[];
   selection?: Selection;
@@ -112,6 +119,8 @@ export interface Result {
    * holding the coverage JSON. The CLI reads and validates it like an inline payload.
    */
   coverageFile?: string;
+  /** Count of source maps read from the request's `coverageMaps` file. */
+  coverageMaps?: number;
   /** Baselines only: how long each test file took (import, setup and tests). */
   fileTimings?: { file: string; durationMs: number }[];
   /** Count of resident modules served; required whenever the request had any. */

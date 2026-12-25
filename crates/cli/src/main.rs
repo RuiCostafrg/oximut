@@ -534,6 +534,7 @@ fn infrastructure(request: &Request, error: impl Into<String>) -> Response {
         errors: vec![error.into()],
         coverage: None,
         coverage_file: None,
+        coverage_maps: None,
         resident: None,
         file_timings: None,
         timeout_kind: None,
@@ -669,11 +670,12 @@ fn terminate(child: &mut std::process::Child, owned: &BTreeMap<u32, u64>) {
 /// it and removes it once they are gone, also when it had to kill them.
 const TEMP_DIR: &str = "OXIMUT_TEMP_DIR";
 
+fn temporary_root() -> PathBuf {
+    env::var_os(TEMP_DIR).map_or_else(env::temp_dir, PathBuf::from)
+}
+
 fn temporary_directory() -> std::io::Result<tempfile::TempDir> {
-    match env::var_os(TEMP_DIR) {
-        Some(parent) => tempfile::tempdir_in(parent),
-        None => tempfile::tempdir(),
-    }
+    tempfile::tempdir_in(temporary_root())
 }
 
 fn invoke(options: &Options, request: &Request) -> Response {
@@ -1118,6 +1120,36 @@ const COVERAGE_FILE_LIMIT: u64 = 512 * 1024 * 1024;
 /// A report spells out hit lists as test ids while they stay under this many ids.
 const REPORT_EXPLICIT_TEST_IDS: u64 = 250_000;
 
+/// The largest set of transforms whose source maps go to a file. Node must hold the
+/// file in one string, and the adapter refuses a larger one (`MAX_COVERAGE_MAPS_BYTES`).
+const COVERAGE_MAPS_LIMIT: usize = 256 * 1024 * 1024;
+const COVERAGE_MAPS_FILE: &str = "source-maps.json";
+
+/// Writes the source maps of `probes` to the run's private directory, in their order.
+fn write_coverage_maps(directory: &Path, probes: &[Mutation]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[derive(serde::Serialize)]
+    struct Entry<'a> {
+        file: &'a str,
+        map: &'a serde_json::Value,
+    }
+    let entries: Vec<_> = probes
+        .iter()
+        .map(|probe| Entry {
+            file: &probe.file,
+            map: &probe.map,
+        })
+        .collect();
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(directory.join(COVERAGE_MAPS_FILE))?;
+    let mut writer = std::io::BufWriter::new(file);
+    serde_json::to_writer(&mut writer, &entries)?;
+    writer.flush()
+}
+
 /// Reads the coverage an adapter wrote, by name, into the run's private directory.
 /// The name is a plain file name; the file must be a regular file (never a link)
 /// owned by whoever owns the directory and writable by no one else.
@@ -1450,6 +1482,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         mutation: None,
         collect_coverage: None,
         coverage_dir: None,
+        coverage_maps: None,
         resident: None,
         selection: None,
         bypass_zygote: None,
@@ -1516,26 +1549,32 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         .flat_map(|(index, group)| group.iter().map(move |module| (module.file.clone(), index)))
         .collect();
     let mut coverage_size = encoded_len(&probe_transforms);
-    // The coverage run below carries the probes without their source maps.
-    let mut maps_stripped = false;
-    // The coverage run needs the probes' code, not their source maps, and a high
-    // resolution map is several times the size of its module: a project with
-    // thousands of mutants would otherwise lose test selection for want of a few
-    // megabytes. The modules mutants run are sent separately, with their maps.
-    if collect && coverage_size > budget {
-        for probe in &mut probe_transforms {
-            probe.map = serde_json::json!({
-                "version": 3, "sources": [probe.file], "names": [], "mappings": "",
+    // A high resolution map is several times the size of its module, so the maps alone
+    // can make the probes too large for one request, and a project with thousands of
+    // mutants would lose test selection for want of a few megabytes. The request then
+    // carries this copy, with empty maps, and the real maps travel in a file.
+    let mut without_maps: Option<Vec<Mutation>> = None;
+    if collect && coverage_size > budget && coverage_size <= COVERAGE_MAPS_LIMIT {
+        let stripped: Vec<_> = probe_transforms
+            .iter()
+            .map(|probe| Mutation {
+                map: serde_json::json!({
+                    "version": 3, "sources": [probe.file], "names": [], "mappings": "",
+                })
+                .into(),
+                ..probe.clone()
             })
-            .into();
+            .collect();
+        let size = encoded_len(&stripped);
+        if size <= budget {
+            diagnostics.push(format!(
+                "coverage transforms ({coverage_size} bytes) exceed the {budget}-byte request \
+                 budget; the coverage run carries their source maps in a file and their code \
+                 in the request ({size} bytes)"
+            ));
+            without_maps = Some(stripped);
         }
-        let stripped = encoded_len(&probe_transforms);
-        diagnostics.push(format!(
-            "coverage transforms ({coverage_size} bytes) exceed the {budget}-byte request budget; \
-             the coverage run carries their code without source maps ({stripped} bytes)"
-        ));
-        coverage_size = stripped;
-        maps_stripped = true;
+        coverage_size = size;
     }
     let coverage_fits = coverage_size <= budget;
     // Resident modules identical to a coverage transform are not sent twice.
@@ -1545,14 +1584,16 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         }
         // Mutant requests carry the maps. A lone module over the budget with its maps
         // keeps its own run, which refuses it when no request can transport it.
-        let ignore_maps = maps_stripped && encoded_len(&**group) <= budget;
+        if without_maps.is_some() && encoded_len(&**group) > budget {
+            return Some(group.clone());
+        }
         let left: Vec<_> = group
             .iter()
             .filter(|module| {
                 !probe_transforms.iter().any(|probe| {
                     probe.file == module.file
                         && probe.code == module.code
-                        && (ignore_maps || probe.map == module.map)
+                        && probe.map == module.map
                 })
             })
             .cloned()
@@ -1574,8 +1615,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         let mut covered = vec![];
         if collect && coverage_fits {
             // The coverage transform is the exact shared module mutants execute, so a group
-            // whose modules are all in it was validated by that one inactive run; only the
-            // source maps differ when they were left out of the request.
+            // whose modules are all in it was validated by that one inactive run.
             covered = (0..groups.len())
                 .filter(|&index| residual(&groups[index], true).is_none())
                 .collect();
@@ -1611,20 +1651,31 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         request.kind = "baseline".into();
         request.mutation = None;
         request.resident = group.and_then(|index| residual(&groups[index], coverage));
-        request.collect_coverage = coverage.then(|| probe_transforms.clone());
-        // Where the adapter may put coverage too large for a response. Private to this
-        // run (mode 0700, owned by us) and removed when the run ends.
+        request.collect_coverage =
+            coverage.then(|| without_maps.as_ref().unwrap_or(&probe_transforms).clone());
+        // Where the adapter may put coverage too large for a response, and finds source
+        // maps too large for the request. Private to this run (mode 0700, owned by us)
+        // and removed when the run ends.
         let coverage_directory = coverage
             .then(|| {
                 tempfile::Builder::new()
                     .prefix("oximut-coverage-")
-                    .tempdir()
+                    .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                    .tempdir_in(temporary_root())
             })
             .transpose()
             .map_err(|e| format!("could not create the coverage directory: {e}"))?;
         request.coverage_dir = coverage_directory
             .as_ref()
             .map(|directory| directory.path().to_string_lossy().into_owned());
+        request.coverage_maps = match coverage_directory.as_ref() {
+            Some(directory) if without_maps.is_some() => {
+                write_coverage_maps(directory.path(), &probe_transforms)
+                    .map_err(|e| format!("could not write the coverage run's source maps: {e}"))?;
+                Some(COVERAGE_MAPS_FILE.into())
+            }
+            _ => None,
+        };
         // A request over the adapter's hard limit (only possible for a lone
         // module too large to share a request) cannot be transported; refuse
         // it here, naming its largest module, instead of dispatching it.
@@ -1698,15 +1749,18 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         }
         request.collect_coverage = None;
         request.coverage_dir = None;
+        let maps_ignored =
+            request.coverage_maps.take().is_some() && collected.coverage_maps.is_none();
         request.resident = None;
         if collected.outcome != TestOutcome::Passed {
             diagnostics.push("instrumented baseline failed; mutation execution blocked".into());
-            if coverage && maps_stripped && collected.outcome == TestOutcome::Failed {
+            if maps_ignored && collected.outcome == TestOutcome::Failed {
                 diagnostics.push(
-                    "this run carried no source maps, so error positions (line and column) in \
-                     mutated files were wrong; a test that checks them can fail for that reason \
-                     alone. --no-test-selection keeps the maps but runs the whole suite for \
-                     every mutant; mutating fewer files at a time (--source) can also avoid it"
+                    "the adapter did not read the coverage run's source maps (coverageMaps), so \
+                     error positions (line and column) in mutated files were wrong; a test that \
+                     checks them can fail for that reason alone. --no-test-selection avoids it, \
+                     but runs the whole suite for every mutant; mutating fewer files at a time \
+                     (--source) can also avoid it"
                         .into(),
                 );
             }
@@ -2005,6 +2059,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                     },
                     coverage: None,
                     coverage_file: None,
+                    coverage_maps: None,
                     resident: None,
                     file_timings: None,
                     timeout_kind: None,
@@ -3137,6 +3192,7 @@ mod tests {
             mutation: None,
             collect_coverage: None,
             coverage_dir: None,
+            coverage_maps: None,
             resident: None,
             selection: None,
             bypass_zygote: None,
