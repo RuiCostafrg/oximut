@@ -16,6 +16,7 @@ import {
   selectionMatches,
   validateRequest,
 } from './protocol.ts';
+import { ownTemporaryFiles } from './temp-dir.ts';
 
 const selectionSupport = new SelectionSupport();
 // Vitest's watchdog process would be an undeclared long-lived child of this controller,
@@ -193,6 +194,7 @@ async function command(name: string, args: Request): Promise<unknown> {
         ],
       },
     );
+    ownTemporaryFiles(vitest);
     await vitest.standalone();
     // Fresh test forks reuse compiled Vitest runtime code through Node's
     // compile cache (CLI-provided per-run directory). Forks are stopped by

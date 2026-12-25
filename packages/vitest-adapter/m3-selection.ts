@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestModule, TestSpecification, Vitest } from 'vitest/node';
 import { COUNTS_ABOVE, EVALUATIONS_ABOVE } from './probe-recorder.ts';
 import type { Coverage, Request, Result, Selection } from './protocol.ts';
+import { temporaryRoot } from './temp-dir.ts';
 
 const setup = fileURLToPath(new URL('./m3-setup.ts', import.meta.url));
 
@@ -105,7 +105,7 @@ export class SelectionSupport {
       project.config.setupFiles = project.config.setupFiles.filter((file) => file !== setup);
     }
     if (!request.collectCoverage) return;
-    this.directory = mkdtempSync(join(tmpdir(), 'oximut-m3-'));
+    this.directory = mkdtempSync(join(temporaryRoot(), 'oximut-m3-'));
     process.env.OXIMUT_M3_COVERAGE = this.directory;
     for (const project of vitest.projects) {
       project.config.setupFiles.unshift(setup);
