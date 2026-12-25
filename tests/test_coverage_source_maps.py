@@ -9,8 +9,10 @@ Build first: `cargo build -p oximut-cli --locked`.
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 from test_m1 import BINARY, REPO
@@ -48,6 +50,10 @@ it('accepts the limit', () => expect(check(5, { low: 1, high: 5 })).toBe(5));
 TWICE_TEST = """import { expect, it } from 'vitest';
 import { twice } from './twice';
 it('doubles', () => expect(twice(4)).toBe(8));
+"""
+SLOW_TEST = """import { it } from 'vitest';
+import './twice';
+it('waits', () => new Promise((done) => setTimeout(done, 60000)), 90000);
 """
 OVER = 'request budget; the coverage run carries'
 
@@ -104,6 +110,39 @@ class CoverageSourceMaps(unittest.TestCase):
         self.assertEqual(report['baseline']['outcome'], 'failed')
         self.assertEqual({m['outcome'] for m in report['mutants']}, {'skipped'})
         self.assertNotIn('--no-test-selection', ' '.join(report['diagnostics']))
+
+    def test_an_interrupted_coverage_run_removes_its_source_maps(self):
+        with tempfile.TemporaryDirectory(prefix='oximut-coverage-maps-') as temporary:
+            root = pathlib.Path(temporary).resolve() / 'project'
+            files = pathlib.Path(temporary).resolve() / 'tmp'
+            root.mkdir()
+            files.mkdir()
+            (root / 'node_modules').symlink_to(REPO / 'node_modules')
+            (root / 'check.ts').write_text(CHECK)
+            (root / 'twice.ts').write_text(TWICE)
+            (root / 'slow.test.ts').write_text(SLOW_TEST)
+            (root / 'vitest.config.mjs').write_text(
+                "export default { test: { include: ['*.test.ts'] } };")
+            process = subprocess.Popen([
+                str(BINARY), '--root', str(root), '--source', 'check.ts', '--source', 'twice.ts',
+                '--config', 'vitest.config.mjs', '--no-cache', '--test-selection',
+                '--mutators', 'arithmetic,comparison-boundary', '--report', str(root / 'report.json'),
+                '--workers', '1',
+            ], cwd=REPO, env={**os.environ, 'TMPDIR': str(files), 'OXIMUT_DEBUG_REQUEST_BUDGET': '4000'},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                deadline = time.monotonic() + 60
+                while not (maps := list(files.glob('oximut-coverage-*/source-maps.json'))):
+                    self.assertIsNone(process.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                process.send_signal(signal.SIGINT)
+                self.assertEqual(process.wait(60), 2)
+            finally:
+                process.kill()
+                process.wait()
+            self.assertTrue(maps)
+            self.assertEqual(list(files.glob('oximut-coverage-*')), [])
 
 
 if __name__ == '__main__':

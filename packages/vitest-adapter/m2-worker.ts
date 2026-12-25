@@ -288,8 +288,7 @@ async function command(name: string, args: Request): Promise<unknown> {
     }
   }
   const next = job.mutation;
-  const probesChanged = JSON.stringify(probes) !== JSON.stringify(job.collectCoverage);
-  if (probesChanged || job.collectCoverage) {
+  if (probes || job.collectCoverage) {
     // Probe changes affect every source file and attribution dependency.
     // Repeated probes also need fresh transforms for this job's observed set.
     for (const project of vitest.projects) project.vite.moduleGraph.invalidateAll();
