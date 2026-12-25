@@ -178,6 +178,17 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report['baseline']))
 
+    def test_a_failure_without_source_maps_names_them_and_the_way_around(self):
+        sizes = [encoded(module) for module in self.modules(selection=True).values()]
+        for budget, stripped in ((max(sizes) + 64, True), (None, False)):
+            with self.subTest(stripped=stripped):
+                report, requests = self.run_cli('fail', selection=True, budget=budget)
+                self.assertFalse([r for r in requests if r['kind'] == 'mutant'])
+                self.assertEqual(report['baseline']['outcome'], 'failed')
+                hints = [d for d in report['diagnostics'] if '--no-test-selection' in d]
+                self.assertEqual(len(hints), 1 if stripped else 0, report['diagnostics'])
+                self.assertTrue(all('no source maps' in hint for hint in hints))
+
     def test_a_module_its_source_map_makes_untransportable_is_refused_before_mutants(self):
         source = SOURCES[:1]
         _, requests = self.run_cli(selection=True, sources=source)

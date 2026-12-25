@@ -411,6 +411,8 @@ impl<'a> RegexParser<'a> {
                 }
             }
             '0'..='9' => {}
+            // Control escapes, valid with every flag.
+            'f' | 'n' | 'r' | 't' => {}
             _ => {
                 if self.unicode
                     && !in_class
@@ -3859,6 +3861,23 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
             ),
             (r#"const r = /\v/;"#, r#"/\v/"#, &[r#"/\V/"#]),
             (r#"const r = /\v+/;"#, r#"/\v+/"#, &[r#"/\v/"#, r#"/\V+/"#]),
+            // Control escapes parse under `u` and `v` as they do without a flag.
+            (r#"const r = /\r?\n/u;"#, r#"/\r?\n/u"#, &[r#"/\r\n/u"#]),
+            (
+                r#"const r = /^\t+$/v;"#,
+                r#"/^\t+$/v"#,
+                &[r#"/\t+$/v"#, r#"/^\t+/v"#, r#"/^\t$/v"#],
+            ),
+            (
+                r#"const r = /x(?=\f)/u;"#,
+                r#"/x(?=\f)/u"#,
+                &[r#"/x(?!\f)/u"#],
+            ),
+            (
+                r#"const r = new RegExp("^a\\n", "u");"#,
+                r#""^a\\n""#,
+                &[r#""a\\n""#],
+            ),
             (r#"const r = /^/;"#, r#"/^/"#, &[]),
             (r#"const r = /$/;"#, r#"/$/"#, &[]),
             (r#"const r = /^|a/;"#, r#"/^|a/"#, &[r#"/a/"#]),
