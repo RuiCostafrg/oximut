@@ -6,10 +6,10 @@ targets against StrykerJS. It exists so the performance targets cannot regress s
 on two platforms, as two jobs of one workflow: `perf-gate` (Linux x64, `ubuntu-24.04`) and
 `perf-gate-macos` (macOS arm64, `macos-15`).
 
-Only `perf-gate` is required for merging. `perf-gate-macos` still runs on every pull request, but
-since 2026-12-25 it does not block one, because a macOS runner can take hours to arrive. Read its
-latest results on `main`'s merged pull requests before a release: a failure there is a regression
-to fix or accept first, like a failure on Linux.
+Only `perf-gate` is required for merging. `perf-gate-macos` runs on the same pull
+requests, but since 2026-12-25 it does not block them, because a macOS runner can take hours to
+arrive. The [release procedure](stable-release.md) includes reading its results: a failure is a
+regression to fix or accept first, like a failure on Linux, and a cancelled run is not a pass.
 
 Unlike [the real project benchmark](real-project-benchmark.md), which publishes evidence and
 never fails on a missed target, this check has pass/fail rules. The rules, tolerances and
