@@ -1690,6 +1690,15 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         request.resident = None;
         if collected.outcome != TestOutcome::Passed {
             diagnostics.push("instrumented baseline failed; mutation execution blocked".into());
+            if coverage && maps_stripped && collected.outcome == TestOutcome::Failed {
+                diagnostics.push(
+                    "this run carried no source maps, so error positions (line and column) in \
+                     mutated files were wrong; a test that checks them can fail for that reason \
+                     alone. --no-test-selection keeps the maps but runs the whole suite for \
+                     every mutant; mutating fewer files at a time (--source) also avoids it"
+                        .into(),
+                );
+            }
             baseline = Some(collected);
             break;
         }
