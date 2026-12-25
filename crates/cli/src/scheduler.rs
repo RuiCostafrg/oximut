@@ -221,6 +221,10 @@ impl Worker {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        // An aborted slot's processes are killed and clean up nothing, so their
+        // temporary files live here too: see `temporary_directory` and the
+        // adapter's temp-dir.ts. TMPDIR stays the user's own.
+        command.env(TEMP_DIR, directory.path());
         // Node, Vitest and every fresh test fork inherit a private per-slot
         // compile cache, removed with this directory. V8 validates cached code
         // against source content and flags; a caller's own setting wins.

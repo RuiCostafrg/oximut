@@ -15,6 +15,7 @@ import {
   type Result,
   selectionMatches,
 } from './protocol.ts';
+import { ownTemporaryFiles } from './temp-dir.ts';
 import {
   type CpuSample,
   classifyCpu,
@@ -579,6 +580,7 @@ export class SharedLanes {
         ],
       });
       try {
+        ownTemporaryFiles(context);
         await context.standalone();
       } catch (error) {
         await context.close();

@@ -665,9 +665,20 @@ fn terminate(child: &mut std::process::Child, owned: &BTreeMap<u32, u64>) {
     }
 }
 
+/// The directory a slot's processes keep temporary files in. The scheduler owns
+/// it and removes it once they are gone, also when it had to kill them.
+const TEMP_DIR: &str = "OXIMUT_TEMP_DIR";
+
+fn temporary_directory() -> std::io::Result<tempfile::TempDir> {
+    match env::var_os(TEMP_DIR) {
+        Some(parent) => tempfile::tempdir_in(parent),
+        None => tempfile::tempdir(),
+    }
+}
+
 fn invoke(options: &Options, request: &Request) -> Response {
     let result = (|| -> Result<Response, String> {
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = temporary_directory().map_err(|e| e.to_string())?;
         let request_path = dir.path().join("request.json");
         let response_path = dir.path().join("response.json");
         fs::write(
@@ -799,7 +810,7 @@ struct Session {
 
 impl Session {
     fn start(options: &Options) -> Result<Self, String> {
-        let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let directory = temporary_directory().map_err(|e| e.to_string())?;
         let mut command = Command::new("node");
         command
             .arg(&options.adapter)
@@ -1695,7 +1706,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                     "this run carried no source maps, so error positions (line and column) in \
                      mutated files were wrong; a test that checks them can fail for that reason \
                      alone. --no-test-selection keeps the maps but runs the whole suite for \
-                     every mutant; mutating fewer files at a time (--source) also avoids it"
+                     every mutant; mutating fewer files at a time (--source) can also avoid it"
                         .into(),
                 );
             }
