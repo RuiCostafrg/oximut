@@ -29,9 +29,10 @@ test('subject', async () => {
 
 
 class Interrupt(unittest.TestCase):
-    def interrupt(self, phase, *extra):
+    def interrupt(self, phase, *extra, nested=False):
         """Interrupts a run whose test hangs in `phase`; returns the temporary files it had
-        at that moment and those it left behind."""
+        at that moment and those it left behind. A `nested` run is one that a test of an
+        outer run started; only what it creates outside the outer slot is returned."""
         (REPO / '.oximut').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='interrupt-', dir=REPO / '.oximut') as directory:
             root = Path(directory) / 'project'
@@ -42,10 +43,15 @@ class Interrupt(unittest.TestCase):
             (root / 'subject.ts').write_text('export const on = () => true;\n')
             (root / 'subject.test.ts').write_text(TEST)
             (root / 'vitest.config.ts').write_text('export default {};\n')
+            environment = {**os.environ, 'TMPDIR': str(temporary), 'HANG_IN': phase, 'HUNG': str(hung)}
+            if nested:
+                outer = Path(directory) / 'outer-slot'
+                outer.mkdir()
+                environment['OXIMUT_TEMP_DIR'] = str(outer)
             process = subprocess.Popen(
                 [str(BIN), '--root', str(root), '--source', 'subject.ts', '--no-cache',
                  '--workers', '2', '--timeout-ms', '60000', '--report', '-', *extra],
-                env={**os.environ, 'TMPDIR': str(temporary), 'HANG_IN': phase, 'HUNG': str(hung)},
+                env=environment,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 deadline = time.monotonic() + 60
@@ -76,6 +82,12 @@ class Interrupt(unittest.TestCase):
                 during, left = self.interrupt('mutant', *extra)
                 self.assertTrue(any(path.endswith('/ssr') for path in during), during)
                 self.assertEqual(left, [])
+
+    def test_a_nested_run_stays_in_the_outer_slot(self):
+        # An outer run that is interrupted kills it, then removes only its own slot.
+        during, left = self.interrupt('mutant', nested=True)
+        self.assertFalse([path for path in during if path.endswith('/ssr')], during)
+        self.assertEqual(left, [])
 
 
 if __name__ == '__main__':

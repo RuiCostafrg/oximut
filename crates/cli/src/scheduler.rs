@@ -208,7 +208,8 @@ struct Worker {
 }
 impl Worker {
     fn start(options: &Options) -> Result<Self, String> {
-        let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+        // Inside another run's slot when a project's own tests start Oximut.
+        let directory = temporary_directory().map_err(|e| e.to_string())?;
         fs::write(
             directory.path().join("options.json"),
             serde_json::to_vec(options).map_err(|e| e.to_string())?,
