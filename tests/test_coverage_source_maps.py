@@ -55,6 +55,12 @@ SLOW_TEST = """import { it } from 'vitest';
 import './twice';
 it('waits', () => new Promise((done) => setTimeout(done, 60000)), 90000);
 """
+# Between the transforms' size without and with their maps. Both sizes grow with the length of
+# the project's path: 1,840 and 3,824 bytes directly in /tmp, 2,368 and 4,616 with 130 more
+# characters. Fresh execution serves smaller, unswitched transforms: 901 and 2,732 in /tmp.
+# Only a seventh of the budget is left for the rest of the request, paths included.
+BUDGET = 3000
+FRESH_BUDGET = 2200
 OVER = 'request budget; the coverage run carries'
 
 
@@ -88,8 +94,7 @@ class CoverageSourceMaps(unittest.TestCase):
                  m['selection']['selectedTests']) for m in report['mutants']]
 
     def test_stack_positions_hold_and_selection_stays_on_over_the_budget(self):
-        # Unswitched transforms, which fresh execution serves, are smaller.
-        for budget, mode in ((4000, ()), (2200, ('--execution', 'fresh', '--no-zygote'))):
+        for budget, mode in ((BUDGET, ()), (FRESH_BUDGET, ('--execution', 'fresh', '--no-zygote'))):
             with self.subTest(mode=mode):
                 over = self.invoke(budget, *mode)
                 self.assertIn(OVER, ' '.join(over['diagnostics']))
@@ -105,7 +110,7 @@ class CoverageSourceMaps(unittest.TestCase):
                 self.assertEqual(outcomes, self.outcomes(within))
 
     def test_a_real_failure_over_the_budget_still_blocks_mutants(self):
-        report = self.invoke(4000, position='1:1')
+        report = self.invoke(BUDGET, position='1:1')
         self.assertIn(OVER, ' '.join(report['diagnostics']))
         self.assertEqual(report['baseline']['outcome'], 'failed')
         self.assertEqual({m['outcome'] for m in report['mutants']}, {'skipped'})
@@ -128,7 +133,7 @@ class CoverageSourceMaps(unittest.TestCase):
                 '--config', 'vitest.config.mjs', '--no-cache', '--test-selection',
                 '--mutators', 'arithmetic,comparison-boundary', '--report', str(root / 'report.json'),
                 '--workers', '1',
-            ], cwd=REPO, env={**os.environ, 'TMPDIR': str(files), 'OXIMUT_DEBUG_REQUEST_BUDGET': '4000'},
+            ], cwd=REPO, env={**os.environ, 'TMPDIR': str(files), 'OXIMUT_DEBUG_REQUEST_BUDGET': str(BUDGET)},
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 deadline = time.monotonic() + 60
