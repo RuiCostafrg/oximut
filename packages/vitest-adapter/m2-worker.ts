@@ -11,6 +11,7 @@ import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
 import {
   type Request,
   type Result,
+  restoreCoverageMaps,
   restoreLaneResidents,
   SHARED_LANE_RESIDENT,
   selectionMatches,
@@ -268,6 +269,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   const job = (args as unknown as { request: Request }).request;
   if (name === SHARED_LANE_RESIDENT) restoreLaneResidents(job);
   validateRequest(job);
+  const coverageMaps = restoreCoverageMaps(job);
   if ((job.pool === 'threads' ? 'threads' : 'forks') !== pool)
     throw new Error('Pool cannot change after initialization');
   if (job.lanes) {
@@ -452,6 +454,7 @@ async function command(name: string, args: Request): Promise<unknown> {
   // Acknowledge the resident modules this job served; the CLI rejects
   // executed results from adapters that ignore them.
   if (job.resident) result.resident = job.resident.length;
+  if (coverageMaps !== undefined) result.coverageMaps = coverageMaps;
   result.coverage = selectionSupport.finish(vitest, job, modules, result);
   attachBaselineEvidence(job, modules, result);
   selectionSupport.close();

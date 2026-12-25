@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import * as runtime from '../protocol.mjs';
@@ -510,6 +513,59 @@ test('a coverage directory is an absolute path offered to a collecting baseline 
     { ...mutant, coverageDir: '/tmp/oximut-coverage-1' },
   ])
     assert.throws(() => runtime.validateRequest(invalid), /coverageDir|baseline/);
+});
+
+test('coverage source maps are read from the offered directory and must match the probes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'oximut-coverage-maps-test-'));
+  try {
+    const empty = { version: 3, sources: [], names: [], mappings: '' };
+    const map = { version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' };
+    const probe = { ...mutation, map: empty };
+    const request = () => ({
+      ...baseline,
+      collectCoverage: [probe],
+      coverageDir: directory,
+      coverageMaps: 'maps.json',
+    });
+    const write = (value) => writeFileSync(join(directory, 'maps.json'), JSON.stringify(value));
+
+    write([{ file: probe.file, map }]);
+    const restored = request();
+    runtime.validateRequest(restored);
+    assert.equal(runtime.restoreCoverageMaps(restored), 1);
+    assert.deepEqual(restored.collectCoverage, [{ ...probe, map }]);
+    const inline = { ...baseline, collectCoverage: [probe], coverageDir: directory };
+    assert.equal(runtime.restoreCoverageMaps(inline), undefined);
+
+    for (const [value, message] of [
+      [{}, /do not match/],
+      [[], /do not match/],
+      [[null], /do not match/],
+      [[{ file: '/other.ts', map }], /do not match/],
+      [[{ file: probe.file, map: null }], /source map/],
+      [[{ file: probe.file, map: { ...map, version: 2 } }], /source map/],
+      [[{ file: probe.file, map: { ...map, mappings: 1 } }], /source map/],
+    ]) {
+      write(value);
+      assert.throws(() => runtime.restoreCoverageMaps(request()), message);
+    }
+    write([{ file: probe.file, map }]);
+    symlinkSync(join(directory, 'maps.json'), join(directory, 'link.json'));
+    for (const coverageMaps of ['link.json', 'absent.json'])
+      assert.throws(() => runtime.restoreCoverageMaps({ ...request(), coverageMaps }));
+
+    for (const coverageMaps of ['', '.', '..', '../maps.json', 'a/b', '/maps.json', 'a\0', 7])
+      assert.throws(
+        () => runtime.validateRequest({ ...request(), coverageMaps }),
+        /coverageMaps must be a plain file name/,
+      );
+    assert.throws(
+      () => runtime.validateRequest({ ...request(), coverageDir: undefined }),
+      /needs coverageDir/,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('a lane CPU budget is an optional positive integer of milliseconds', () => {

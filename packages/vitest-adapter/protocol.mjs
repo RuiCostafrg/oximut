@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve } from 'node:path';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 /** @typedef {import('./protocol.ts').Request} Request */
 /** @typedef {import('./protocol.ts').Result} Result */
@@ -6,6 +7,8 @@ import { isAbsolute, relative, resolve } from 'node:path';
 
 export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 export const MAX_RESPONSE_BYTES = 1024 * 1024;
+/** The CLI writes no larger file of source maps. */
+export const MAX_COVERAGE_MAPS_BYTES = 256 * 1024 * 1024;
 // Private native controller command, advertised by initialize.
 // v2: lanes also omit their mutation's module, which is the resident module of its file.
 export const SHARED_LANE_RESIDENT = 'run-shared-lane-resident-v2';
@@ -49,6 +52,54 @@ export function restoreLaneResidents(value) {
     if (!module) throw new Error('Lane mutation references a module that is not resident');
     lane.mutation = { ...mutation, code: module.code, map: module.map };
   }
+}
+
+/** @param {unknown} map */
+function validateMap(map) {
+  if (
+    !record(map) ||
+    map.version !== 3 ||
+    !Array.isArray(map.sources) ||
+    !map.sources.every((source) => typeof source === 'string') ||
+    typeof map.mappings !== 'string'
+  )
+    throw new Error('Invalid version 3 source map');
+}
+
+/**
+ * Give the probe transforms of a validated request the source maps that did not fit
+ * in it. The file must name exactly the request's modules, in their order; anything
+ * else fails the job, because a run with other maps could report wrong positions.
+ * @param {Request} request @returns {number | undefined} how many maps were read
+ */
+export function restoreCoverageMaps(request) {
+  const { coverageMaps, coverageDir, collectCoverage } = request;
+  if (coverageMaps === undefined || !coverageDir || !collectCoverage) return undefined;
+  // No symlink may stand in for the file, and a FIFO must not block the open.
+  const file = openSync(
+    join(coverageDir, coverageMaps),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  /** @type {unknown} */
+  let entries;
+  try {
+    const info = fstatSync(file);
+    if (!info.isFile() || info.size > MAX_COVERAGE_MAPS_BYTES)
+      throw new Error('Coverage source maps must be a regular file of at most 256 MiB');
+    entries = JSON.parse(readFileSync(file, 'utf8'));
+  } finally {
+    closeSync(file);
+  }
+  if (!Array.isArray(entries) || entries.length !== collectCoverage.length)
+    throw new Error('Coverage source maps do not match the probe transforms');
+  request.collectCoverage = collectCoverage.map((probe, index) => {
+    const entry = entries[index];
+    if (!record(entry) || entry.file !== probe.file)
+      throw new Error('Coverage source maps do not match the probe transforms');
+    validateMap(entry.map);
+    return { ...probe, map: /** @type {Record<string, unknown>} */ (entry.map) };
+  });
+  return entries.length;
 }
 
 /** @param {unknown} value @returns {asserts value is Request} */
@@ -150,13 +201,7 @@ export function validateRequest(value) {
     const path = relative(/** @type {string} */ (value.root), mutation.file);
     if (!path || path === '..' || path.startsWith('../') || isAbsolute(path))
       throw new Error('Mutation file must be inside root');
-    if (
-      mutation.map.version !== 3 ||
-      !Array.isArray(mutation.map.sources) ||
-      !mutation.map.sources.every((source) => typeof source === 'string') ||
-      typeof mutation.map.mappings !== 'string'
-    )
-      throw new Error('Invalid version 3 source map');
+    validateMap(mutation.map);
   }
   if (value.collectCoverage !== undefined) {
     if (value.kind !== 'baseline' || !Array.isArray(value.collectCoverage))
@@ -169,6 +214,7 @@ export function validateRequest(value) {
         mutation,
         collectCoverage: undefined,
         coverageDir: undefined,
+        coverageMaps: undefined,
         resident: undefined,
       });
   }
@@ -181,6 +227,13 @@ export function validateRequest(value) {
     )
       throw new Error('coverageDir must be an absolute path and needs coverage collection');
   }
+  if (
+    value.coverageMaps !== undefined &&
+    (value.coverageDir === undefined ||
+      typeof value.coverageMaps !== 'string' ||
+      !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(value.coverageMaps))
+  )
+    throw new Error('coverageMaps must be a plain file name and needs coverageDir');
   if (value.resident !== undefined) {
     if (!Array.isArray(value.resident) || value.resident.length === 0)
       throw new Error('Resident transforms must be a nonempty array');
@@ -193,6 +246,7 @@ export function validateRequest(value) {
         mutation,
         collectCoverage: undefined,
         coverageDir: undefined,
+        coverageMaps: undefined,
         resident: undefined,
         selection: undefined,
       });

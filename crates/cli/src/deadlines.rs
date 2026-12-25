@@ -403,6 +403,7 @@ mod tests {
             errors: vec![],
             coverage: None,
             coverage_file: None,
+            coverage_maps: None,
             resident: None,
             timeout_kind: None,
             file_timings: Some(

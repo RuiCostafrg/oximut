@@ -1,0 +1,110 @@
+"""A passing test that checks stack positions keeps passing when the coverage run is too large.
+
+The probes' source maps can be too large for the coverage run's request. They then travel in
+a file, and the reference adapter must serve the modules with them: without maps, positions
+in mutated files are wrong, the healthy test fails, and every mutant is blocked.
+
+Build first: `cargo build -p oximut-cli --locked`.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+from test_m1 import BINARY, REPO
+
+# The interface is stripped, so without a map the position is wrong.
+CHECK = """interface Limits {
+  low: number;
+  high: number;
+}
+
+export function check(value: number, limits: Limits): number {
+  if (value > limits.high) {
+    throw new RangeError(`out of range: ${value}`);
+  }
+  return value;
+}
+"""
+TWICE = """export function twice(value: number): number {
+  return value * 2;
+}
+"""
+CHECK_TEST = """import { expect, it } from 'vitest';
+import { check } from './check';
+it('reports where a value was refused', () => {
+  let stack = '';
+  try {
+    check(7, { low: 1, high: 5 });
+  } catch (error) {
+    stack = (error as Error).stack ?? '';
+  }
+  expect(stack).toMatch(/check\\.ts:%s/);
+});
+it('accepts the limit', () => expect(check(5, { low: 1, high: 5 })).toBe(5));
+"""
+TWICE_TEST = """import { expect, it } from 'vitest';
+import { twice } from './twice';
+it('doubles', () => expect(twice(4)).toBe(8));
+"""
+OVER = 'request budget; the coverage run carries'
+
+
+class CoverageSourceMaps(unittest.TestCase):
+    def invoke(self, budget, *extra, position='8:11'):
+        with tempfile.TemporaryDirectory(prefix='oximut-coverage-maps-') as temporary:
+            root = pathlib.Path(temporary).resolve()
+            (root / 'node_modules').symlink_to(REPO / 'node_modules')
+            (root / 'check.ts').write_text(CHECK)
+            (root / 'twice.ts').write_text(TWICE)
+            (root / 'check.test.ts').write_text(CHECK_TEST % position)
+            (root / 'twice.test.ts').write_text(TWICE_TEST)
+            (root / 'vitest.config.mjs').write_text(
+                "export default { test: { include: ['*.test.ts'], testTimeout: 10000 } };")
+            report = root / 'report.json'
+            env = {**os.environ}
+            env.pop('OXIMUT_DEBUG_REQUEST_BUDGET', None)
+            if budget:
+                env['OXIMUT_DEBUG_REQUEST_BUDGET'] = str(budget)
+            result = subprocess.run([
+                str(BINARY), '--root', str(root), '--source', 'check.ts', '--source', 'twice.ts',
+                '--config', 'vitest.config.mjs', '--no-cache', '--test-selection',
+                '--mutators', 'arithmetic,comparison-boundary',
+                '--report', str(report), '--workers', '1', *extra,
+            ], cwd=REPO, env=env, capture_output=True, text=True, timeout=180)
+            self.assertTrue(report.is_file(), result.stderr)
+            return json.loads(report.read_text())
+
+    def outcomes(self, report):
+        return [(pathlib.Path(m['file']).name, m['outcome'], m['selection']['mode'],
+                 m['selection']['selectedTests']) for m in report['mutants']]
+
+    def test_stack_positions_hold_and_selection_stays_on_over_the_budget(self):
+        # Unswitched transforms, which fresh execution serves, are smaller.
+        for budget, mode in ((4000, ()), (2200, ('--execution', 'fresh', '--no-zygote'))):
+            with self.subTest(mode=mode):
+                over = self.invoke(budget, *mode)
+                self.assertIn(OVER, ' '.join(over['diagnostics']))
+                self.assertEqual(over['baseline']['outcome'], 'passed', over['baseline']['errors'])
+                self.assertTrue(over['baseline']['coverage']['complete'])
+                self.assertTrue(over['summary']['complete'], over['diagnostics'])
+                outcomes = self.outcomes(over)
+                self.assertEqual({o[1] for o in outcomes}, {'killed'})
+                # Selection is narrowed to the covering file, as within the budget.
+                self.assertEqual({o[2] for o in outcomes}, {'files'})
+                within = self.invoke(None, *mode)
+                self.assertNotIn(OVER, ' '.join(within['diagnostics']))
+                self.assertEqual(outcomes, self.outcomes(within))
+
+    def test_a_real_failure_over_the_budget_still_blocks_mutants(self):
+        report = self.invoke(4000, position='1:1')
+        self.assertIn(OVER, ' '.join(report['diagnostics']))
+        self.assertEqual(report['baseline']['outcome'], 'failed')
+        self.assertEqual({m['outcome'] for m in report['mutants']}, {'skipped'})
+        self.assertNotIn('--no-test-selection', ' '.join(report['diagnostics']))
+
+
+if __name__ == '__main__':
+    unittest.main()

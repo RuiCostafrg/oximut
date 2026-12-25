@@ -11,16 +11,24 @@ ROOT = REPO / 'fixtures/matched-scale'
 SOURCES = [ROOT / 'src/arithmetic-0.ts', ROOT / 'src/arithmetic-1.ts']
 FILES = sorted(map(str, SOURCES))
 ADAPTER = r"""
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const session = process.argv[2];
-const mode = process.env.OXIMUT_FAKE_MODE;
+const modes = process.env.OXIMUT_FAKE_MODE.split(' ');
+const mode = modes[0];
 let sequence = 0;
 for (;;) {
   if (existsSync(join(session, 'stop'))) process.exit(0);
   const input = join(session, `request-${sequence}.json`);
   if (!existsSync(input)) { await new Promise(r => setTimeout(r, 5)); continue; }
   const request = JSON.parse(readFileSync(input, 'utf8'));
+  const maps = request.coverageMaps && modes.includes('read-maps')
+    ? JSON.parse(readFileSync(join(request.coverageDir, request.coverageMaps), 'utf8')) : undefined;
+  if (maps) {
+    request.loggedMaps = maps;
+    request.loggedModes = [request.coverageDir, join(request.coverageDir, request.coverageMaps)]
+      .map((path) => statSync(path).mode & 0o777);
+  }
   appendFileSync(process.env.OXIMUT_FAKE_LOG, JSON.stringify(request) + '\n');
   const instrumented = request.jobId.startsWith('instrumented-baseline');
   const failed = (instrumented && (mode === 'fail' || mode === 'both')) || (!instrumented && request.kind === 'baseline' && (mode === 'original' || mode === 'both'));
@@ -28,6 +36,8 @@ for (;;) {
   const acknowledged = request.resident && mode !== 'no-ack';
   const response = { protocol: request.protocol, runId: request.runId, jobId: request.jobId,
     generation: request.generation, ...(acknowledged ? { resident: request.resident.length } : {}),
+    ...(maps ? { coverageMaps: maps.length } : {}),
+    ...(mode === 'wrong-maps-ack' && request.collectCoverage ? { coverageMaps: 1 } : {}),
     outcome: failed ? 'failed' : 'passed',
     tests: { passed, failed: failed ? 1 : 0, skipped: 0 }, errors: [] };
   const output = join(session, `response-${sequence++}.json`);
@@ -156,38 +166,66 @@ class InstrumentedBaseline(unittest.TestCase):
         self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report))
 
-    def test_coverage_that_only_its_source_maps_make_too_large_travels_without_them(self):
+    def test_source_maps_that_make_coverage_too_large_travel_in_a_file(self):
         modules = self.modules(selection=True)
         sizes = [encoded(modules[file]) for file in FILES]
         budget = max(sizes) + 64
         # With their maps the probes would not fit one request; without, they do.
         self.assertLess(budget, sum(sizes))
-        report, requests = self.run_cli(selection=True, budget=budget)
+        report, requests = self.run_cli('read-maps', selection=True, budget=budget)
         self.assertEqual(report['baseline']['outcome'], 'passed')
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
         self.assertEqual(jobs, ['instrumented-baseline'])
-        self.assertEqual(sorted(m['file'] for m in requests[0]['collectCoverage']), FILES)
-        for probe in requests[0]['collectCoverage']:
+        coverage = requests[0]
+        self.assertEqual(sorted(m['file'] for m in coverage['collectCoverage']), FILES)
+        for probe in coverage['collectCoverage']:
             self.assertIn('__oximut_m3_hit__', probe['code'])
             self.assertEqual(probe['code'], modules[probe['file']]['code'])
             self.assertEqual(probe['map']['mappings'], '')
-        self.assertLessEqual(encoded(requests[0]['collectCoverage']), budget)
-        self.assertIn('without source maps', ' '.join(report['diagnostics']))
+        self.assertLessEqual(encoded(coverage['collectCoverage']), budget)
+        # The file holds the maps mutants get, in the order of the request's modules.
+        self.assertEqual(coverage['loggedMaps'], [
+            {'file': probe['file'], 'map': modules[probe['file']]['map']}
+            for probe in coverage['collectCoverage']])
+        # They contain the project's source: private, and gone after the run.
+        self.assertEqual(coverage['loggedModes'], [0o700, 0o600])
+        self.assertFalse(Path(coverage['coverageDir']).exists())
+        self.assertIn('source maps in a file', ' '.join(report['diagnostics']))
         # The validated code is what mutants run, and they still get its maps.
         self.assert_mutants_serve(requests, modules, grouped=False)
+        self.assertFalse([r for r in requests if r['kind'] == 'mutant' and 'coverageMaps' in r])
         self.assert_records(report, [FILES], coverage=True)
         self.assertNotIn('coverage-request-exceeds-limit', json.dumps(report['baseline']))
 
-    def test_a_failure_without_source_maps_names_them_and_the_way_around(self):
-        sizes = [encoded(module) for module in self.modules(selection=True).values()]
-        for budget, stripped in ((max(sizes) + 64, True), (None, False)):
-            with self.subTest(stripped=stripped):
-                report, requests = self.run_cli('fail', selection=True, budget=budget)
+    def test_coverage_within_the_budget_keeps_its_maps_in_the_request(self):
+        report, requests = self.run_cli(selection=True)
+        self.assertNotIn('coverageMaps', requests[0])
+        self.assertTrue(all(m['map']['mappings'] for m in requests[0]['collectCoverage']))
+        self.assertNotIn('source maps in a file', ' '.join(report['diagnostics']))
+
+    def test_only_a_failure_of_an_adapter_that_ignored_the_maps_names_them(self):
+        budget = max(encoded(module) for module in self.modules(selection=True).values()) + 64
+        for mode, budget, hinted in (
+            ('fail', budget, True), ('fail read-maps', budget, False), ('fail', None, False),
+        ):
+            with self.subTest(mode=mode, budget=budget):
+                report, requests = self.run_cli(mode, selection=True, budget=budget)
+                # The failure blocks mutants and is never retried into a pass.
                 self.assertFalse([r for r in requests if r['kind'] == 'mutant'])
+                self.assertEqual(sum(r['jobId'] == 'instrumented-baseline' for r in requests), 1)
                 self.assertEqual(report['baseline']['outcome'], 'failed')
                 hints = [d for d in report['diagnostics'] if '--no-test-selection' in d]
-                self.assertEqual(len(hints), 1 if stripped else 0, report['diagnostics'])
-                self.assertTrue(all('no source maps' in hint for hint in hints))
+                self.assertEqual(len(hints), 1 if hinted else 0, report['diagnostics'])
+                self.assertTrue(all('did not read' in hint for hint in hints))
+
+    def test_a_wrong_source_map_acknowledgement_is_refused(self):
+        budget = max(encoded(module) for module in self.modules(selection=True).values()) + 64
+        for budget in (budget, None):
+            with self.subTest(budget=budget):
+                report, requests = self.run_cli('wrong-maps-ack', selection=True, budget=budget)
+                self.assertFalse([r for r in requests if r['kind'] == 'mutant'])
+                self.assertEqual(report['baseline']['outcome'], 'infrastructure-error')
+                self.assertIn('source map acknowledgement', report['baseline']['errors'][0])
 
     def test_a_module_its_source_map_makes_untransportable_is_refused_before_mutants(self):
         source = SOURCES[:1]
@@ -198,7 +236,7 @@ class InstrumentedBaseline(unittest.TestCase):
         budget = encoded([stripped]) + 256
         self.assertGreater(encoded(module), budget + budget // 7)
         report, requests = self.run_cli(selection=True, budget=budget, sources=source)
-        self.assertIn('without source maps', ' '.join(report['diagnostics']))
+        self.assertIn('source maps in a file', ' '.join(report['diagnostics']))
         # Coverage itself was sent and fits: only the module with its map is refused.
         self.assertEqual(requests[0]['jobId'], 'instrumented-baseline-0')
         self.assertEqual([m['file'] for m in requests[0]['collectCoverage']], FILES[:1])

@@ -217,6 +217,7 @@ jobs:
             "test_m3*.py"
             "test_mutator_families.py"
             "test_instrumented_baseline.py"
+            "test_coverage_source_maps.py"
             "test_baseline_evidence.py"
           )
           for pattern in "${patterns[@]}"; do
