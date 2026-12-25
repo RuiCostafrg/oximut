@@ -39,6 +39,7 @@ test('both workers reject an unpinned Vitest before creating a controller', {
         `from '${new URL('../m3-selection.ts', import.meta.url).href}'`,
       )
       .replace("from './protocol.ts'", `from '${new URL('../protocol.ts', import.meta.url).href}'`)
+      .replace("from './temp-dir.ts'", `from '${new URL('../temp-dir.ts', import.meta.url).href}'`)
       .replace(
         "('./vitest-watchdog.cjs')",
         `(${JSON.stringify(fileURLToPath(new URL('../vitest-watchdog.cjs', import.meta.url)))})`,
