@@ -666,9 +666,21 @@ fn terminate(child: &mut std::process::Child, owned: &BTreeMap<u32, u64>) {
     }
 }
 
+/// The directory a slot's processes keep temporary files in. The scheduler owns
+/// it and removes it once they are gone, also when it had to kill them.
+const TEMP_DIR: &str = "OXIMUT_TEMP_DIR";
+
+fn temporary_root() -> PathBuf {
+    env::var_os(TEMP_DIR).map_or_else(env::temp_dir, PathBuf::from)
+}
+
+fn temporary_directory() -> std::io::Result<tempfile::TempDir> {
+    tempfile::tempdir_in(temporary_root())
+}
+
 fn invoke(options: &Options, request: &Request) -> Response {
     let result = (|| -> Result<Response, String> {
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = temporary_directory().map_err(|e| e.to_string())?;
         let request_path = dir.path().join("request.json");
         let response_path = dir.path().join("response.json");
         fs::write(
@@ -800,7 +812,7 @@ struct Session {
 
 impl Session {
     fn start(options: &Options) -> Result<Self, String> {
-        let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let directory = temporary_directory().map_err(|e| e.to_string())?;
         let mut command = Command::new("node");
         command
             .arg(&options.adapter)
@@ -1649,7 +1661,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 tempfile::Builder::new()
                     .prefix("oximut-coverage-")
                     .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-                    .tempdir()
+                    .tempdir_in(temporary_root())
             })
             .transpose()
             .map_err(|e| format!("could not create the coverage directory: {e}"))?;
@@ -1747,7 +1759,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                     "the adapter did not read the coverage run's source maps (coverageMaps), so \
                      error positions (line and column) in mutated files were wrong; a test that \
                      checks them can fail for that reason alone. --no-test-selection avoids it, \
-                     but runs the whole suite for every mutant"
+                     but runs the whole suite for every mutant; mutating fewer files at a time \
+                     (--source) can also avoid it"
                         .into(),
                 );
             }

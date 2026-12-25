@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createVitest, version, type Reporter } from 'vitest/node';
 import { type Request, type Result, restoreCoverageMaps, selectionMatches } from './protocol.ts';
+import { ownTemporaryFiles } from './temp-dir.ts';
 import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
 import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
@@ -87,6 +88,7 @@ async function command(name: string, args: Request): Promise<unknown> {
         ],
       },
     );
+    ownTemporaryFiles(vitest);
     await vitest.standalone();
     // Fresh forks reuse compiled Vitest runtime code (see m2-worker.ts).
     if (getCompileCacheDir())

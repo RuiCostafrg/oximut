@@ -117,11 +117,23 @@ class CoverageSourceMaps(unittest.TestCase):
         self.assertNotIn('--no-test-selection', ' '.join(report['diagnostics']))
 
     def test_an_interrupted_coverage_run_removes_its_source_maps(self):
+        # A nested run, one that a test of another run started, stays in that run's slot.
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                self.interrupt(nested)
+
+    def interrupt(self, nested):
         with tempfile.TemporaryDirectory(prefix='oximut-coverage-maps-') as temporary:
             root = pathlib.Path(temporary).resolve() / 'project'
             files = pathlib.Path(temporary).resolve() / 'tmp'
             root.mkdir()
             files.mkdir()
+            outer = pathlib.Path(temporary).resolve() / 'outer'
+            outer.mkdir()
+            env = {**os.environ, 'TMPDIR': str(files), 'OXIMUT_DEBUG_REQUEST_BUDGET': str(BUDGET)}
+            if nested:
+                env['OXIMUT_TEMP_DIR'] = str(outer)
+                files = outer
             (root / 'node_modules').symlink_to(REPO / 'node_modules')
             (root / 'check.ts').write_text(CHECK)
             (root / 'twice.ts').write_text(TWICE)
@@ -133,8 +145,7 @@ class CoverageSourceMaps(unittest.TestCase):
                 '--config', 'vitest.config.mjs', '--no-cache', '--test-selection',
                 '--mutators', 'arithmetic,comparison-boundary', '--report', str(root / 'report.json'),
                 '--workers', '1',
-            ], cwd=REPO, env={**os.environ, 'TMPDIR': str(files), 'OXIMUT_DEBUG_REQUEST_BUDGET': str(BUDGET)},
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ], cwd=REPO, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 deadline = time.monotonic() + 60
                 while not (maps := list(files.glob('oximut-coverage-*/source-maps.json'))):

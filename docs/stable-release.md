@@ -16,7 +16,10 @@ Review the [release checklist](maintenance.md) against the final revision.
    before tagging. Run the Stable release workflow manually on that commit to
    validate the candidate archive and installed prefix. Record the run URLs and
    results before tagging; the tag workflow requires a successful `ci.yml` and
-   `outcome-parity.yml` run on the tagged commit.
+   `outcome-parity.yml` run on the tagged commit. Also read the `perf-gate-macos`
+   result of every pull request merged since the last release: it does not block
+   merging. Fix or explicitly accept each failure before tagging, and rerun a
+   job that was cancelled or never finished.
 3. Push the annotated `vX.Y.Z` tag (for 2.3.1, `v2.3.1`) for the reviewed commit. The tag workflow
    confirms the matching green `ci.yml` and `outcome-parity.yml` runs on `main`
    and builds the source archive once. A matrix of native runners then validates
