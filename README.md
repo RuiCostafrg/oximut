@@ -260,9 +260,9 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 
 ## Releases
 
-Read the [2.3.1 notes](docs/release-notes-2.3.1.md) and
+Read the [2.4.0 notes](docs/release-notes-2.4.0.md) and
 [2.0.0 baseline changes](docs/release-notes-2.0.0.md). Earlier releases:
-[2.3.0](docs/release-notes-2.3.0.md), [2.2.0](docs/release-notes-2.2.0.md), [2.1.0](docs/release-notes-2.1.0.md), [1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
+[2.3.1](docs/release-notes-2.3.1.md), [2.3.0](docs/release-notes-2.3.0.md), [2.2.0](docs/release-notes-2.2.0.md), [2.1.0](docs/release-notes-2.1.0.md), [1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
 [1.1.0](docs/release-notes-1.1.0.md), [1.0.1](docs/release-notes-1.0.1.md) and
 [1.0.0](docs/release-notes-1.0.0.md). [Downloads](https://github.com/RuiCostafrg/oximut/releases).
 

@@ -235,7 +235,9 @@ class SourceDistribution(unittest.TestCase):
     def test_metadata_mismatches(self):
         changes = [
             ("Cargo.toml", f'version = "{VERSION}"', 'version = "0.0.0"'),
-            ("Cargo.lock", f'version = "{VERSION}"', 'version = "0.0.0"'),
+            # Named, because a dependency can have the same version as Oximut.
+            ("Cargo.lock", f'name = "oximut-cli"\nversion = "{VERSION}"',
+             'name = "oximut-cli"\nversion = "0.0.0"'),
             ("package-lock.json", f'"version": "{VERSION}"', '"version": "0.0.0"'),
             ("packages/vitest-adapter/package.json", f'"version": "{VERSION}"', '"version": "0.0.0"'),
             ("package.json", '"ajv": "8.20.0"', '"ajv": "0.0.0"'),

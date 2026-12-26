@@ -53,7 +53,7 @@ distinguish an unreviewed version of the workflow run from another ref.
 
 ```sh
 : "${REVIEWED_COMMIT:?Set the full reviewed release commit SHA}"
-version=2.3.1
+version=2.4.0
 gh release download "v$version" --repo RuiCostafrg/oximut --dir oximut-release
 cd oximut-release
 sha256sum --strict --check SHA256SUMS
