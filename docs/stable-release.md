@@ -20,7 +20,7 @@ Review the [release checklist](maintenance.md) against the final revision.
    result of every pull request merged since the last release: it does not block
    merging. Fix or explicitly accept each failure before tagging, and rerun a
    job that was cancelled or never finished.
-3. Push the annotated `vX.Y.Z` tag (for 2.3.1, `v2.3.1`) for the reviewed commit. The tag workflow
+3. Push the annotated `vX.Y.Z` tag (for 2.4.0, `v2.4.0`) for the reviewed commit. The tag workflow
    confirms the matching green `ci.yml` and `outcome-parity.yml` runs on `main`
    and builds the source archive once. A matrix of native runners then validates
    that same archive: `ubuntu-24.04` (linux-x64), `ubuntu-24.04-arm`
