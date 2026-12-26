@@ -15,6 +15,18 @@ const MAX_BIT_BYTES = 1024 * 1024 * 1024;
 /** Up to this many (mutant, test) hits the coverage lists explicit test ids. */
 const MAX_EXPLICIT_PAIRS = 20000;
 
+// Resolve each path once per job. Keep the first match when paths alias, and
+// distinguish an empty collection from a job that doesn't collect coverage.
+export function indexProbes(probes: Request['collectCoverage']) {
+  if (!probes) return undefined;
+  const index = new Map<string, NonNullable<Request['mutation']>>();
+  for (const probe of probes) {
+    const file = resolve(probe.file);
+    if (!index.has(file)) index.set(file, probe);
+  }
+  return index;
+}
+
 function popcount(word: number): number {
   let value = word - ((word >>> 1) & 0x55555555);
   value = (value & 0x33333333) + ((value >>> 2) & 0x33333333);
