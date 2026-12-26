@@ -10,8 +10,9 @@ mod scheduler;
 mod trace;
 mod wait;
 use oximut_core::{
-    Coverage, Mutant, MutantResult, Mutation, MutatorSelection, Outcome, PROTOCOL, Provenance,
-    Report, Request, Response, SourceBinding, Summary, TestOutcome, Tests, TimeoutKind,
+    Coverage, CoverageSelector, Mutant, MutantResult, Mutation, MutatorSelection, Outcome,
+    PROTOCOL, Provenance, Report, Request, Response, SourceBinding, Summary, TestOutcome, Tests,
+    TimeoutKind,
 };
 use std::sync::Arc;
 use std::{
@@ -1225,11 +1226,12 @@ fn validate_coverage(
 
 fn selection_for(
     baseline: &Response,
+    selector: Option<&CoverageSelector<'_>>,
     mutant: &Mutant,
     granularity: oximut_core::Granularity,
 ) -> Option<oximut_core::Selection> {
-    baseline.coverage.as_ref().map(|coverage| {
-        let mut selected = coverage.select(&mutant.id, granularity);
+    selector.map(|selector| {
+        let mut selected = selector.select(&mutant.id, granularity);
         let total = baseline.tests.passed + baseline.tests.failed + baseline.tests.skipped;
         selected.total_tests = total;
         if selected.mode == "full" {
@@ -1873,6 +1875,11 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     let generation_offset = request.generation;
     let post_baseline_started = Instant::now();
     let baseline_ok = baseline.outcome == TestOutcome::Passed;
+    let coverage_selector = baseline
+        .coverage
+        .as_ref()
+        .filter(|_| !options.baseline_only && !mutants.is_empty())
+        .map(Coverage::selector);
     let mut results = vec![];
     let mut jobs = vec![];
     let cached_valid = baseline_ok
@@ -1893,7 +1900,12 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
                 reusable_result(
                     &indexed,
                     mutant,
-                    &selection_for(&baseline, mutant, options.granularity),
+                    &selection_for(
+                        &baseline,
+                        coverage_selector.as_ref(),
+                        mutant,
+                        options.granularity,
+                    ),
                     baseline_ok,
                 )
                 .is_some()
@@ -1938,7 +1950,12 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
     let mut short_limits = HashMap::new();
     if !options.baseline_only {
         for (index, mutant) in mutants.into_iter().enumerate() {
-            let selection = selection_for(&baseline, &mutant, options.granularity);
+            let selection = selection_for(
+                &baseline,
+                coverage_selector.as_ref(),
+                &mutant,
+                options.granularity,
+            );
             let no_coverage = baseline_ok
                 && selection
                     .as_ref()
@@ -2101,6 +2118,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
             });
         }
     }
+    drop(coverage_selector);
     let fresh_work_started = Instant::now();
     phase_wall_ms.insert(
         "mutationPlanning",
