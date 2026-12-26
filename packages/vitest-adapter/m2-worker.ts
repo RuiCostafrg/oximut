@@ -7,7 +7,7 @@ import { createVitest, type Reporter, version } from 'vitest/node';
 import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { semiSpaceArgs } from './heap-flags.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
-import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
+import { indexProbes, SelectionSupport, selectedSpecification } from './m3-selection.ts';
 import {
   type Request,
   type Result,
@@ -62,7 +62,7 @@ let currentRun: Parameters<NonNullable<Reporter['onTestRunEnd']>> | undefined;
 let busy = false;
 let pool: 'forks' | 'threads' = 'forks';
 let mutation: Request['mutation'] = null;
-let probes: Request['collectCoverage'];
+let probes: ReturnType<typeof indexProbes>;
 let resident: Request['resident'];
 let servedModules = new Map<string, NonNullable<Request['mutation']>>();
 
@@ -150,7 +150,7 @@ async function command(name: string, args: Request): Promise<unknown> {
     validateRequest(args);
     pool = args.pool === 'threads' ? 'threads' : 'forks';
     mutation = args.mutation;
-    probes = args.collectCoverage;
+    probes = indexProbes(args.collectCoverage);
     resident = args.resident;
     servedModules = served(mutation, resident);
     setActiveMutant(args.kind === 'mutant' ? mutation?.id : undefined);
@@ -183,9 +183,9 @@ async function command(name: string, args: Request): Promise<unknown> {
             enforce: 'pre',
             transform(_code, id) {
               const file = resolve(id.split('?')[0]);
-              const probe = probes?.find((probe) => file === resolve(probe.file));
+              const probe = probes?.get(file);
               if (probe) {
-                selectionSupport.observed.add(resolve(probe.file));
+                selectionSupport.observed.add(file);
                 return { code: probe.code, map: JSON.stringify(probe.map) };
               }
               const module = servedModules.get(file);
@@ -311,7 +311,7 @@ async function command(name: string, args: Request): Promise<unknown> {
     }
   }
   mutation = next;
-  probes = job.collectCoverage;
+  probes = indexProbes(job.collectCoverage);
   resident = job.resident;
   servedModules = served(mutation, resident);
   if (name === 'warm') {
