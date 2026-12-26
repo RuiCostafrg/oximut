@@ -2258,8 +2258,8 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         },
         mutators: mutator_selection(&options.mutators),
     };
-    let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     if let Some(path) = &options.report {
+        let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         if path == Path::new("-") {
             println!("{json}");
         } else {
