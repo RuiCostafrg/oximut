@@ -213,16 +213,28 @@ def snapshot(deadline=None):
 
 def descendants(table, parent, deadline=None):
     check_deadline(deadline)
-    children = []
+    children = {}
     for pid, value in table.items():
         check_deadline(deadline)
-        if value[0] == parent:
-            children.append(pid)
+        # Each PID has one parent, so any reachable cycle must include the root.
+        if pid != parent:
+            children.setdefault(value[0], []).append(pid)
+
+    # Resume each sibling iterator after its child's subtree, in snapshot order.
     result = []
-    for child in children:
+    stack = [(parent, iter(children.get(parent, ())))]
+    while stack:
         check_deadline(deadline)
-        result.extend(descendants(table, child, deadline))
-        result.append(child)
+        pid, siblings = stack[-1]
+        child = next(siblings, None)
+        if child is None:
+            stack.pop()
+            if pid != parent:
+                result.append(pid)
+        elif child in children:
+            stack.append((child, iter(children[child])))
+        else:
+            result.append(child)
     check_deadline(deadline)
     return result
 
