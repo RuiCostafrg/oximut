@@ -1064,8 +1064,10 @@ export class SharedLanes {
     messageLimit: number,
   ): Response {
     const name = `oximut-lane-${index}`;
+    const files = this.files.get(name)!;
+    const planned = fileMatcher(files);
     const modules = testModules.filter(
-      (module) => module.project.name === name && this.files.get(name)!.includes(module.moduleId),
+      (module) => module.project.name === name && planned(module.moduleId),
     );
     const tests = { passed: 0, failed: 0, skipped: 0 };
     const moduleErrors = modules.flatMap((module) => [
@@ -1075,7 +1077,7 @@ export class SharedLanes {
     const errors = [...moduleErrors];
     // After a local bail the remaining files may never report; a failure stands.
     let pending =
-      modules.length !== this.files.get(name)!.length ||
+      modules.length !== files.length ||
       modules.some((module) => module.state() === 'pending' || module.state() === 'queued');
     for (const module of modules)
       for (const test of module.children.allTests()) {
@@ -1138,10 +1140,10 @@ export class SharedLanes {
     name: string,
     job: Omit<Request, 'lanes'>,
   ): Promise<LanePlan> {
+    const requested =
+      job.selection?.mode === 'files' ? fileMatcher(job.selection.files) : undefined;
     const selected = specs.filter(
-      (spec) =>
-        spec.project.name === name &&
-        (job.selection?.mode !== 'files' || job.selection.files.includes(resolve(spec.moduleId))),
+      (spec) => spec.project.name === name && (!requested || requested(resolve(spec.moduleId))),
     );
     for (const spec of selected) {
       if (this.nodeFiles.has(spec.moduleId)) continue;
@@ -1430,4 +1432,11 @@ function isTransformService(value: unknown): value is TransformService {
     value !== null &&
     typeof (value as { fetch?: unknown }).fetch === 'function'
   );
+}
+
+/** Keep single-file lanes cheap and index larger selections once per filter. */
+function fileMatcher(files: readonly string[]): (file: string) => boolean {
+  if (files.length <= 1) return (file) => files.includes(file);
+  const index = new Set(files);
+  return (file) => index.has(file);
 }
