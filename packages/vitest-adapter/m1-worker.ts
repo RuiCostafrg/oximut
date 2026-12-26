@@ -7,7 +7,7 @@ import { type Request, type Result, restoreCoverageMaps, selectionMatches } from
 import { ownTemporaryFiles } from './temp-dir.ts';
 import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
-import { SelectionSupport, selectedSpecification } from './m3-selection.ts';
+import { indexProbes, SelectionSupport, selectedSpecification } from './m3-selection.ts';
 
 // Vitest's watchdog adds a process to every job and nothing here needs it; see vitest-watchdog.cjs.
 createRequire(import.meta.url)('./vitest-watchdog.cjs').install();
@@ -45,6 +45,7 @@ async function command(name: string, args: Request): Promise<unknown> {
     if (vitest) throw new Error('Already initialized');
     if (version !== '5.1.2') throw new Error(`Unsupported Vitest ${version}; expected 5.1.2`);
     const mutation = args.mutation;
+    const probes = indexProbes(job.collectCoverage);
     vitest = await createVitest(
       'test',
       {
@@ -73,14 +74,14 @@ async function command(name: string, args: Request): Promise<unknown> {
             name: 'oximut-m1-mutation',
             enforce: 'pre',
             transform(_code, id) {
-              const probe = job.collectCoverage?.find(
-                (probe) => resolve(id.split('?')[0]) === resolve(probe.file),
-              );
+              if (!probes && !mutation) return;
+              const file = resolve(id.split('?')[0]);
+              const probe = probes?.get(file);
               if (probe) {
-                selectionSupport.observed.add(resolve(probe.file));
+                selectionSupport.observed.add(file);
                 return { code: probe.code, map: JSON.stringify(probe.map) };
               }
-              if (mutation && resolve(id.split('?')[0]) === resolve(mutation.file)) {
+              if (mutation && file === resolve(mutation.file)) {
                 return { code: mutation.code, map: JSON.stringify(mutation.map) };
               }
             },

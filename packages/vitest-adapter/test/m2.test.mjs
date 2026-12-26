@@ -397,7 +397,7 @@ test('M2 fresh-thread switching, coverage and worker isolation', { timeout: 1200
     `import { test, expect } from 'vitest';
 import { appendFileSync } from 'node:fs';
 import { threadId } from 'node:worker_threads';
-import * as subject from './source';
+import * as subject from './source.ts?variant';
 let state = 0;
 appendFileSync(${JSON.stringify(join(s.root, 'session/threads'))}, JSON.stringify({pid: process.pid, threadId, state: state++})+'\\n');
 test('enabled', () => { subject.hit?.(); expect(state).toBe(1); expect(subject.enabled).toBe(true); });`,
@@ -411,7 +411,8 @@ test('enabled', () => { subject.hit?.(); expect(state).toBe(1); expect(subject.e
     code: `export const enabled = true; export function hit() { globalThis.__oximut_m3_hit__?.("${'a'.repeat(64)}"); }`,
     map: { version: 3, sources: ['source.ts'], mappings: 'AAAA', names: [] },
   };
-  const coverage = await run('', null, { collectCoverage: [probe] });
+  const alias = { ...probe, file: `${s.root}/./source.ts`, code: 'export const enabled = false;' };
+  const coverage = await run('', null, { collectCoverage: [probe, alias] });
   assert.equal(coverage.outcome, 'passed');
   assert.equal(coverage.coverage.complete, true);
   assert.equal(coverage.coverage.hits[0].mutantId, 'a'.repeat(64));

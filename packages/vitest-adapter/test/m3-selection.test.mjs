@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { attachBaselineEvidence } from '../baseline-evidence.ts';
 import { MAX_RESPONSE_BYTES } from '../protocol.mjs';
-import { SelectionSupport, selectedSpecification } from '../m3-selection.ts';
+import { indexProbes, SelectionSupport, selectedSpecification } from '../m3-selection.ts';
+
+test('probe lookup keeps the first resolved match and distinguishes empty from absent', () => {
+  assert.equal(indexProbes(undefined), undefined);
+  assert.equal(indexProbes([]).size, 0);
+  const first = { file: 'src/example.ts' };
+  const absolute = resolve(first.file);
+  const other = { file: 'src/other.ts' };
+  const probes = indexProbes([first, { file: absolute }, other]);
+  assert.equal(probes.size, 2);
+  assert.equal(probes.get(absolute), first);
+  assert.equal(probes.get(resolve(other.file)), other);
+  assert.equal(probes.get(resolve('missing.ts')), undefined);
+});
 
 const root = '/project';
 const id = (index) => index.toString(16).padStart(64, '0');
