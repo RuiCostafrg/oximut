@@ -437,21 +437,20 @@ impl Fingerprint {
 // ---------------------------------------------------------------------------
 // Node IPC channel (JSON serialization: one JSON document per line).
 
-/// Splits complete lines out of `buffer`, bounding each message.
-fn take_messages(buffer: &mut Vec<u8>) -> Result<Vec<serde_json::Value>, String> {
+/// Only the new chunk can contain delimiters. Keep the unfinished line across requests.
+fn take_messages(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<Vec<serde_json::Value>, String> {
     let mut messages = vec![];
-    while let Some(end) = buffer.iter().position(|&byte| byte == b'\n') {
-        let line: Vec<u8> = buffer.drain(..=end).collect();
-        if line.len() > MAX_MESSAGE_BYTES {
+    for part in chunk.split_inclusive(|&byte| byte == b'\n') {
+        // The delimiter counts toward the limit, even when it arrives separately.
+        if buffer.len() + part.len() > MAX_MESSAGE_BYTES {
             return Err("controller message exceeds the response limit".into());
         }
-        messages.push(
-            serde_json::from_slice(&line[..line.len() - 1])
-                .map_err(|e| format!("malformed controller message: {e}"))?,
-        );
-    }
-    if buffer.len() > MAX_MESSAGE_BYTES {
-        return Err("controller message exceeds the response limit".into());
+        buffer.extend_from_slice(part);
+        if let Some(line) = buffer.strip_suffix(b"\n") {
+            let message = serde_json::from_slice(line);
+            buffer.clear();
+            messages.push(message.map_err(|e| format!("malformed controller message: {e}"))?);
+        }
     }
     Ok(messages)
 }
@@ -720,7 +719,36 @@ impl Controller {
         self.send(id, command, args, deadline)?;
         let mut chunk = [0u8; 65536];
         loop {
-            for message in take_messages(&mut self.buffer).map_err(Wait::Failed)? {
+            let count = match self.channel.read(&mut chunk) {
+                Ok(0) => {
+                    // Never block on the child here; cleanup reaps it.
+                    let status = self.child.try_wait().ok().flatten();
+                    self.reaped |= status.is_some();
+                    return Err(Wait::Failed(format!(
+                        "Controller exited ({})",
+                        status.map_or_else(|| "channel closed".into(), |s| s.to_string())
+                    )));
+                }
+                Ok(count) => count,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(Wait::Deadline);
+                    }
+                    poll(
+                        self.channel.as_raw_fd(),
+                        libc::POLLIN,
+                        (deadline - now).min(Duration::from_millis(100)),
+                    )
+                    .map_err(Wait::Failed)?;
+                    continue;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    return Err(Wait::Failed(format!("Controller channel closed: {error}")));
+                }
+            };
+            for message in take_messages(&mut self.buffer, &chunk[..count]).map_err(Wait::Failed)? {
                 if message.get("protocol") != Some(&serde_json::json!(1))
                     || message.get("id").and_then(serde_json::Value::as_u64) != Some(id)
                 {
@@ -741,34 +769,6 @@ impl Controller {
                         .cloned()
                         .unwrap_or(serde_json::Value::Null),
                 ));
-            }
-            match self.channel.read(&mut chunk) {
-                Ok(0) => {
-                    // Never block on the child here; cleanup reaps it.
-                    let status = self.child.try_wait().ok().flatten();
-                    self.reaped |= status.is_some();
-                    return Err(Wait::Failed(format!(
-                        "Controller exited ({})",
-                        status.map_or_else(|| "channel closed".into(), |s| s.to_string())
-                    )));
-                }
-                Ok(count) => self.buffer.extend_from_slice(&chunk[..count]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err(Wait::Deadline);
-                    }
-                    poll(
-                        self.channel.as_raw_fd(),
-                        libc::POLLIN,
-                        (deadline - now).min(Duration::from_millis(100)),
-                    )
-                    .map_err(Wait::Failed)?;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => {
-                    return Err(Wait::Failed(format!("Controller channel closed: {error}")));
-                }
             }
         }
     }
@@ -1729,25 +1729,48 @@ mod tests {
     }
 
     #[test]
-    fn messages_split_on_lines_and_stay_bounded() {
-        let mut buffer = b"{\"id\":1}\n{\"id\":2}\n{\"id\":".to_vec();
-        let messages = take_messages(&mut buffer).unwrap();
+    fn messages_split_on_lines_and_report_malformed_json() {
+        let mut buffer = vec![];
+        let messages = take_messages(&mut buffer, b"{\"id\":1}\n{\"id\":2}\n{\"id\":").unwrap();
         assert_eq!(
             messages,
             vec![serde_json::json!({"id": 1}), serde_json::json!({"id": 2})]
         );
         assert_eq!(buffer, b"{\"id\":");
-        buffer.extend_from_slice(b"3}\n");
         assert_eq!(
-            take_messages(&mut buffer).unwrap(),
+            take_messages(&mut buffer, b"3}\n").unwrap(),
             vec![serde_json::json!({"id": 3})]
         );
-        assert!(take_messages(&mut b"{bad\n".to_vec()).is_err());
-        let mut oversized = vec![b' '; MAX_MESSAGE_BYTES + 1];
-        assert!(take_messages(&mut oversized).is_err());
-        let mut long_line = vec![b' '; MAX_MESSAGE_BYTES];
-        long_line.extend_from_slice(b"1\n");
-        assert!(take_messages(&mut long_line).is_err());
+        assert!(buffer.is_empty());
+        assert!(take_messages(&mut buffer, b"{bad").unwrap().is_empty());
+        assert!(
+            take_messages(&mut buffer, b"\n")
+                .unwrap_err()
+                .starts_with("malformed controller message")
+        );
+    }
+
+    #[test]
+    fn fragmented_messages_count_the_newline_toward_the_limit() {
+        let mut buffer = vec![];
+        let mut line = vec![b' '; MAX_MESSAGE_BYTES - 1];
+        line[0] = b'1';
+        for part in line.chunks(256) {
+            assert!(take_messages(&mut buffer, part).unwrap().is_empty());
+        }
+        assert_eq!(
+            take_messages(&mut buffer, b"\n").unwrap(),
+            vec![serde_json::json!(1)]
+        );
+        assert!(buffer.is_empty());
+        line.push(b' ');
+        assert!(take_messages(&mut buffer, &line).unwrap().is_empty());
+        for suffix in [b"\n", b" "] {
+            assert_eq!(
+                take_messages(&mut buffer.clone(), suffix).unwrap_err(),
+                "controller message exceeds the response limit"
+            );
+        }
     }
 
     #[test]
