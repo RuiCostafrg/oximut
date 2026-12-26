@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     env, fs,
-    io::{Read, Write},
+    io::{BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     time::Instant,
@@ -81,7 +81,7 @@ fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
     if file.metadata().map_err(|e| e.to_string())?.len() > 128 * 1024 * 1024 {
         return Err("entry-too-large".into());
     }
-    serde_json::from_reader(file.take(128 * 1024 * 1024 + 1))
+    serde_json::from_reader(BufReader::new(file.take(128 * 1024 * 1024 + 1)))
         .map_err(|_| "entry-corrupt-or-incompatible".into())
 }
 
