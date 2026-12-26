@@ -11,6 +11,7 @@ use std::{
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::Instant,
 };
 
@@ -87,13 +88,121 @@ fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Artifact {
+struct Artifact {
     schema_version: u32,
     complete: bool,
     fingerprint: String,
     checksum: String,
-    generated: oximut_instrument::Generated,
-    probe: Option<Result<Mutation, String>>,
+    payload: Payload,
+}
+
+// Only the private cache omits repeated modules. Static generation and switching
+// fallbacks keep the full representation, including any independent probe.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+enum Payload {
+    Full(oximut_instrument::Generated, Probe),
+    Shared {
+        code: Arc<str>,
+        map: Arc<serde_json::Value>,
+        mutants: Vec<Site>,
+        diagnostics: Vec<String>,
+        probe: Option<Result<(String, String), String>>,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Site {
+    id: String,
+    file: String,
+    operator: String,
+    original: String,
+    replacement: String,
+    location: oximut_core::Location,
+    load_time: bool,
+}
+
+impl Payload {
+    fn pack((generated, probe): Instrumented) -> Self {
+        let Some(first) = generated.mutants.first() else {
+            return Self::Full(generated, probe);
+        };
+        let shared = |code, map| Arc::ptr_eq(&first.code, code) && Arc::ptr_eq(&first.map, map);
+        if !generated.mutants.iter().all(|m| shared(&m.code, &m.map))
+            || matches!(&probe, Some(Ok(p)) if !shared(&p.code, &p.map))
+        {
+            return Self::Full(generated, probe);
+        }
+        Self::Shared {
+            code: first.code.clone(),
+            map: first.map.clone(),
+            diagnostics: generated.diagnostics,
+            mutants: generated
+                .mutants
+                .into_iter()
+                .map(|m| Site {
+                    id: m.id,
+                    file: m.file,
+                    operator: m.operator,
+                    original: m.original,
+                    replacement: m.replacement,
+                    location: m.location,
+                    load_time: m.load_time,
+                })
+                .collect(),
+            probe: probe.map(|result| result.map(|p| (p.id, p.file))),
+        }
+    }
+
+    fn unpack(self) -> Instrumented {
+        match self {
+            Self::Full(generated, probe) => (generated, probe),
+            Self::Shared {
+                code,
+                map,
+                mutants,
+                diagnostics,
+                probe,
+            } => {
+                let mutants = mutants
+                    .into_iter()
+                    .map(|site| Mutant {
+                        id: site.id,
+                        file: site.file,
+                        operator: site.operator,
+                        original: site.original,
+                        replacement: site.replacement,
+                        location: site.location,
+                        load_time: site.load_time,
+                        code: code.clone(),
+                        map: map.clone(),
+                    })
+                    .collect();
+                let probe = probe.map(|result| {
+                    result.map(|(id, file)| Mutation {
+                        id,
+                        file,
+                        code,
+                        map,
+                    })
+                });
+                (
+                    oximut_instrument::Generated {
+                        mutants,
+                        diagnostics,
+                    },
+                    probe,
+                )
+            }
+        }
+    }
+
+    fn checksum(&self) -> Result<String, String> {
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -334,40 +443,28 @@ impl Cache {
             .directory
             .join("instrumentation")
             .join(format!("{key}.json"));
-        if self.report.enabled {
-            if let Ok(mut entry) = read::<Artifact>(&location)
-                && entry.schema_version == SCHEMA
-                && entry.complete
-                && entry.fingerprint == key
-                && entry.checksum
-                    == digest(
-                        &serde_json::to_vec(&(&entry.generated, &entry.probe))
-                            .map_err(|e| e.to_string())?,
-                    )
-            {
-                self.report.instrumentation_hits += 1;
-                entry.generated.share_modules();
-                return Ok((entry.generated, entry.probe));
-            }
-            self.report.instrumentation_misses += 1;
+        if let Ok(entry) = read::<Artifact>(&location)
+            && entry.schema_version == SCHEMA
+            && entry.complete
+            && entry.fingerprint == key
+            && entry.checksum == entry.payload.checksum()?
+        {
+            self.report.instrumentation_hits += 1;
+            return Ok(entry.payload.unpack());
         }
-        let (generated, probe) = instrument(options, identity, path, source)?;
-        let checksum =
-            digest(&serde_json::to_vec(&(&generated, &probe)).map_err(|e| e.to_string())?);
+        self.report.instrumentation_misses += 1;
+        let payload = Payload::pack(instrument(options, identity, path, source)?);
         let entry = Artifact {
             schema_version: SCHEMA,
             complete: true,
             fingerprint: key,
-            checksum,
-            generated,
-            probe,
+            checksum: payload.checksum()?,
+            payload,
         };
-        if self.report.enabled
-            && let Err(error) = atomic(&location, &entry)
-        {
+        if let Err(error) = atomic(&location, &entry) {
             self.report.persistence = format!("instrumentation-write-failed: {error}");
         }
-        Ok((entry.generated, entry.probe))
+        Ok(entry.payload.unpack())
     }
     pub fn prepare(&mut self, options: &Options) -> Option<Outcomes> {
         self.prepare_attempt(options, true)
@@ -1452,6 +1549,54 @@ mod tests {
         );
     }
     #[test]
+    fn instrumentation_round_trips_shared_static_and_failed_probes() {
+        let source = "export const x = 1 + 2; export const f = (a:number) => a + 3;";
+        for (execution, selection, prefix, shared) in [
+            (Execution::Persistent, true, "", true),
+            (Execution::Persistent, false, "", true),
+            (Execution::Persistent, true, "// __oximut_m3_hit__\n", true),
+            (Execution::Persistent, true, "// __oxs\n", false),
+            (Execution::Fresh, true, "", false),
+        ] {
+            let (root, mut opts, _) = project();
+            opts.execution = execution;
+            opts.test_selection = selection;
+            opts.mutators = ["arithmetic".to_owned()].into_iter().collect();
+            let path = root.path().join("source.ts");
+            let source = format!("{prefix}{source}");
+            let expected = instrument(&opts, "source.ts", &path, &source).unwrap();
+            let mut cache = cache(root.path());
+            for _ in 0..2 {
+                let actual = cache.artifact(&opts, "source.ts", &path, &source).unwrap();
+                assert!(same(&expected, &actual));
+                let mutants = &actual.0.mutants;
+                assert_eq!(mutants.len(), 2);
+                assert_eq!(Arc::ptr_eq(&mutants[0].code, &mutants[1].code), shared);
+                if shared {
+                    assert!(Arc::ptr_eq(&mutants[0].map, &mutants[1].map));
+                    if let Some(Ok(probe)) = &actual.1 {
+                        assert!(Arc::ptr_eq(&mutants[0].code, &probe.code));
+                        assert!(Arc::ptr_eq(&mutants[0].map, &probe.map));
+                    }
+                }
+            }
+            if shared {
+                let entry = fs::read_dir(root.path().join(".oximut/cache/instrumentation"))
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let json = fs::read_to_string(entry).unwrap();
+                assert_eq!(json.matches(r#""code":"#).count(), 1);
+                assert_eq!(json.matches(r#""map":"#).count(), 1);
+            }
+            assert_eq!(cache.report.instrumentation_hits, 1);
+            assert_eq!(cache.report.instrumentation_misses, 1);
+        }
+    }
+
+    #[test]
     fn corrupt_and_future_instrumentation_is_a_cold_miss() {
         let (root, options, _) = project();
         let mut cache = cache(root.path());
@@ -1475,7 +1620,7 @@ mod tests {
         let original: serde_json::Value =
             serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
         let mut corrupt = original.clone();
-        corrupt["generated"]["mutants"] = serde_json::json!([]);
+        corrupt["payload"]["Shared"]["code"] = serde_json::json!("tampered");
         fs::write(&entry, serde_json::to_vec(&corrupt).unwrap()).unwrap();
         assert_eq!(
             cache
@@ -1486,6 +1631,15 @@ mod tests {
                 .len(),
             1
         );
+        let mut legacy = original.clone();
+        legacy.as_object_mut().unwrap().remove("payload");
+        legacy["generated"] =
+            serde_json::to_value(instrument(&options, "source.ts", &path, &source).unwrap().0)
+                .unwrap();
+        fs::write(&entry, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        cache
+            .artifact(&options, "source.ts", &path, &source)
+            .unwrap();
         let mut future = original;
         future["schemaVersion"] = serde_json::json!(SCHEMA + 1);
         fs::write(&entry, serde_json::to_vec(&future).unwrap()).unwrap();
@@ -1501,7 +1655,7 @@ mod tests {
         cache
             .artifact(&options, "source.ts", &path, &source)
             .unwrap();
-        assert_eq!(cache.report.instrumentation_misses, 3);
+        assert_eq!(cache.report.instrumentation_misses, 4);
         assert_eq!(cache.report.instrumentation_hits, 1);
     }
     #[test]
