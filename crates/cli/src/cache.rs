@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     env, fs,
-    io::{BufReader, Read, Write},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -59,13 +59,21 @@ fn file_hash_counted(path: &Path, profile: &mut FingerprintProfile) -> Result<St
     Ok(hex_digest(&hash.finalize()))
 }
 
+fn write_entry(parent: &Path, value: &impl Serialize) -> Result<tempfile::NamedTempFile, String> {
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    {
+        let mut writer = BufWriter::new(&mut temporary);
+        serde_json::to_writer(&mut writer, value).map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
+    }
+    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+    Ok(temporary)
+}
+
 pub fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let parent = path.parent().ok_or("cache path has no parent")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut temporary, value).map_err(|e| e.to_string())?;
-    temporary.flush().map_err(|e| e.to_string())?;
-    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+    let temporary = write_entry(parent, value)?;
     temporary.persist(path).map_err(|e| e.to_string())?;
     fs::File::open(parent)
         .and_then(|file| file.sync_all())
@@ -698,11 +706,7 @@ impl Cache {
         let result = (|| -> Result<Publication, String> {
             let parent = path.parent().ok_or("cache directory missing")?;
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            let mut temporary =
-                tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-            serde_json::to_writer(&mut temporary, &entry).map_err(|e| e.to_string())?;
-            temporary.flush().map_err(|e| e.to_string())?;
-            temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+            let temporary = write_entry(parent, &entry)?;
             Ok(Publication { temporary, path })
         })();
         match result {
@@ -1191,6 +1195,21 @@ fn hash_environment(
 mod tests {
     use super::*;
     use oximut_core::Provenance;
+    #[test]
+    fn atomic_preserves_compact_json_on_failed_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("entry.json");
+        let value = vec!["a\"b\nc"; 4096];
+        atomic(&path, &value).unwrap();
+        let expected = serde_json::to_vec(&value).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+
+        // JSON cannot encode a tuple as an object key.
+        let invalid = std::collections::BTreeMap::from([((1, 2), true)]);
+        assert!(atomic(&path, &invalid).is_err());
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 
     fn options(root: &Path) -> Options {
         Options {
