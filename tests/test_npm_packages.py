@@ -378,16 +378,33 @@ class MainLauncherTest(unittest.TestCase):
     def test_forwards_termination_to_the_wrapper(self):
         marker = self.root / "terminated"
         self.write_wrapper(f"trap 'touch {marker}; exit 0' TERM\necho ready\nwhile :; do sleep 0.1; done")
-        self.fake.write_text("Object.defineProperty(process,'platform',{value:'linux'});"
-                             "Object.defineProperty(process,'arch',{value:'x64'});")
-        process = subprocess.Popen(["node", "--require", str(self.fake), str(self.launcher)],
-                                   cwd=self.root, stdout=subprocess.PIPE, text=True)
-        self.addCleanup(process.kill)
-        self.addCleanup(process.stdout.close)
-        self.assertEqual(process.stdout.readline(), "ready\n")
-        process.send_signal(signal.SIGTERM)
-        self.assertEqual(process.wait(timeout=15), 0)
-        self.assertTrue(marker.exists())
+        # Hold spawn open until we signal the launcher, even on a fast machine.
+        self.fake.write_text("""
+            Object.defineProperty(process, 'platform', {value: 'linux'});
+            Object.defineProperty(process, 'arch', {value: 'x64'});
+            const cp = require('node:child_process');
+            const spawn = cp.spawn;
+            cp.spawn = (...args) => {
+              const child = spawn(...args);
+              require('node:fs').readSync(0, Buffer.alloc(1), 0, 1, null);
+              return child;
+            };
+        """)
+        with subprocess.Popen(["node", "--require", str(self.fake), str(self.launcher)],
+                              cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, start_new_session=True) as process:
+            try:
+                self.assertEqual(process.stdout.readline(), "ready\n")
+                process.send_signal(signal.SIGTERM)
+                process.stdin.close()
+                self.assertEqual(process.wait(timeout=15), 0)
+                self.assertTrue(marker.exists())
+            finally:
+                # A launcher killed before forwarding can leave the wrapper running.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def test_reports_a_missing_or_unusable_wrapper(self):
         result = self.run_launcher()

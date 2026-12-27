@@ -38,10 +38,9 @@ try {
 }
 
 const wrapper = path.join(path.dirname(manifest), 'bin', 'oximut-npm');
-const child = spawn(wrapper, process.argv.slice(2), { stdio: 'inherit' });
 
-// Node cannot replace itself with the wrapper, so pass termination requests on
-// instead of leaving the runtime running after this process dies.
+// The wrapper can report readiness before spawn returns. Register first so
+// Node queues signals until the event loop resumes with child initialized.
 const FORWARDED = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const forwarders = FORWARDED.map((signal) => {
   const forward = () => child.kill(signal);
@@ -49,6 +48,7 @@ const forwarders = FORWARDED.map((signal) => {
   return [signal, forward];
 });
 
+const child = spawn(wrapper, process.argv.slice(2), { stdio: 'inherit' });
 child.on('error', (error) => {
   if (error.code === 'ENOENT' && !fs.existsSync(wrapper)) {
     fail(`the wrapper at ${wrapper} is missing. Reinstall @lotinha/oximut.`);
