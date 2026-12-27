@@ -1926,6 +1926,7 @@ fn generate_with(
     let mut seen = std::collections::HashMap::new();
     let no_code: Arc<str> = Arc::from("");
     let no_map = Arc::new(serde_json::Value::Null);
+    let mut scratch = Allocator::default();
     for edit in collector.edits {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
@@ -1971,7 +1972,9 @@ fn generate_with(
             continue;
         }
         // Reparse replacements: grammar-invalid transformations never reach Vitest.
-        let transformed = Parser::new(&allocator, &code, source_type).parse();
+        // Each validation tree is needed only until we check its diagnostics.
+        scratch.reset();
+        let transformed = Parser::new(&scratch, &code, source_type).parse();
         if transformed.fatal_error || !transformed.diagnostics.is_empty() {
             collector
                 .diagnostics
