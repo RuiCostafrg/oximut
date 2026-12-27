@@ -791,3 +791,40 @@ test('bounded heap', { timeout: 15000 }, async () => {
   assert.equal(again.lanes[0].outcome, 'passed');
   await c.close();
 });
+
+test('lane file selection preserves spec order and multiplicity within the project', async () => {
+  const lanes = new SharedLanes();
+  const name = 'oximut-lane-0';
+  const spec = (moduleId, project = name) => ({ moduleId, project: { name: project } });
+  const a = spec('a.test.ts');
+  const b = spec('b.test.ts');
+  const c = spec('c.test.ts');
+  const specs = [b, spec(a.moduleId, 'other'), a, c, b];
+  for (const { moduleId } of specs) lanes.nodeFiles.add(moduleId);
+  const files = [resolve(a.moduleId), resolve(a.moduleId), resolve(b.moduleId)];
+  const selected = await lanes.plan(specs, name, { selection: { mode: 'files', files } });
+  assert.deepEqual(selected.selected, [b, a, b]);
+  assert.deepEqual(selected.files, [b.moduleId, a.moduleId, b.moduleId]);
+  const full = await lanes.plan(specs, name, { selection: { mode: 'full', files: [] } });
+  assert.deepEqual(full.selected, [b, a, c, b]);
+  const empty = await lanes.plan(specs, name, { selection: { mode: 'files', files: [] } });
+  assert.deepEqual(empty.selected, []);
+});
+
+test('a lane still requires every planned report including duplicate file ids', () => {
+  const lanes = new SharedLanes();
+  const name = 'oximut-lane-0';
+  lanes.files.set(name, ['a', 'a']);
+  const module = {
+    project: { name },
+    moduleId: 'a',
+    state: () => 'passed',
+    errors: () => [],
+    children: { allSuites: () => [], allTests: () => [{ result: () => ({ state: 'passed' }) }] },
+  };
+  const partial = [module, { ...module, moduleId: 'b' }, { ...module, project: { name: 'other' } }];
+  const result = lanes.laneResult({}, 0, partial, false, 16);
+  assert.equal(result.tests.passed, 1);
+  assert.equal(result.outcome, 'infrastructure-error');
+  assert.equal(lanes.laneResult({}, 0, [...partial, module], false, 16).outcome, 'passed');
+});
