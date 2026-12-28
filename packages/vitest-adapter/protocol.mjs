@@ -104,6 +104,11 @@ export function restoreCoverageMaps(request) {
 
 /** @param {unknown} value @returns {asserts value is Request} */
 export function validateRequest(value) {
+  validateJob(value);
+}
+
+/** @param {unknown} value @param {unknown[]} [validatedResident] */
+function validateJob(value, validatedResident) {
   if (!record(value) || value.protocol !== 1)
     throw new Error('Unsupported or missing protocol (expected 1)');
   if (!identity(value.runId) || !identity(value.jobId)) throw new Error('Invalid runId or jobId');
@@ -177,9 +182,12 @@ export function validateRequest(value) {
         ids.has(job.jobId)
       )
         throw new Error('Invalid lane assignment');
-      validateRequest(job);
-      const sameArray = Array.isArray(value.resident) && job.resident === value.resident;
-      if (!sameArray && JSON.stringify(job.resident) !== JSON.stringify(value.resident))
+      // Lane assignment guarantees the same root. Only the resident transforms
+      // can be reused after the first alias passes, never the job's own checks.
+      validateJob(job, validatedResident);
+      if (Array.isArray(value.resident) && job.resident === value.resident)
+        validatedResident = value.resident;
+      else if (JSON.stringify(job.resident) !== JSON.stringify(value.resident))
         throw new Error('Lanes require identical resident modules');
       ids.add(job.jobId);
     }
@@ -234,7 +242,7 @@ export function validateRequest(value) {
       !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(value.coverageMaps))
   )
     throw new Error('coverageMaps must be a plain file name and needs coverageDir');
-  if (value.resident !== undefined) {
+  if (value.resident !== undefined && value.resident !== validatedResident) {
     if (!Array.isArray(value.resident) || value.resident.length === 0)
       throw new Error('Resident transforms must be a nonempty array');
     const files = new Set();
