@@ -504,6 +504,7 @@ static void Find(void) {
 }
 static void Take(void) {
   mmap((void*)range, getpagesize(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  write(2, "handler ran\\n", 12);
 }
 __attribute__((constructor)) static void Register(void) {
   pthread_atfork(Find, NULL, Take);
@@ -535,7 +536,6 @@ for (const { title, setting, greedy } of [
     }
     const result = spawnSync(process.execPath, args, { encoding: 'utf8', env, timeout: 30000 });
     assert.equal(result.status, 0, result.stderr);
-    if (greedy) assert.equal(result.stderr, 'handler ready\n');
     const { statuses, pages } = JSON.parse(result.stdout);
     assert.deepEqual(statuses, Array(5).fill(0), result.stderr);
     if (setting === '0') assert.deepEqual(pages, Array(5).fill(-1));
@@ -544,5 +544,7 @@ for (const { title, setting, greedy } of [
         pages.every((count) => count > 0),
         `JIT pages ${pages}`,
       );
+    // Every child ran the handler, and none was forked a second time.
+    if (greedy) assert.equal(result.stderr, `handler ready\n${'handler ran\n'.repeat(5)}`);
   });
 }

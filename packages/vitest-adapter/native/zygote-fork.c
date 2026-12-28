@@ -390,11 +390,14 @@ static pid_t JitFork(void) {
   }
   close(status_pipe[0]);
   if (pid > 0 && !ok) {
-    // Something else took the address in the child: reap it and never try again.
+    // The child could not rebuild the range: reap it and never try again.
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
     }
     jit_disabled = 1;
-    return -2;
+    if (!jit_broken) return -2;
+    // The range is still shared, so not even a plain fork() is safe.
+    errno = EFAULT;
+    return -1;
   }
   errno = fork_errno;
   return pid;
