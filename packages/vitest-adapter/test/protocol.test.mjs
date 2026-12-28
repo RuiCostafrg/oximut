@@ -183,6 +183,29 @@ test('compact lane decoding restores exact values and aliases instead of stringi
   assert.equal(strings, 4);
 });
 
+test('compact lanes validate the shared array again on each request', () => {
+  const batch = structuredClone(compactLaneRequest());
+  runtime.restoreLaneResidents(batch);
+  runtime.validateRequest(batch);
+  batch.resident.push({ ...mutation, file: '/project/./source.ts' });
+  assert.throws(() => runtime.validateRequest(batch), /Duplicate resident transform file/);
+});
+
+test('a valid first lane cannot hide invalid later jobs or distinct resident arrays', () => {
+  for (const [fields, error] of [
+    [{ workers: 0 }, /Invalid workers/],
+    [{ selection: {} }, /Invalid test selection/],
+    [{ mutation: null }, /Invalid mutation/],
+    [{ resident: [null] }, /Invalid mutation/],
+    [{ resident: [{ ...mutation, code: 'different' }] }, /identical resident modules/],
+  ]) {
+    const batch = structuredClone(compactLaneRequest());
+    runtime.restoreLaneResidents(batch);
+    Object.assign(batch.lanes[1], fields);
+    assert.throws(() => runtime.validateRequest(batch), error);
+  }
+});
+
 test('compact lanes resolve mutation references against the resident modules', () => {
   const batch = JSON.parse(JSON.stringify(compactLaneRequest()));
   const expanded = structuredClone(batch);

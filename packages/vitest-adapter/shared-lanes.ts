@@ -289,9 +289,14 @@ export class SharedLanes {
           this.laneCpuBudgets.set(`oximut-lane-${index}`, job.cpuBudgetMs);
       }
     const modules = new Map<string, NonNullable<Request['mutation']>>();
+    let previousResident: Request['resident'];
     for (const job of jobs) {
       // Active-only modules cannot be served under one URL in concurrent lanes.
-      for (const module of job.resident ?? []) modules.set(resolve(module.file), module);
+      // Compact lanes share one array. A different array can overwrite entries.
+      if (job.resident !== previousResident) {
+        for (const module of job.resident ?? []) modules.set(resolve(module.file), module);
+        previousResident = job.resident;
+      }
       const active = job.mutation!;
       const existing = modules.get(resolve(active.file));
       if (!existing)
