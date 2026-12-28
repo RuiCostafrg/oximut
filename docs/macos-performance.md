@@ -69,9 +69,9 @@ of it in use, and XNU does not copy-on-write `MAP_JIT` memory: `fork()` walks th
 | Node with the range left out and rebuilt | 0.35 ms (`fork()` alone) |
 
 Node offers no flag to shrink the range, and `--jitless` would slow the tests and remove WebAssembly.
-So the zygote addon leaves the range out of the child (`minherit(VM_INHERIT_NONE)`), and the child
-maps a new `MAP_JIT` region at the same address and copies in the pages that hold code, which the
-parent saved first ([zygote.md](zygote.md#macos)). In real runs that was 20 to 46 pages (320 to
+So the zygote addon does not have the range copied, and the child maps a new `MAP_JIT` region at the
+same address and copies in the pages that hold code, which the parent saved first
+([zygote.md](zygote.md#macos)). In real runs that was 20 to 46 pages (320 to
 740 KiB) per fork, with no fallback in 681 forks on ufo. Per mutant, in the same traced runs:
 
 | ms, median | `fork()` call (parent) | fork request to run | worker exit |

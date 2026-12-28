@@ -196,9 +196,12 @@ static int last_jit_pages = -1;
 // V8 keeps its compiled code in a MAP_JIT code range (256 MiB on arm64 macOS,
 // almost all of it untouched). XNU does not copy-on-write MAP_JIT memory: fork()
 // walks the whole range, which made one fork of a Vitest process cost 4 to 9 ms
-// instead of well under 1 ms. So the range is left out of the child
-// (VM_INHERIT_NONE), and the child maps a fresh MAP_JIT region at the same
-// address and copies in only the pages in use, which the parent saved first.
+// instead of well under 1 ms. So the child only shares the range
+// (VM_INHERIT_SHARE), which copies nothing, and before any JavaScript runs it
+// replaces it with a fresh MAP_JIT region at the same address and copies in only
+// the pages in use, which the parent saved first. Sharing keeps the address taken
+// until then: before fork() returns in the child, the system's malloc can map new
+// memory, and in a hole of that size (VM_INHERIT_NONE) it did so now and then.
 // Anything unexpected falls back to a plain fork(). `OXIMUT_JIT_FORK=0` turns
 // this off.
 #define JIT_VM_TAG 255          // V8's mmap tag
@@ -326,11 +329,13 @@ static int InheritJit(int inherit) {
   return result;
 }
 
-// In the child, before any JavaScript can run: the code range back where it was.
-// MAP_JIT excludes MAP_FIXED, so the address is a hint that must be honored.
+// In the child, before any JavaScript can run: its own code range where the shared
+// one is. MAP_JIT excludes MAP_FIXED, so the shared range is unmapped first and the
+// address is a hint that must be honored; nothing may map memory in between.
 static int RestoreJit(void) {
   for (int r = 0; r < jit_count; r++) {
     void* wanted = (void*)jit_regions[r].start;
+    if (munmap(wanted, jit_regions[r].size) != 0) return -1;
     if (mmap(wanted, jit_regions[r].size, PROT_READ | PROT_WRITE | PROT_EXEC,
              MAP_PRIVATE | MAP_ANON | MAP_JIT, VM_MAKE_TAG(JIT_VM_TAG), 0) != wanted)
       return -1;
@@ -344,7 +349,7 @@ static int RestoreJit(void) {
   return 0;
 }
 
-// fork() that leaves the JIT code range out and has the child rebuild it before
+// fork() that does not copy the JIT code range and has the child rebuild it before
 // either side goes on. Returns -2 when a plain fork() is needed instead (no child
 // is left: a child whose restore failed has been reaped), and -1 like fork() when
 // no further fork of this process is safe.
@@ -356,12 +361,12 @@ static pid_t JitFork(void) {
   if (SaveJit() != 0) return -2;
   int status_pipe[2];
   if (pipe(status_pipe) != 0) return -2;
-  if (InheritJit(VM_INHERIT_NONE) != 0) {
+  if (InheritJit(VM_INHERIT_SHARE) != 0) {
     close(status_pipe[0]);
     close(status_pipe[1]);
     jit_disabled = 1;
     if (InheritJit(VM_INHERIT_COPY) == 0) return -2;
-    // A plain fork() could give the child no code range.
+    // A plain fork() could leave parent and child writing to one code range.
     jit_broken = 1;
     errno = EFAULT;
     return -1;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fork, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
@@ -438,11 +439,15 @@ zygoteTest(
   },
 );
 
-// macOS: fork() leaves V8's MAP_JIT code range out and the child rebuilds it from
+// macOS: fork() does not copy V8's MAP_JIT code range and the child rebuilds it from
 // the pages in use (zygote-fork.c). The child must run code the parent compiled,
 // compile new code in the range and collect garbage; a wrong rebuild crashes it.
 const jitChild = `
 const addon = require(process.argv[1]);
+if (process.argv[2]) {
+  // Not a Node module: loading it only runs its constructor.
+  try { process.dlopen({ exports: {} }, process.argv[2]); } catch {}
+}
 const compiled = Array.from({ length: 30 }, (_, k) =>
   new Function('n', 'let s = 0; for (let i = 0; i < n; i++) s += (i * ' + (k + 3) + ') % 7; return s;'));
 for (const f of compiled) for (let i = 0; i < 200; i++) f(2000);
@@ -472,33 +477,72 @@ let left = 5;
   })();
 })();
 `;
-for (const [setting, skipped] of [
-  [undefined, false],
-  ['0', true],
+// A fork handler that maps memory in the child at the address of the code range when
+// that is free. The system's malloc does so by itself, in about 1 process of 70.
+const greedyForkHandler = `
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <unistd.h>
+static mach_vm_address_t range;
+static void Find(void) {
+  mach_vm_address_t address = 0;
+  range = 0;
+  for (;;) {
+    mach_vm_size_t size = 0;
+    natural_t depth = 0;
+    vm_region_submap_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+    if (mach_vm_region_recurse(mach_task_self(), &address, &size, &depth,
+                               (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS)
+      break;
+    if (!info.is_submap && info.user_tag == 255 && info.protection == VM_PROT_ALL) range = address;
+    address += size;
+  }
+  if (!range) write(2, "no code range\\n", 14);
+}
+static void Take(void) {
+  mmap((void*)range, getpagesize(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+}
+__attribute__((constructor)) static void Register(void) {
+  pthread_atfork(Find, NULL, Take);
+  write(2, "handler ready\\n", 14);
+}
+`;
+for (const { title, setting, greedy } of [
+  { title: 'macOS fork does not copy the JIT code range' },
+  { title: 'macOS fork keeps the JIT code range from other fork handlers', greedy: true },
+  { title: 'macOS fork with OXIMUT_JIT_FORK=0 copies the JIT code range', setting: '0' },
 ]) {
-  zygoteTest(
-    `macOS fork ${skipped ? 'with OXIMUT_JIT_FORK=0 copies' : 'leaves out'} the JIT code range`,
-    { timeout: 60000 },
-    async (t) => {
-      if (process.platform !== 'darwin' || process.arch !== 'arm64')
-        return t.skip('Apple Silicon only');
-      const env = { ...process.env };
-      if (setting === undefined) delete env.OXIMUT_JIT_FORK;
-      else env.OXIMUT_JIT_FORK = setting;
-      const result = spawnSync(
-        process.execPath,
-        ['--single-threaded', '-e', jitChild, builtAddon],
-        { encoding: 'utf8', env, timeout: 30000 },
+  zygoteTest(title, { timeout: 60000 }, async (t) => {
+    if (process.platform !== 'darwin' || process.arch !== 'arm64')
+      return t.skip('Apple Silicon only');
+    const env = { ...process.env };
+    if (setting === undefined) delete env.OXIMUT_JIT_FORK;
+    else env.OXIMUT_JIT_FORK = setting;
+    const args = ['--single-threaded', '-e', jitChild, builtAddon];
+    if (greedy) {
+      const root = await mkdtemp(join(tmpdir(), 'oximut-fork-handler-'));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const library = join(root, 'handler.node');
+      const built = spawnSync('cc', ['-bundle', '-x', 'c', '-o', library, '-'], {
+        input: greedyForkHandler,
+        encoding: 'utf8',
+      });
+      assert.equal(built.status, 0, built.stderr);
+      args.push(library);
+    }
+    const result = spawnSync(process.execPath, args, { encoding: 'utf8', env, timeout: 30000 });
+    assert.equal(result.status, 0, result.stderr);
+    if (greedy) assert.equal(result.stderr, 'handler ready\n');
+    const { statuses, pages } = JSON.parse(result.stdout);
+    assert.deepEqual(statuses, Array(5).fill(0), result.stderr);
+    if (setting === '0') assert.deepEqual(pages, Array(5).fill(-1));
+    else
+      assert.ok(
+        pages.every((count) => count > 0),
+        `JIT pages ${pages}`,
       );
-      assert.equal(result.status, 0, result.stderr);
-      const { statuses, pages } = JSON.parse(result.stdout);
-      assert.deepEqual(statuses, Array(5).fill(0), result.stderr);
-      if (skipped) assert.deepEqual(pages, Array(5).fill(-1));
-      else
-        assert.ok(
-          pages.every((count) => count > 0),
-          `JIT pages ${pages}`,
-        );
-    },
-  );
+  });
 }

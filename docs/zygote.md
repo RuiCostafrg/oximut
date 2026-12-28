@@ -23,10 +23,12 @@ One macOS-specific change makes `fork()` cheap there. V8 keeps compiled code in 
 `MAP_JIT` code range (256 MiB on Apple Silicon, almost all of it untouched), and XNU
 does not copy-on-write `MAP_JIT` memory: `fork()` walks the whole range, which cost 4
 to 9 ms per fork of a Vitest process on a `macos-15` runner, against under 1 ms on
-Linux. The addon therefore leaves the range out of the child
-(`minherit(VM_INHERIT_NONE)`) and the child, before any JavaScript runs, maps a new
-`MAP_JIT` region at the same address and copies in the pages that hold code, which the
-parent saved first. The parent waits for the child to confirm; anything unexpected (a
+Linux. The addon therefore only shares the range with the child
+(`minherit(VM_INHERIT_SHARE)`, which copies nothing) and the child, before any JavaScript
+runs, replaces it with a new `MAP_JIT` region at the same address and copies in the pages
+that hold code, which the parent saved first. Sharing keeps the address taken until then:
+the system's `malloc` can map memory in the child before `fork()` returns, and it must not
+land where the code belongs. The parent waits for the child to confirm; anything unexpected (a
 region of another shape, more code than 32 MiB, an address that is taken) falls back
 to a plain `fork()`. `OXIMUT_JIT_FORK=0` turns it off.
 
