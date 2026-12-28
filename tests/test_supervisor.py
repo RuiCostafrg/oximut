@@ -19,6 +19,36 @@ spec.loader.exec_module(supervisor)
 supervisor.DARWIN = False
 
 
+class Descendants(unittest.TestCase):
+    def test_empty_and_single_child(self):
+        self.assertEqual(supervisor.descendants({}, 1), [])
+        self.assertEqual(supervisor.descendants({2: (1, 'a', 'S')}, 1), [2])
+
+    def test_snapshot_order_and_identities_with_cycles(self):
+        table = {9: (1, 'a', 'S'), 4: (9, 'b', 'Z'), 2: (1, 'c', 'S'),
+                 3: (9, 'd', 'S'), 1: (4, 'root', 'S'), 8: (8, 'other', 'S')}
+        original = table.copy()
+        self.assertEqual(supervisor.descendants(table, 1), [4, 3, 9, 2])
+        self.assertEqual(supervisor.descendants(table, 8), [])
+        self.assertEqual(table, original)
+
+    def test_deep_and_wide(self):
+        pids = range(2, 2002)
+        chain = {pid: (pid - 1, str(pid), 'S') for pid in pids}
+        wide = {pid: (1, str(pid), 'S') for pid in pids}
+        self.assertEqual(supervisor.descendants(chain, 1), list(reversed(pids)))
+        self.assertEqual(supervisor.descendants(wide, 1), list(pids))
+
+    def test_deadline_before_index_and_during_walk(self):
+        with self.assertRaises(supervisor.CleanupDeadline):
+            supervisor.descendants({}, 1, 0)
+        table = {pid: (1, str(pid), 'S') for pid in range(2, 102)}
+        # Start the budget only after the table scan and several siblings.
+        deadlines = iter([None] * 110)
+        with self.assertRaises(supervisor.CleanupDeadline):
+            supervisor.descendants(table, 1, lambda: next(deadlines, 0))
+
+
 class PidfdRoutedToKill(unittest.TestCase):
     """Route pidfd signalling through os.kill mocks; fd numbers mirror PIDs."""
 
@@ -509,6 +539,9 @@ class RealPidfdCleanup(unittest.TestCase):
                                  start_new_session=True)
         try:
             stamp = supervisor.process_identity(child.pid)[1]
+            table = supervisor.snapshot()
+            self.assertIn(child.pid, supervisor.descendants(table, supervisor.os.getpid()))
+            self.assertEqual(table[child.pid][1], stamp)
             supervisor.cleanup_known({child.pid: stamp}, time.monotonic() + 2)
             self.assertFalse(Path(f'/proc/{child.pid}').exists())
         finally:
