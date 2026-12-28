@@ -444,10 +444,7 @@ zygoteTest(
 // compile new code in the range and collect garbage; a wrong rebuild crashes it.
 const jitChild = `
 const addon = require(process.argv[1]);
-if (process.argv[2]) {
-  // Not a Node module: loading it only runs its constructor.
-  try { process.dlopen({ exports: {} }, process.argv[2]); } catch {}
-}
+if (process.argv[2]) require(process.argv[2]);
 const compiled = Array.from({ length: 30 }, (_, k) =>
   new Function('n', 'let s = 0; for (let i = 0; i < n; i++) s += (i * ' + (k + 3) + ') % 7; return s;'));
 for (const f of compiled) for (let i = 0; i < 200; i++) f(2000);
@@ -506,9 +503,12 @@ static void Take(void) {
   mmap((void*)range, getpagesize(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   write(2, "handler ran\\n", 12);
 }
-__attribute__((constructor)) static void Register(void) {
+// A Node-API module, because Node unloads any other library, handlers included.
+void* napi_register_module_v1(void* env, void* exports) {
+  (void)env;
   pthread_atfork(Find, NULL, Take);
   write(2, "handler ready\\n", 14);
+  return exports;
 }
 `;
 for (const { title, setting, greedy } of [
@@ -535,7 +535,7 @@ for (const { title, setting, greedy } of [
       args.push(library);
     }
     const result = spawnSync(process.execPath, args, { encoding: 'utf8', env, timeout: 30000 });
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.signal ?? result.status, 0, `${result.signal} ${result.stderr}`);
     const { statuses, pages } = JSON.parse(result.stdout);
     assert.deepEqual(statuses, Array(5).fill(0), result.stderr);
     if (setting === '0') assert.deepEqual(pages, Array(5).fill(-1));
