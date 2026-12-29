@@ -10,7 +10,7 @@ const setup = fileURLToPath(new URL('./m3-setup.ts', import.meta.url));
 
 /** Probe streams are compact (a few bytes per hit); beyond this coverage is incomplete. */
 const MAX_PROBE_BYTES = 512 * 1024 * 1024;
-/** Hit bitsets (mutants hit times tests / 8) held while the streams are read. */
+/** Logical bitset budget, including rows still stored as a single position. */
 const MAX_BIT_BYTES = 1024 * 1024 * 1024;
 /** Up to this many (mutant, test) hits the coverage lists explicit test ids. */
 const MAX_EXPLICIT_PAIRS = 20000;
@@ -176,8 +176,8 @@ export class SelectionSupport {
         if (test.result().state !== 'passed') reasons.add('unexecuted-or-failed-tests');
       }
     }
-    // The inventory is sorted first: hits are kept as bits over positions in it, and
-    // leave as index runs, so memory and payload follow the pairs hit, not suite size.
+    // Store positions in the sorted inventory. A second distinct position promotes
+    // a singleton to a bitset, so sparse rows need no allocation or word scan.
     tests.sort((a, b) => a.id.localeCompare(b.id));
     const position = new Map(tests.map((test, index) => [test.id, index]));
     const words = (tests.length + 31) >>> 5;
@@ -188,7 +188,7 @@ export class SelectionSupport {
         if (!slotOf.has(match[1])) slotOf.set(match[1], slotOf.size);
       for (const id of switchedIds(mutation.code)) if (!slotOf.has(id)) slotOf.set(id, slotOf.size);
     }
-    const bits: (Uint32Array | undefined)[] = new Array(slotOf.size);
+    const rows: (number | Uint32Array | undefined)[] = new Array(slotOf.size);
     const outside = new Uint8Array(slotOf.size);
     // The test files whose workers hit a mutant while no test ran; a mutant hit by a
     // stream that cannot name its file keeps no list, so it runs the full suite.
@@ -278,11 +278,18 @@ export class SelectionSupport {
               const slot = table[index];
               if (slot === undefined) reasons.add('missing-or-invalid-probe-records');
               else if (slot >= 0 && at !== undefined) {
-                let row = bits[slot];
-                if (!row) {
+                let row = rows[slot];
+                if (row === undefined) {
                   bitBytes += words * 4;
                   if (bitBytes > MAX_BIT_BYTES) throw new Error('probe-record-limit');
-                  row = bits[slot] = new Uint32Array(words);
+                  rows[slot] = at;
+                  continue;
+                }
+                if (typeof row === 'number') {
+                  if (row === at) continue;
+                  const first = row;
+                  row = rows[slot] = new Uint32Array(words);
+                  row[first >>> 5] |= 1 << (first & 31);
                 }
                 row[at >>> 5] |= 1 << (at & 31);
               }
@@ -304,13 +311,16 @@ export class SelectionSupport {
     const complete = result.outcome === 'passed' && reasons.size === 0;
     // Few hits stay explicit ids; many become index runs (the CLI reads either).
     let pairs = 0;
-    for (const row of bits) for (const word of row ?? []) pairs += popcount(word);
+    for (const row of rows) {
+      if (typeof row === 'number') pairs++;
+      else if (row) for (const word of row) pairs += popcount(word);
+    }
     const explicit = pairs <= MAX_EXPLICIT_PAIRS;
     return {
       complete,
       tests,
       hits: [...slotOf.keys()].map((mutantId, slot) => {
-        const row = bits[slot];
+        const row = rows[slot];
         const hit: Coverage['hits'][number] = {
           mutantId,
           tests: [],
@@ -321,8 +331,11 @@ export class SelectionSupport {
         // repeat every path for every mutant.
         if (files && !unnamed[slot] && [...suiteFiles].some((file) => !files.has(file)))
           hit.outsideFiles = [...files].sort();
-        if (!row) return hit;
-        if (explicit)
+        if (row === undefined) return hit;
+        if (typeof row === 'number') {
+          if (explicit) hit.tests.push(tests[row].id);
+          else hit.testRanges = [[row, row]];
+        } else if (explicit)
           hit.tests = positions(row, tests.length)
             .map((at) => tests[at].id)
             .sort();
