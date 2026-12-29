@@ -62,6 +62,40 @@ function runs(row: Uint32Array, count: number): [number, number][] {
   return found;
 }
 
+/** All rows are final and use the same inventory for this finish call. Keep the
+ * last two misses so alternating rows can share their runs through serialization. */
+function rangeEncoder(count: number) {
+  type Entry = { row: Uint32Array; ranges: [number, number][] };
+  let latest: Entry | undefined;
+  let previous: Entry | undefined;
+
+  function matches(row: Uint32Array, entry: Entry) {
+    for (let i = 0; i < row.length; i++) {
+      if (row[i] !== entry.row[i]) return false;
+    }
+    return true;
+  }
+
+  function share({ ranges }: Entry) {
+    if (!Object.isFrozen(ranges)) {
+      for (const range of ranges) Object.freeze(range);
+      Object.freeze(ranges);
+    }
+    return ranges;
+  }
+
+  return (row: Uint32Array) => {
+    if (latest && matches(row, latest)) return share(latest);
+    if (previous && matches(row, previous)) return share(previous);
+    const ranges = runs(row, count);
+    // A contiguous row saves just one tuple and would slow serialization when frozen.
+    if (ranges.length === 1) return ranges;
+    previous = latest;
+    latest = { row, ranges };
+    return ranges;
+  };
+}
+
 /** The mutants of a switched module, which lists them once (crates/instrument, `helpers`). */
 function switchedIds(code: string): string[] {
   return [...code.matchAll(/__oxn\.ids \?\?= "([a-f0-9 ]*)"/g)].flatMap((list) =>
@@ -316,6 +350,7 @@ export class SelectionSupport {
       else if (row) for (const word of row) pairs += popcount(word);
     }
     const explicit = pairs <= MAX_EXPLICIT_PAIRS;
+    const encode = rangeEncoder(tests.length);
     return {
       complete,
       tests,
@@ -339,7 +374,7 @@ export class SelectionSupport {
           hit.tests = positions(row, tests.length)
             .map((at) => tests[at].id)
             .sort();
-        else hit.testRanges = runs(row, tests.length);
+        else hit.testRanges = encode(row);
         return hit;
       }),
       reasons: [...reasons].sort(),

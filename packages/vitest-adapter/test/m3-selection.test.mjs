@@ -237,6 +237,47 @@ test('duplicate hits at position zero and promotions across words count distinct
   }
 });
 
+test('fragmented rows stay exact across repeats, last-word changes and eviction', () => {
+  // A and B alternate. C differs from A only in the partial final word.
+  const patterns = ['A', 'B', 'A', 'B', 'C', 'A', 'C', 'B', 'A', 'B'];
+  const slots = patterns.map((_, slot) => slot);
+  const request = collecting(slots);
+  const { support, vitest, directory } = begin(request);
+  try {
+    const suite = moduleOf('a', 4097);
+    const ids = suite.children.allTests().map((candidate) => candidate.id);
+    ids.sort((a, b) => a.localeCompare(b));
+    const expected = {
+      A: ids.filter((_, i) => i % 2 === 0),
+      B: ids.filter((_, i) => i % 2 === 1),
+    };
+    expected.C = expected.A.slice(0, -1);
+    stream(directory, '1', [
+      { ready: true },
+      { ids: slots.map(id) },
+      ...ids.map((test, i) => ({
+        test,
+        hits: slots.filter((slot) => {
+          if (patterns[slot] === 'B') return i % 2 === 1;
+          return i % 2 === 0 && (patterns[slot] === 'A' || i < 4096);
+        }),
+      })),
+    ]);
+    const coverage = support.finish(vitest, request, [suite], { outcome: 'passed' });
+    assert.equal(coverage.complete, true);
+    for (const slot of slots) {
+      assert.deepEqual(expandRuns(coverage, coverage.hits[slot]), expected[patterns[slot]]);
+    }
+    const ranges = coverage.hits[0].testRanges;
+    assert.throws(() => ranges.push([0, 0]), TypeError);
+    assert.throws(() => {
+      ranges[0][1] = 1;
+    }, TypeError);
+  } finally {
+    support.close();
+  }
+});
+
 test('a malformed or truncated record after a singleton leaves coverage incomplete', () => {
   for (const tail of ['{"test":"a_0_1","hits":[0', '{"test":"a_0_1","hits":[1]}\n']) {
     const request = collecting([0]);
