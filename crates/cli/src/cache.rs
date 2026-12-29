@@ -43,8 +43,10 @@ fn file_hash(path: &Path) -> Result<String, String> {
     file_hash_counted(path, &mut FingerprintProfile::default())
 }
 fn file_hash_counted(path: &Path, profile: &mut FingerprintProfile) -> Result<String, String> {
-    let mut file =
-        fs::File::open(path).map_err(|e| format!("cache input {}: {e}", path.display()))?;
+    let file = fs::File::open(path).map_err(|e| format!("cache input {}: {e}", path.display()))?;
+    hash_open_file(file, profile)
+}
+fn hash_open_file(mut file: fs::File, profile: &mut FingerprintProfile) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {
@@ -763,10 +765,41 @@ impl Tree<'_> {
     }
 
     fn visit(&mut self, path: &Path) -> Result<(), String> {
+        self.visit_entry(path, false)
+    }
+
+    fn visit_entry(&mut self, path: &Path, _regular: bool) -> Result<(), String> {
         if self.excluded(path) {
             return Ok(());
         }
         part(&mut self.hash, path.as_os_str().as_encoded_bytes());
+        // Linux readdir usually supplies the type. Treat it only as a hint:
+        // never follow a replacement symlink or block on a replacement FIFO,
+        // and verify type and permissions on the same descriptor we hash.
+        #[cfg(target_os = "linux")]
+        if _regular {
+            use std::os::unix::fs::OpenOptionsExt;
+            match fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+                .open(path)
+            {
+                Ok(file) => {
+                    let metadata = file
+                        .metadata()
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    if !metadata.is_file() {
+                        return Err(format!("unsupported-input-file: {}", path.display()));
+                    }
+                    return self.visit_file(file, metadata);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    part(&mut self.hash, b"absent");
+                    return Ok(());
+                }
+                Err(e) => return Err(format!("cache input {}: {e}", path.display())),
+            }
+        }
         let metadata = match fs::symlink_metadata(path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -798,27 +831,42 @@ impl Tree<'_> {
             self.active.insert(path.into());
             let mut children = fs::read_dir(path)
                 .map_err(|e| e.to_string())?
-                .map(|entry| entry.map(|e| e.path()))
+                .map(|entry| {
+                    entry.map(|e| {
+                        let regular =
+                            cfg!(target_os = "linux") && e.file_type().is_ok_and(|t| t.is_file());
+                        (e.path(), regular)
+                    })
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
             children.sort();
-            for child in children {
-                self.visit(&child)?;
+            for (child, regular) in children {
+                self.visit_entry(&child, regular)?;
             }
             self.active.remove(path);
         } else if metadata.is_file() {
-            part(&mut self.hash, b"file");
-            part(
-                &mut self.hash,
-                file_hash_counted(path, self.profile)?.as_bytes(),
-            );
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                part(&mut self.hash, &metadata.permissions().mode().to_le_bytes());
-            }
+            let file =
+                fs::File::open(path).map_err(|e| format!("cache input {}: {e}", path.display()))?;
+            self.visit_file(file, metadata)?;
         } else {
             return Err(format!("unsupported-input-file: {}", path.display()));
+        }
+        Ok(())
+    }
+    fn visit_file(&mut self, file: fs::File, _metadata: fs::Metadata) -> Result<(), String> {
+        part(&mut self.hash, b"file");
+        part(
+            &mut self.hash,
+            hash_open_file(file, self.profile)?.as_bytes(),
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            part(
+                &mut self.hash,
+                &_metadata.permissions().mode().to_le_bytes(),
+            );
         }
         Ok(())
     }
@@ -1361,6 +1409,52 @@ mod tests {
             assert_eq!(tree.excluded(path), legacy(path), "{}", path.display());
         }
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn regular_entry_hint_preserves_digest_and_rejects_replacements() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("input");
+        let scan = |regular| {
+            let mut profile = FingerprintProfile::default();
+            let mut tree = Tree {
+                hash: Sha256::new(),
+                allowed: vec![root.path().into()],
+                seen: BTreeSet::new(),
+                active: BTreeSet::new(),
+                cache_directory: root.path().join(".oximut/cache"),
+                report: None,
+                profile: &mut profile,
+            };
+            tree.visit_entry(&path, regular)?;
+            Ok::<_, String>((
+                hex_digest(&tree.hash.finalize()),
+                profile.files_hashed,
+                profile.bytes_hashed,
+            ))
+        };
+        assert_eq!(scan(true).unwrap(), scan(false).unwrap());
+        fs::write(&path, b"abc").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let original = scan(false).unwrap();
+        assert_eq!(scan(true).unwrap(), original);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let executable = scan(true).unwrap();
+        assert_eq!(executable, scan(false).unwrap());
+        assert_ne!(original, executable);
+        fs::write(&path, b"abd").unwrap();
+        assert_ne!(executable, scan(true).unwrap());
+
+        let target = root.path().join("target");
+        fs::rename(&path, &target).unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(scan(false).is_ok());
+        assert!(scan(true).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(scan(true).is_err());
+    }
+
     #[test]
     fn file_sha256_matches_known_answers_across_read_boundaries() {
         let root = tempfile::tempdir().unwrap();
