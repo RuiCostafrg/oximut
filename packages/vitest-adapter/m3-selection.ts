@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:f
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestModule, TestSpecification, Vitest } from 'vitest/node';
+import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { COUNTS_ABOVE, EVALUATIONS_ABOVE } from './probe-recorder.ts';
 import type { Coverage, Request, Result, Selection } from './protocol.ts';
 import { temporaryRoot } from './temp-dir.ts';
@@ -76,19 +77,11 @@ function rangeEncoder(count: number) {
     return true;
   }
 
-  function share({ ranges }: Entry) {
-    if (!Object.isFrozen(ranges)) {
-      for (const range of ranges) Object.freeze(range);
-      Object.freeze(ranges);
-    }
-    return ranges;
-  }
-
   return (row: Uint32Array) => {
-    if (latest && matches(row, latest)) return share(latest);
-    if (previous && matches(row, previous)) return share(previous);
+    if (latest && matches(row, latest)) return latest.ranges;
+    if (previous && matches(row, previous)) return previous.ranges;
     const ranges = runs(row, count);
-    // A contiguous row saves just one tuple and would slow serialization when frozen.
+    // A contiguous row saves just one tuple. Keep the cache for fragmented rows.
     if (ranges.length === 1) return ranges;
     previous = latest;
     latest = { row, ranges };
@@ -159,6 +152,27 @@ export class SelectionSupport {
   }
 
   finish(
+    vitest: Vitest,
+    request: Request,
+    modules: ReadonlyArray<TestModule>,
+    result: Result,
+  ): Result {
+    // Shared ranges stay private through JSON serialization. Freezing before the
+    // file write slows down stringify. Protect any ranges that escape inline,
+    // including when the file write failed.
+    const response = { ...result, coverage: this.#collect(vitest, request, modules, result) };
+    attachBaselineEvidence(request, modules, response);
+    if (response.coverage) {
+      for (const { testRanges } of response.coverage.hits) {
+        if (!testRanges || Object.isFrozen(testRanges)) continue;
+        for (const range of testRanges) Object.freeze(range);
+        Object.freeze(testRanges);
+      }
+    }
+    return response;
+  }
+
+  #collect(
     vitest: Vitest,
     request: Request,
     modules: ReadonlyArray<TestModule>,

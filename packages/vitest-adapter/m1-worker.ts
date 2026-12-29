@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { createVitest, version, type Reporter } from 'vitest/node';
 import { type Request, type Result, restoreCoverageMaps, selectionMatches } from './protocol.ts';
 import { ownTemporaryFiles } from './temp-dir.ts';
-import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
 import { indexProbes, SelectionSupport, selectedSpecification } from './m3-selection.ts';
 
@@ -204,10 +203,9 @@ async function command(name: string, args: Request): Promise<unknown> {
   // Vitest's own timeout, not the job deadline: the CLI judges the two apart.
   if (outcome === 'timeout') result.timeoutKind = 'test-timeout';
   if (coverageMaps !== undefined) result.coverageMaps = coverageMaps;
-  result.coverage = selectionSupport.finish(vitest, job, modules, result);
-  attachBaselineEvidence(job, modules, result);
+  const response = selectionSupport.finish(vitest, job, modules, result);
   selectionSupport.close();
-  return result;
+  return response;
 }
 
 process.on('message', async (input: unknown) => {
