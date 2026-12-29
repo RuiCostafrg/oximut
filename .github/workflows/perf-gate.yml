@@ -10,7 +10,7 @@ name: Performance gate
 # Labels (read from the pull request on every run):
 #   perf-gate:accept-regression  performance failures become warnings, listed in the summary
 #   perf-gate:outcomes-changed   an intended change of mutant generation or outcomes is accepted
-#   perf-full                    also run the heavy es-toolkit-no-globalthis workload
+#   perf-full                    also run the heavy es-toolkit-no-globalthis workload, and the macOS job
 on:
   pull_request:
     # Label changes re-run the gate so the verdict follows the labels.
@@ -130,7 +130,11 @@ jobs:
 
   perf-gate-macos:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
+    # Hosted macOS runners are scarce, so pull requests need the perf-full label. Every push to main runs it.
+    if: >-
+      ${{ !cancelled() &&
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf-full')) &&
+      (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
     runs-on: macos-15
     # macos-15 has 3 CPUs: the macOS settings in perf-gate.json use 2 workers. The standard profile must stay under about 45 minutes.
     timeout-minutes: 150
