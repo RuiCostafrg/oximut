@@ -200,6 +200,60 @@ test('a worker that sets up twice restarts its mutant indices and names no file'
   }
 });
 
+test('duplicate hits at position zero and promotions across words count distinct pairs', () => {
+  for (const count of [19_999, 20_000]) {
+    const request = collecting([0, 1]);
+    const { support, vitest, directory } = begin(request);
+    try {
+      const suite = moduleOf('a', count);
+      const ids = suite.children.allTests().map((candidate) => candidate.id);
+      ids.sort((a, b) => a.localeCompare(b));
+      stream(directory, '1', [
+        { ready: true },
+        { ids: [id(0), id(1)] },
+        { test: ids[0], hits: [0, 0, 1] },
+        { test: ids[0], hits: [0, 1] },
+        { test: ids[32], hits: [1] },
+        ...ids
+          .filter((_, index) => index !== 0 && index !== 32)
+          .map((test) => ({ test, hits: [1] })),
+      ]);
+      const coverage = support.finish(vitest, request, [suite], { outcome: 'passed' });
+      assert.equal(coverage.complete, true);
+      const [single, promoted] = coverage.hits;
+      if (count === 19_999) {
+        // Exactly 20,000 distinct pairs still use explicit ids.
+        assert.deepEqual(single.tests, [ids[0]]);
+        assert.deepEqual(promoted.tests, ids.sort());
+        assert.equal(single.testRanges, undefined);
+      } else {
+        assert.deepEqual(single.tests, []);
+        assert.deepEqual(single.testRanges, [[0, 0]]);
+        assert.deepEqual(promoted.testRanges, [[0, count - 1]]);
+      }
+    } finally {
+      support.close();
+    }
+  }
+});
+
+test('a malformed or truncated record after a singleton leaves coverage incomplete', () => {
+  for (const tail of ['{"test":"a_0_1","hits":[0', '{"test":"a_0_1","hits":[1]}\n']) {
+    const request = collecting([0]);
+    const { support, vitest, directory } = begin(request);
+    try {
+      stream(directory, '1', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
+      appendFileSync(join(directory, '1.jsonl'), tail);
+      const coverage = support.finish(vitest, request, [moduleOf('a', 2)], { outcome: 'passed' });
+      assert.equal(coverage.complete, false);
+      assert.deepEqual(coverage.reasons, ['missing-or-invalid-probe-records']);
+      assert.deepEqual(coverage.hits[0].tests, ['a_0_0']);
+    } finally {
+      support.close();
+    }
+  }
+});
+
 test('records that name nothing known make attribution incomplete', () => {
   for (const [lines, reason] of [
     [[{ ids: [id(9)] }], 'unknown-probe'],
