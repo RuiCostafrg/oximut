@@ -15,11 +15,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The required check. It passes only when every suite below passed.
   feasibility:
+    needs: feasibility-suite
+    # A skipped check would count as passed.
+    if: always()
     runs-on: ubuntu-24.04
-    # Native install/relocation smoke takes ~13 minutes before the full
-    # acceptance suite; retain time for both, setup and benchmark smoke.
-    timeout-minutes: 60
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every suite to succeed
+        env:
+          RESULT: ${{ needs.feasibility-suite.result }}
+        run: test "$RESULT" = success
+
+  feasibility-suite:
+    name: feasibility (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Three jobs of about equal length. `cache` runs tests/test_m4.py, `smoke` runs the installed and
+        # relocated smoke, and `checks` runs everything else, including every other module in tests/.
+        suite: [checks, smoke, cache]
     permissions:
       contents: read
     steps:
@@ -38,47 +57,71 @@ jobs:
           toolchain: '1.96.0'
           components: rustfmt, clippy
       - name: Require candidate isolation and hostile-candidate regressions
+        if: matrix.suite != 'cache'
         run: |
           bash scripts/setup-candidate-sandbox.sh
           OXIMUT_REQUIRE_SANDBOX=1 python3 -m unittest discover -s tests -p test_candidate_sandbox.py -v
       - run: npm ci
       - name: Audit npm advisories (registry advisory data required)
+        if: matrix.suite == 'checks'
         run: npm audit --audit-level=moderate
         timeout-minutes: 5
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run typecheck
+      - if: matrix.suite == 'checks'
+        run: npm run format:check
+      - if: matrix.suite == 'checks'
+        run: npm run lint
+      - if: matrix.suite == 'checks'
+        run: npm run typecheck
       - name: Build the zygote addon
         run: python3 scripts/build-zygote-addon.py
       - name: Adapter, fixture and benchmark tests (zygote addon required)
+        if: matrix.suite == 'checks'
         run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 npm test
       - name: Controller profiling IPC and evidence regressions
+        if: matrix.suite == 'checks'
         run: python3 -m unittest discover -s benchmarks/profiling -p 'test_*.py' -v
       - name: Report and list schema validator contract
+        if: matrix.suite == 'checks'
         run: node --test scripts/tests/validate-*.test.mjs
-      - run: npm run experiment
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - if: matrix.suite == 'checks'
+        run: npm run experiment
+      - if: matrix.suite == 'checks'
+        run: cargo fmt --all -- --check
+      - if: matrix.suite == 'checks'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.suite == 'checks'
+        run: cargo test --workspace --locked
       - run: cargo build -p oximut-cli --locked
       - name: Real installed and relocated smoke across the candidate boundary
+        if: matrix.suite == 'smoke'
         run: OXIMUT_REQUIRE_SANDBOX=1 OXIMUT_TEST_BINARY="$PWD/target/debug/oximut" python3 -m unittest discover -s tests -p test_candidate_sandbox.py -v
-      - name: M1 correctness, M2 isolation, M3 selection, M4 cache, and M5 acceptance
-        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest discover -s tests -v
+      - name: M4 cache acceptance
+        if: matrix.suite == 'cache'
+        run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest discover -s tests -p test_m4.py -v
+      - name: M1 correctness, M2 isolation, M3 selection, and M5 acceptance
+        if: matrix.suite == 'checks'
+        run: |
+          # Every module except test_m4, so a new one runs here without a change.
+          mapfile -t modules < <(cd tests && printf '%s\n' test_*.py | sed 's/\.py$//' | grep -vx test_m4)
+          PYTHONPATH=tests OXIMUT_REQUIRE_ZYGOTE_ADDON=1 python3 -m unittest -v "${modules[@]}"
       - name: Verify Oxc parses the fixture sources
+        if: matrix.suite == 'checks'
         run: cargo run --locked -p oximut-oxc-smoke -- fixtures/pure/src/logic.ts fixtures/stateful/src/service.ts
       - name: Baseline smoke (not a performance comparison)
+        if: matrix.suite == 'checks'
         run: python3 benchmarks/run.py --repetitions 1 --warmups 0 --timeout 180 --output .oximut/ci-baselines
       - name: M6 benchmark harness smoke (not a performance claim)
+        if: matrix.suite == 'checks'
         run: python3 benchmarks/m6.py --fixtures m1 --tools oximut --scenarios clean --repetitions 1 --warmups 0 --output .oximut/ci-m6
       - name: Validate emitted CLI reports against the published schema
+        if: matrix.suite == 'checks'
         run: >-
           node scripts/validate-reports.mjs
           .oximut/ci-m6/measured-01-m1-oximut-clean-fresh/run/report.json
           .oximut/ci-m6/measured-01-m1-oximut-clean-persistent/run/report.json
           .oximut/ci-m6/measured-01-m1-oximut-clean-selection/run/report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && matrix.suite == 'checks'
         with:
           name: feasibility-results
           path: |
