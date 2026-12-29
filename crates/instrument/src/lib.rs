@@ -1927,6 +1927,7 @@ fn generate_with(
     let no_code: Arc<str> = Arc::from("");
     let no_map = Arc::new(serde_json::Value::Null);
     let mut scratch = Allocator::default();
+    let mut previous_start = position(source, 0);
     for edit in collector.edits {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
@@ -1992,6 +1993,8 @@ fn generate_with(
             ));
             continue;
         }
+        // Starts are sorted, but nested edits can end before the preceding edit.
+        previous_start = position_from(source, &previous_start, start);
         mutants.push(Mutant {
             id,
             file: file.clone(),
@@ -1999,8 +2002,8 @@ fn generate_with(
             original: source[start..end].into(),
             replacement: edit.replacement.into_owned(),
             location: Location {
-                start: position(source, start),
-                end: position(source, end),
+                start: previous_start.clone(),
+                end: position_from(source, &previous_start, end),
             },
             map: if materialize {
                 Arc::new(mapped_code(&file, source, &code, &origins))
@@ -2738,10 +2741,27 @@ pub fn generate_probes(
 }
 
 pub fn position(source: &str, offset: usize) -> Position {
-    let mut line = 1;
-    let mut column = 1;
-    let mut previous_cr = false;
-    for ch in source[..offset].chars() {
+    position_from(
+        source,
+        &Position {
+            offset: 0,
+            line: 1,
+            column: 1,
+        },
+        offset,
+    )
+}
+
+fn position_from(source: &str, from: &Position, offset: usize) -> Position {
+    let start = from.offset as usize;
+    if offset < start {
+        return position(source, offset);
+    }
+    let mut line = from.line;
+    let mut column = from.column;
+    // A checkpoint can split a CRLF pair.
+    let mut previous_cr = source[..start].ends_with('\r');
+    for ch in source[start..offset].chars() {
         if ch == '\n' && previous_cr {
             previous_cr = false;
             continue;
@@ -3145,6 +3165,56 @@ mod tests {
                 .mutants[0]
                 .id
         );
+    }
+
+    #[test]
+    fn resumed_positions_match_full_scans_at_every_char_boundary() {
+        let source = "é漢😀\r\nα\rβ\n\u{2028}😀\u{2029}\r\r\n";
+        let offsets = source.char_indices().map(|(i, _)| i).chain([source.len()]);
+        for start in offsets.clone() {
+            let from = position(source, start);
+            for end in offsets.clone() {
+                let actual = position_from(source, &from, end);
+                let expected = position(source, end);
+                assert_eq!(
+                    (actual.offset, actual.line, actual.column),
+                    (expected.offset, expected.line, expected.column),
+                    "from {start} to {end}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_mutant_locations_match_full_scans() {
+        let source = "/*😀*/ if (a &&\r\n true && b) {\u{2028}returnValue(false);\u{2029}}";
+        let generated = super::generate(
+            "a.js",
+            Path::new("a.js"),
+            source,
+            &select(&[CONDITIONAL, COMPARISON, BOOLEAN]),
+        )
+        .unwrap();
+        assert!(
+            generated
+                .mutants
+                .windows(2)
+                .any(|pair| pair[0].location.end.offset > pair[1].location.end.offset)
+        );
+        for mutant in generated.mutants {
+            let location = mutant.location;
+            assert_eq!(
+                &source[location.start.offset as usize..location.end.offset as usize],
+                mutant.original
+            );
+            for actual in [location.start, location.end] {
+                let expected = position(source, actual.offset as usize);
+                assert_eq!(
+                    (actual.line, actual.column),
+                    (expected.line, expected.column)
+                );
+            }
+        }
     }
 
     #[test]
