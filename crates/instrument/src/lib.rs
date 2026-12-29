@@ -1927,6 +1927,7 @@ fn generate_with(
     let no_code: Arc<str> = Arc::from("");
     let no_map = Arc::new(serde_json::Value::Null);
     let mut scratch = Allocator::default();
+    let mut map_positions = None;
     for edit in collector.edits {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
@@ -2003,7 +2004,11 @@ fn generate_with(
                 end: position(source, end),
             },
             map: if materialize {
-                Arc::new(mapped_code(&file, source, &code, &origins))
+                // Only fresh mutants need individual maps. Their original coordinates agree.
+                let positions = map_positions.get_or_insert_with(|| source_positions(source));
+                Arc::new(mapped_code_with_positions(
+                    &file, source, &code, &origins, positions,
+                ))
             } else {
                 Arc::clone(&no_map)
             },
@@ -2833,6 +2838,10 @@ fn edited_code(source: &str, edit: &Edit) -> (String, Vec<usize>) {
 }
 
 fn mapped_code(file: &str, source: &str, code: &str, origins: &[usize]) -> serde_json::Value {
+    mapped_code_with_positions(file, source, code, origins, &source_positions(source))
+}
+
+fn source_positions(source: &str) -> Vec<(i64, i64)> {
     let mut positions = vec![(0i64, 0i64); source.len() + 1];
     let (mut line, mut column, mut previous_cr) = (0, 0, false);
     for (byte, ch) in source.char_indices() {
@@ -2850,6 +2859,16 @@ fn mapped_code(file: &str, source: &str, code: &str, origins: &[usize]) -> serde
         previous_cr = ch == '\r';
     }
     positions[source.len()] = (line, column);
+    positions
+}
+
+fn mapped_code_with_positions(
+    file: &str,
+    source: &str,
+    code: &str,
+    origins: &[usize],
+    positions: &[(i64, i64)],
+) -> serde_json::Value {
     let mut mappings = String::new();
     let mut generated_column = 0i64;
     let mut previous_generated_column = 0i64;
@@ -3166,6 +3185,58 @@ mod tests {
                 .matches(';')
                 .count(),
             2
+        );
+    }
+
+    #[test]
+    fn fresh_maps_keep_original_coordinates_across_edits() {
+        let source = "'😀';\r\ntrue;\u{2028}!a;\u{2029}false;";
+        let generated = super::generate(
+            "a.js",
+            Path::new("a.js"),
+            source,
+            &select(&[BOOLEAN, UNARY]),
+        )
+        .unwrap();
+        // Expansion, deletion, then contraction, all relative to the same input.
+        let expected = [
+            (
+                9,
+                2,
+                "AAAA,CAAC,EAAE,CAAC;AACJ,KAAI;AACJ,CAAC,CAAC;AACF,CAAC,CAAC,CAAC,CAAC,CAAC",
+            ),
+            (
+                17,
+                3,
+                "AAAA,CAAC,EAAE,CAAC;AACJ,CAAC,CAAC,CAAC,CAAC;AACH,CAAC;AACF,CAAC,CAAC,CAAC,CAAC,CAAC",
+            ),
+            (
+                23,
+                4,
+                "AAAA,CAAC,EAAE,CAAC;AACJ,CAAC,CAAC,CAAC,CAAC;AACJ,CAAC,CAAC;AACF,IAAK",
+            ),
+        ];
+        assert_eq!(generated.mutants.len(), expected.len());
+        for (mutant, (offset, line, mappings)) in generated.mutants.iter().zip(expected) {
+            let start = &mutant.location.start;
+            assert_eq!((start.offset, start.line, start.column), (offset, line, 1));
+            assert_eq!(mutant.map["mappings"], mappings);
+        }
+    }
+
+    #[test]
+    fn fresh_maps_preserve_large_column_deltas() {
+        let source = format!("{}true;\nfalse;", " ".repeat(65_536));
+        let generated = only(&source, BOOLEAN);
+        assert_eq!(generated.mutants[0].location.start.column, 65_537);
+        let prefix = format!("AAAA{}", ",CAAC".repeat(65_536));
+        assert_eq!(
+            generated.mutants[0].map["mappings"],
+            format!("{prefix},KAAI;AACpggE,CAAC,CAAC,CAAC,CAAC,CAAC")
+        );
+        assert_eq!(
+            generated.mutants[1].map["mappings"],
+            format!("{prefix},CAAC,CAAC,CAAC,CAAC;AACpggE,IAAK")
         );
     }
 
@@ -4198,7 +4269,10 @@ console.log(JSON.stringify([a, b, c, iterator.next(), iterator.next(7), true, ca
         let mutant = &only(source, LOGICAL).mutants[0];
         assert_eq!(mutant.code.as_ref(), "x = (a || b) && c;");
         let mappings = mutant.map["mappings"].as_str().unwrap();
-        assert!(!mappings.is_empty() && !mappings.contains(';'));
+        assert_eq!(
+            mappings,
+            "AAAA,CAAC,CAAC,CAAC,CAAC,EAAC,CAAC,EAAE,CAAC,CAAC,EAAC,CAAC,CAAC,CAAC,CAAC"
+        );
     }
 
     #[test]
