@@ -239,8 +239,10 @@ over a private socket pair: length-prefixed frames (4-byte big-endian length,
 a tag byte, then JSON) for run, warm and stop requests, responses and shutdown
 diagnostics. The channel is IPC, not durable state, so nothing on it is
 synced to disk; `options.json` stays a file written once when the slot starts.
-Requests stay within 8 MiB (checked by the slot from the header) and responses
-within 1 MiB (checked by the scheduler from the header).
+Requests stay within 8 MiB and responses within 1 MiB (each checked by its
+reader from the header). The scheduler never sends a longer request, because the
+slot would exit: that one mutant is reported as an infrastructure error, which is
+never a detection, and the others run as usual.
 
 The slot blocks reading its channel. The scheduler waits with `poll(2)` on
 every busy slot's channel until the next resource sample (50 ms) or the
