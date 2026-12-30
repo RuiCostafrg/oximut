@@ -2105,9 +2105,10 @@ fn switch(
 /// used some of its stack already.
 const MAX_SWITCH_NESTING: usize = 256;
 
-/// The largest switched module, encoded with its source map: the CLI's budget for
-/// what one 8 MiB adapter request carries (`request_budget` in crates/cli).
-const MAX_SWITCHED_MODULE: usize = 7 * 1024 * 1024;
+/// The largest switched module, encoded with its source map. A mutant's request carries
+/// the module twice, as a resident module and as the mutant's own code, so this is half
+/// of the CLI's budget for one 8 MiB adapter request (`request_budget` in crates/cli).
+const MAX_SWITCHED_MODULE: usize = 7 * 1024 * 1024 / 2;
 
 /// The length of `value` as JSON, without building it.
 fn encoded_len(value: &(impl serde::Serialize + ?Sized)) -> usize {
@@ -5550,10 +5551,11 @@ console.log(JSON.stringify([results, log]));
     #[test]
     fn a_shared_module_no_request_can_carry_gets_static_mutants() {
         // Every alternative repeats the long operand, and original text needs a source
-        // map segment per character, so the map is several times the module's size.
+        // map segment per character, so the map is several times the module's size. This
+        // one is about 4 MiB in all: a request could carry it once, but not twice.
         let source = format!(
             "export const total = [{}].length + 1 + 2;",
-            "1,".repeat(200_000)
+            "1,".repeat(80_000)
         );
         let families = Families::from(["arithmetic".to_string()]);
         let path = Path::new("/p/a.ts");
@@ -5570,7 +5572,7 @@ console.log(JSON.stringify([results, log]));
         for mutant in &shared.mutants {
             assert_eq!(mutant.code.len(), source.len());
             let size = super::encoded_len(&*mutant.code) + super::encoded_len(&*mutant.map);
-            assert!(size <= super::MAX_SWITCHED_MODULE, "{size}");
+            assert!(2 * size <= 7 * 1024 * 1024, "{size}");
         }
     }
 
