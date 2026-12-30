@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
-import { DiskVersions, isCurrent } from './disk-versions.ts';
+import { DiskVersions, evaluatedOnce, isCurrent } from './disk-versions.ts';
 
 /** The part of a Vite environment the share key depends on. */
 export interface TransformEnvironment {
@@ -187,16 +187,6 @@ export class TransformShare {
     if (!prefixes.some((prefix) => isUnder(file, prefix))) return undefined;
     return entry as TransformEntry;
   }
-}
-
-/**
- * `invalidate` tells a worker to evaluate again a module it already evaluated, because this
- * server had not transformed it yet: a file changed in watch mode. A lane's server also lacks
- * a transform it was served from the share, so there the flag would evaluate a module twice.
- * Every lane runs in a new worker that no file change can reach, so it never applies.
- */
-function evaluatedOnce(result: unknown): unknown {
-  return isRecord(result) && result.invalidate === true ? { ...result, invalidate: false } : result;
 }
 
 function callOriginal(call: Request): Promise<unknown> {

@@ -344,7 +344,11 @@ Tests can write a module and then import it, and a lane's server outlives the mu
 that wrote it. `disk-versions.ts` therefore notes the version of every file a lane
 loads (inode, size, modification and change time). A shared result or a lane's own
 module whose file has changed since is loaded again. A module a worker has already
-evaluated is not evaluated again, as in ordinary Vitest. Two limits remain. Mutants that
+evaluated is not evaluated again, as in ordinary Vitest. A forked worker also gets a
+snapshot of its server's modules at its first import, before its tests write anything.
+The snapshot leaves out every module that is reached only through `import()` or whose
+file was written after the lanes started. In a file with `vi.mock` only the second rule
+applies, because Vitest turns all its imports into `import()`. Two limits remain. Mutants that
 run at the same time share one checkout, so tests that write the same path can still
 read each other's file: run such a project with `--workers 1`. A template keeps the
 modules its test files imported statically when it was built.

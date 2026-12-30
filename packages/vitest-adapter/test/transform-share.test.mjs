@@ -137,7 +137,11 @@ function server(versions, share, file) {
   share?.wrap(service, 'lane', [dirname(file)]);
   return {
     service,
-    code: async (options) => (await service.fetch('/a.js', undefined, env, false, options)).code,
+    async code(options) {
+      const result = await service.fetch('/a.js', undefined, env, false, options);
+      assert.equal(result.invalidate, false, 'a worker never evaluates a module again');
+      return result.code;
+    },
   };
 }
 

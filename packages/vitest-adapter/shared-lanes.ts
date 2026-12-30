@@ -356,6 +356,7 @@ export class SharedLanes {
                     pool === 'threads'
                       ? new ExitOnlyThreadsPoolWorker(options)
                       : new ForksPoolWorker(options);
+                  this.versions.guardSnapshot(worker, options.project);
                   const start = worker.start.bind(worker);
                   const stop = worker.stop.bind(worker);
                   const send = worker.send.bind(worker);
@@ -1177,6 +1178,7 @@ export class SharedLanes {
           name: 'oximut-lane-forks',
           createPoolWorker: (options: ConstructorParameters<typeof ForksPoolWorker>[0]) => {
             const worker = new ForksPoolWorker(options);
+            this.versions.guardSnapshot(worker, options.project);
             const send = worker.send.bind(worker);
             const on = worker.on.bind(worker);
             const off = worker.off.bind(worker);

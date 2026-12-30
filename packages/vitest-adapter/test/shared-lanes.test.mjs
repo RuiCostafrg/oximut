@@ -582,49 +582,63 @@ test('probe', () => {
   for (const id of new Set(after)) assert.equal(after.filter((seen) => seen === id).length, 2);
 });
 
-test('a lane imports the module its own mutant wrote, not one from an earlier mutant', {
-  timeout: 90000,
-}, async (t) => {
-  const s = await fixture(t);
-  await writeFile(
-    join(s.root, 'vitest.config.mjs'),
-    "export default { test: { include: ['generated.test.ts'], testTimeout: 60000 } };",
-  );
-  // `second*` starts once `first*` is done, so the two never write the file at the same time.
-  await writeFile(
-    join(s.root, 'generated.test.ts'),
-    `import { test, expect } from 'vitest';
+// A file that exists when a lane first loads the test file is part of the lane's import graph,
+// and forked workers get such modules without asking for each one. One lane is enough there, and
+// makes sure that the lane which loads the module is the one that has the test file.
+for (const [name, exists, mock] of [
+  ['without an existing file', false, false],
+  ['over an existing file', true, false],
+  ['over an existing file, with vi.mock', true, true],
+])
+  test(`a lane imports the module its own mutant wrote, ${name}`, {
+    timeout: 90000,
+  }, async (t) => {
+    const s = await fixture(t);
+    await writeFile(
+      join(s.root, 'vitest.config.mjs'),
+      "export default { test: { include: ['generated.test.ts'], testTimeout: 60000 } };",
+    );
+    if (exists) await writeFile(join(s.root, 'generated.ts'), 'export const writer = "nobody";');
+    // `second*` starts once `first*` is done, so the two never use the file at the same time.
+    await writeFile(
+      join(s.root, 'generated.test.ts'),
+      `import { test, vi } from 'vitest';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { active } from './subject';
+${mock ? "vi.mock('./unused', () => ({}));" : ''}
 const root = ${JSON.stringify(s.root)};
 test('generated', async () => {
   while (active.startsWith('second') && !existsSync(root + '/' + active.replace('second', 'first')))
     await new Promise((r) => setTimeout(r, 10));
-  writeFileSync(root + '/generated.ts', 'export const writer = "' + active + '";');
+  if (!active.endsWith('reader'))
+    writeFileSync(root + '/generated.ts', 'export const writer = "' + active + '";');
   const { writer } = await import('./generated');
   appendFileSync(root + '/events', JSON.stringify({ active, writer }) + '\\n');
   writeFileSync(root + '/' + active, '');
-  expect(writer).toBe(active);
 });`,
-  );
-  const lanes = new SharedLanes();
-  t.after(() => lanes.close());
-  // The second batch meets the first one's module in the servers of both lanes.
-  for (const round of [1, 2]) {
-    const jobs = [`first-${round}`, `second-${round}`].map(s.job);
-    await writeFile(join(s.root, 'events'), '');
-    const result = await lanes.run({ ...jobs[0], workers: 2, lanes: jobs });
-    const events = (await readFile(join(s.root, 'events'), 'utf8')).trim().split('\n');
-    assert.deepEqual(
-      events.map((line) => JSON.parse(line)),
-      jobs.map(({ jobId }) => ({ active: jobId, writer: jobId })),
     );
-    assert.deepEqual(
-      result.lanes.map((lane) => lane.outcome),
-      ['passed', 'passed'],
-    );
-  }
-});
+    const lanes = new SharedLanes();
+    t.after(() => lanes.close());
+    // Each batch meets the modules of the one before it in the lanes' servers. The reader loads
+    // the existing file before any mutant writes it; with vi.mock that one case is not covered.
+    for (const round of [...(exists && !mock ? ['reader'] : []), '1', '2']) {
+      const jobs = (exists ? ['first'] : ['first', 'second']).map((id) => s.job(`${id}-${round}`));
+      await writeFile(join(s.root, 'events'), '');
+      const result = await lanes.run({ ...jobs[0], workers: jobs.length, lanes: jobs });
+      const events = (await readFile(join(s.root, 'events'), 'utf8')).trim().split('\n');
+      assert.deepEqual(
+        events.map((line) => JSON.parse(line)),
+        jobs.map(({ jobId }) => ({
+          active: jobId,
+          writer: round === 'reader' ? 'nobody' : jobId,
+        })),
+      );
+      assert.deepEqual(
+        result.lanes.map((lane) => lane.outcome),
+        jobs.map(() => 'passed'),
+      );
+    }
+  });
 
 test('shared fresh threads overlap, isolate mutants, drain deadlines and reuse lanes', {
   timeout: 120000,
