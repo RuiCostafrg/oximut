@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -53,13 +54,13 @@ def encoded(value):
 
 
 class InstrumentedBaseline(unittest.TestCase):
-    def run_cli(self, mode='', selection=False, budget=None, extra=(), sources=SOURCES):
+    def run_cli(self, mode='', selection=False, budget=None, extra=(), sources=SOURCES, root=ROOT):
         with tempfile.TemporaryDirectory(prefix='oximut-instrumented-') as directory:
             adapter = Path(directory) / 'adapter.mjs'
             adapter.write_text(ADAPTER)
             log = Path(directory) / 'requests.jsonl'
             command = [
-                str(REPO / 'target/debug/oximut'), '--root', str(ROOT),
+                str(REPO / 'target/debug/oximut'), '--root', str(root),
                 '--execution', 'persistent', '--adapter', str(adapter), '--report', '-',
                 '--timeout-ms', '5000', '--no-cache', '--workers', '1', *extra,
             ]
@@ -273,6 +274,32 @@ class InstrumentedBaseline(unittest.TestCase):
         jobs = [r['jobId'] for r in requests if r['kind'] == 'baseline']
         self.assertEqual(jobs, ['instrumented-baseline-0', 'instrumented-baseline-1'])
         self.assert_mutants_serve(requests, modules, grouped=False)
+
+    def test_mutants_too_large_for_a_request_fail_alone(self):
+        # A module over 8 MiB cannot be switched, so each of its mutants carries all of it.
+        with tempfile.TemporaryDirectory(prefix='oximut-oversized-') as directory:
+            root = Path(directory).resolve() / 'project'
+            shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns('node_modules'))
+            small, large = root / 'src/arithmetic-0.ts', root / 'src/large.ts'
+            large.write_text('export const add = (a: number, b: number) => a + b;\n//' + 'x' * (8 << 20) + '\n')
+            # The large file's mutants come first and last in turn.
+            for sources in ([large, small], [small, large]):
+                with self.subTest(first=sources[0].name):
+                    report, requests = self.run_cli(sources=sources, root=root)
+                    self.assertEqual(report['baseline']['outcome'], 'passed')
+                    outcomes = {small.name: [], large.name: []}
+                    for mutant in report['mutants']:
+                        outcomes[Path(mutant['file']).name].append(mutant)
+                    self.assertGreater(len(outcomes[small.name]), 1)
+                    self.assertEqual({m['outcome'] for m in outcomes[small.name]}, {'survived'})
+                    self.assertTrue(outcomes[large.name])
+                    for mutant in outcomes[large.name]:
+                        self.assertEqual(mutant['outcome'], 'infrastructure-error')
+                        self.assertIn('exceeds the 8 MiB limit', mutant['errors'][0])
+                    self.assertEqual(report['summary']['killed'], 0)
+                    self.assertFalse(report['summary']['complete'])
+                    sent = {r['mutation']['file'] for r in requests if r['kind'] == 'mutant'}
+                    self.assertEqual(sent, {str(small)})
 
     def test_failed_count_changing_or_unacknowledged_validation_blocks_every_mutant(self):
         for mode, extra, outcome, message in [

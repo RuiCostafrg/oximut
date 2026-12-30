@@ -79,6 +79,19 @@ fn encode_request(index: usize, request: &Request) -> Result<(u8, Vec<u8>), Stri
     Ok((tag, serde_json::to_vec(&wire).map_err(|e| e.to_string())?))
 }
 
+/// The complete frame for a job, or why it has none. A slot exits when it reads a
+/// longer one, which would cost every other job its result, so none is ever sent.
+fn request_frame(index: usize, request: &Request) -> Result<Vec<u8>, String> {
+    let (tag, payload) = encode_request(index, request)?;
+    if payload.len() > MAX_REQUEST {
+        return Err(format!(
+            "request of {} bytes exceeds the 8 MiB limit; not executed",
+            payload.len()
+        ));
+    }
+    Ok(frame(tag, &payload))
+}
+
 /// Gives a mutation that is a reference the code and map of its file's resident module.
 /// One that references an absent module is malformed.
 fn resolve_reference(mutation: &mut Mutation, set: &[Mutation]) -> Result<(), String> {
@@ -283,10 +296,10 @@ impl Worker {
     fn snapshot(&mut self) {
         self.owned.extend(descendants(self.child.id()));
     }
-    fn send(&mut self, index: usize, request: Request) -> Result<(), String> {
+    /// Starts a job whose `frame` is its [`request_frame`].
+    fn send(&mut self, index: usize, request: Request, frame: Vec<u8>) -> Result<(), String> {
         assert!(self.busy.is_none() && self.pending.is_empty());
-        let (tag, payload) = encode_request(index, &request)?;
-        self.pending = frame(tag, &payload);
+        self.pending = frame;
         self.busy = Some((index, request, Instant::now()));
         self.flush().map_err(|error| error.to_string())
     }
@@ -1011,6 +1024,25 @@ impl<'a> Scheduler<'a> {
                     // The baseline controller's tree holds that many forks at once.
                     self.budget.lanes_per_worker = request.workers.unwrap_or(1).max(1) as u64;
                 }
+                if self.zygote.disabled && request.kind == "mutant" {
+                    request.bypass_zygote = Some(true);
+                    for lane in request.lanes.iter_mut().flatten() {
+                        lane.bypass_zygote = Some(true);
+                    }
+                }
+                // Only this job fails when it is too large: no slot ever sees it.
+                let frame = match request_frame(index, &request) {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        if index == WARM_JOB {
+                            self.diagnostics
+                                .push(format!("spare warm skipped: {error}"));
+                        } else {
+                            completed.push((index, infrastructure(&request, error)));
+                        }
+                        continue;
+                    }
+                };
                 let existed = self.slots[slot].is_some();
                 trace::event("dispatch_begin", || trace_job(slot, index, &request));
                 if existed {
@@ -1036,14 +1068,8 @@ impl<'a> Scheduler<'a> {
                         }
                     }
                 }
-                if self.zygote.disabled && request.kind == "mutant" {
-                    request.bypass_zygote = Some(true);
-                    for lane in request.lanes.iter_mut().flatten() {
-                        lane.bypass_zygote = Some(true);
-                    }
-                }
                 let worker = self.slots[slot].as_mut().unwrap();
-                match worker.send(index, request.clone()) {
+                match worker.send(index, request.clone(), frame) {
                     Ok(()) => {
                         trace::event("dispatch_sent", || trace_job(slot, index, &request));
                         if index != WARM_JOB {
@@ -1277,7 +1303,20 @@ impl<'a> Scheduler<'a> {
                 // sent every job of a run with more than 4 MiB of resident modules down
                 // the ordinary path, one controller per worker.
                 let mut first = first;
+                // Dispatch bypasses the zygote for every lane once it is disabled: mark
+                // the lanes before they are priced, so that the batch still fits.
+                let bypassed = self.zygote.disabled;
+                if bypassed {
+                    first.1.bypass_zygote = Some(true);
+                }
                 if sizes.batch_len(&mut first.1) > MAX_LANE_BATCH {
+                    // One that no frame can carry fails alone, and the lanes keep
+                    // their controller.
+                    if let Err(error) = request_frame(first.0, &first.1) {
+                        let response = infrastructure(&first.1, error);
+                        self.record(results, first.0, response);
+                        continue;
+                    }
                     self.retire_lane_controllers();
                     for (index, response) in self.dispatch(VecDeque::from([first]), false) {
                         self.record(results, index, response);
@@ -1331,6 +1370,9 @@ impl<'a> Scheduler<'a> {
                         reason = "resident_mismatch";
                         break;
                     }
+                    if bypassed {
+                        next.1.bypass_zygote = Some(true);
+                    }
                     let set = batch[0].1.resident.clone();
                     let lane = sizes.lane_len(&mut next.1, set.as_ref()) + 1;
                     if encoded + lane > MAX_LANE_BATCH {
@@ -1349,8 +1391,6 @@ impl<'a> Scheduler<'a> {
                 });
                 // This controller's tree holds `width` lanes: price it per lane.
                 self.budget.lanes_per_worker = width as u64;
-                // Dispatch bypasses the zygote for the whole batch once it is disabled.
-                let bypassed = self.zygote.disabled;
                 let response = self.execute(&lane_batch(&batch, width));
                 self.lanes_ran = true;
                 // Unsupported projects run with one controller per worker instead.
@@ -2262,7 +2302,8 @@ mod tests {
         request.root = "x".repeat(1024 * 1024);
         let expected = frame(RUN, &serde_json::to_vec(&request).unwrap());
         let started = Instant::now();
-        job.send(0, request).unwrap();
+        let frame = request_frame(0, &request).unwrap();
+        job.send(0, request, frame).unwrap();
         assert!(started.elapsed() < Duration::from_secs(2), "send blocked");
         assert!(!job.pending.is_empty());
         assert!(job.busy.as_ref().unwrap().2 >= started);
@@ -2443,6 +2484,143 @@ mod tests {
             .collect()
     }
 
+    /// Answers every job, and every lane of a batch, with one passed test, and logs the
+    /// lane count of each job. Like a real slot it exits on a request over 8 MiB.
+    fn answering_worker(log: &Path, request: &Request) -> Worker {
+        let mut template: serde_json::Value = serde_json::from_slice(&passed(request)).unwrap();
+        if let Some(resident) = &request.resident {
+            template["resident"] = resident.len().into();
+        }
+        let script = "while (m:=recv()) is not None and m[0]!=b'S':\n if len(m[1])>8<<20: sys.exit(1)\n q=json.loads(m[1]); lanes=q.get('lanes') or []\n open(args[0],'a').write(f'{len(lanes)}\\n')\n t=json.loads(args[1]); of=lambda j:dict(t,jobId=j['jobId'],generation=j['generation'])\n a=of(q)\n if lanes: a.update(outcome='skipped',tests={'passed':0,'failed':0,'skipped':0},lanes=[of(l) for l in lanes])\n send(b'A',json.dumps(a).encode())";
+        worker(script, &[log.to_str().unwrap(), &template.to_string()])
+    }
+
+    fn ample() -> Option<u64> {
+        Some(100 << 30)
+    }
+
+    /// `count` mutants, of which `oversized` has a module no request can carry.
+    fn mutants(count: usize, oversized: usize, resident: Option<Arc<Vec<Mutation>>>) -> Jobs {
+        (0..count)
+            .map(|index| {
+                let mut job = request();
+                job.job_id = index.to_string();
+                job.kind = "mutant".into();
+                job.resident = resident.clone();
+                let bytes = if index == oversized { MAX_REQUEST } else { 10 };
+                job.mutation = Some(Mutation {
+                    id: index.to_string(),
+                    file: "/p/a.ts".into(),
+                    code: "x".repeat(bytes).into(),
+                    map: serde_json::json!({"version": 3, "sources": [], "mappings": ""}).into(),
+                });
+                (index, job)
+            })
+            .collect()
+    }
+
+    fn assert_only_the_oversized_failed(results: &[MutantResult], oversized: usize) {
+        for (index, result) in results.iter().enumerate() {
+            if index == oversized {
+                assert_eq!(result.outcome, Outcome::InfrastructureError);
+                assert!(
+                    result.errors[0].contains("exceeds the 8 MiB limit"),
+                    "{:?}",
+                    result.errors
+                );
+            } else {
+                assert_eq!(result.outcome, Outcome::Survived, "{:?}", result.errors);
+                assert_eq!(result.tests.passed, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn an_oversized_job_fails_alone() {
+        let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut options = options();
+        options.shared_controller = false;
+        let mut scheduler = Scheduler::new(&options).unwrap();
+        scheduler.budget.simulate_host(ample, 100 << 30, 1 << 30);
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("jobs");
+        let slot = answering_worker(&log, &request());
+        let pid = slot.child.id();
+        scheduler.slots = vec![Some(slot)];
+        let mut results: Vec<_> = (0..4).map(|_| unfinished_result()).collect();
+        scheduler.run_jobs(mutants(4, 1, None), &mut results, HashMap::new());
+        assert_only_the_oversized_failed(&results, 1);
+        // The slot never saw the request, so it served all the others.
+        assert_eq!(scheduler.slots[0].as_ref().unwrap().child.id(), pid);
+        assert_eq!(fs::read_to_string(&log).unwrap(), "0\n0\n0\n");
+    }
+
+    #[test]
+    fn an_oversized_mutant_between_lane_batches_fails_alone() {
+        let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let options = options();
+        assert!(options.shared_controller);
+        let mut scheduler = Scheduler::new(&options).unwrap();
+        scheduler.budget.simulate_host(ample, 100 << 30, 1 << 30);
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("jobs");
+        let jobs = mutants(6, 2, Some(Arc::new(vec![])));
+        let slot = answering_worker(&log, &jobs[0].1);
+        let pid = slot.child.id();
+        scheduler.slots = vec![Some(slot), None];
+        let mut results: Vec<_> = (0..6).map(|_| unfinished_result()).collect();
+        scheduler.run_jobs(jobs, &mut results, HashMap::new());
+        assert_only_the_oversized_failed(&results, 2);
+        // Its lanes' controller stays, and no lane had to run twice.
+        assert_eq!(scheduler.slots[0].as_ref().unwrap().child.id(), pid);
+        assert_eq!(fs::read_to_string(&log).unwrap(), "2\n3\n");
+        assert_eq!(scheduler.lanes_redispatched, 0);
+    }
+
+    #[test]
+    fn a_full_lane_batch_still_fits_once_the_zygote_is_disabled() {
+        let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let options = options();
+        let mut scheduler = Scheduler::new(&options).unwrap();
+        scheduler.budget.simulate_host(ample, 100 << 30, 1 << 30);
+        scheduler.zygote.disabled = true;
+        // 64 lanes that fill the frame to the byte before they are marked to bypass it.
+        let set = |bytes: usize| {
+            Some(Arc::new(vec![Mutation {
+                id: "__oximut_resident__".into(),
+                file: "/p/a.ts".into(),
+                code: "x".repeat(bytes).into(),
+                map: serde_json::json!({"version": 3, "sources": [], "mappings": ""}).into(),
+            }]))
+        };
+        let priced = |jobs: &mut Jobs| {
+            let set = jobs[0].1.resident.clone();
+            let mut sizes = RequestSizes::default();
+            let first = sizes.batch_len(&mut jobs[0].1);
+            jobs[1..].iter_mut().fold(first, |total, (_, job)| {
+                total + sizes.lane_len(job, set.as_ref()) + 1
+            })
+        };
+        let mut jobs = mutants(64, usize::MAX, set(0));
+        let room = MAX_LANE_BATCH - priced(&mut jobs);
+        let mut jobs = mutants(64, usize::MAX, set(room));
+        assert_eq!(priced(&mut jobs), MAX_LANE_BATCH);
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("jobs");
+        scheduler.slots = vec![Some(answering_worker(&log, &jobs[0].1)), None];
+        let mut results: Vec<_> = (0..64).map(|_| unfinished_result()).collect();
+        scheduler.run_jobs(jobs, &mut results, HashMap::new());
+        assert_only_the_oversized_failed(&results, usize::MAX);
+        let batches: Vec<usize> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| line.parse().unwrap())
+            .collect();
+        assert_eq!(batches.len(), 2, "{batches:?}");
+        assert_eq!(batches.iter().sum::<usize>(), 64);
+        assert_eq!(scheduler.lanes_redispatched, 0);
+    }
+
     #[test]
     fn a_rolling_batch_never_holds_more_lanes_than_the_adapter_accepts() {
         assert_eq!(rolling_capacity(2), 64);
@@ -2534,7 +2712,9 @@ mod tests {
     fn worker_death_mid_job_is_reported_at_once() {
         let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut job = worker("recv()\nsys.exit(5)", &[]);
-        job.send(0, request()).unwrap();
+        let request = request();
+        let frame = request_frame(0, &request).unwrap();
+        job.send(0, request, frame).unwrap();
         // The worker's exit hangs up its channel, which ends the wait.
         assert_ne!(woken(vec![job.channel.as_raw_fd()])[0], 0);
         let error = job.ready().expect("reported").unwrap_err();
