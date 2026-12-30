@@ -582,6 +582,50 @@ test('probe', () => {
   for (const id of new Set(after)) assert.equal(after.filter((seen) => seen === id).length, 2);
 });
 
+test('a lane imports the module its own mutant wrote, not one from an earlier mutant', {
+  timeout: 90000,
+}, async (t) => {
+  const s = await fixture(t);
+  await writeFile(
+    join(s.root, 'vitest.config.mjs'),
+    "export default { test: { include: ['generated.test.ts'], testTimeout: 60000 } };",
+  );
+  // `second*` starts once `first*` is done, so the two never write the file at the same time.
+  await writeFile(
+    join(s.root, 'generated.test.ts'),
+    `import { test, expect } from 'vitest';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { active } from './subject';
+const root = ${JSON.stringify(s.root)};
+test('generated', async () => {
+  while (active.startsWith('second') && !existsSync(root + '/' + active.replace('second', 'first')))
+    await new Promise((r) => setTimeout(r, 10));
+  writeFileSync(root + '/generated.ts', 'export const writer = "' + active + '";');
+  const { writer } = await import('./generated');
+  appendFileSync(root + '/events', JSON.stringify({ active, writer }) + '\\n');
+  writeFileSync(root + '/' + active, '');
+  expect(writer).toBe(active);
+});`,
+  );
+  const lanes = new SharedLanes();
+  t.after(() => lanes.close());
+  // The second batch meets the first one's module in the servers of both lanes.
+  for (const round of [1, 2]) {
+    const jobs = [`first-${round}`, `second-${round}`].map(s.job);
+    await writeFile(join(s.root, 'events'), '');
+    const result = await lanes.run({ ...jobs[0], workers: 2, lanes: jobs });
+    const events = (await readFile(join(s.root, 'events'), 'utf8')).trim().split('\n');
+    assert.deepEqual(
+      events.map((line) => JSON.parse(line)),
+      jobs.map(({ jobId }) => ({ active: jobId, writer: jobId })),
+    );
+    assert.deepEqual(
+      result.lanes.map((lane) => lane.outcome),
+      ['passed', 'passed'],
+    );
+  }
+});
+
 test('shared fresh threads overlap, isolate mutants, drain deadlines and reuse lanes', {
   timeout: 120000,
 }, async (t) => {

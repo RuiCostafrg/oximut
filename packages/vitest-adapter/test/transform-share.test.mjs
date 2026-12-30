@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
+import { DiskVersions } from '../disk-versions.ts';
 import { fingerprint, TransformShare } from '../transform-share.ts';
 
 const environment = { name: 'node' };
@@ -106,6 +107,73 @@ test('a hit whose tmp copy disappeared is refetched', async (t) => {
   assert.equal(result.tmp, tmp);
   assert.equal(share.stats.hits, 0);
   assert.equal(share.stats.bypasses, 1);
+});
+
+// A lane with a server of its own, which keeps a module until it is told that the file changed.
+function server(versions, share, file) {
+  const plugin = versions.plugin();
+  let kept;
+  const env = {
+    name: 'node',
+    moduleGraph: {
+      onFileChange(changed) {
+        assert.equal(changed, file);
+        kept = undefined;
+      },
+    },
+  };
+  const service = {
+    loads: 0,
+    async fetch(url) {
+      if (!kept) {
+        plugin.load.handler.call({ environment: env }, file);
+        kept = await readFile(file, 'utf8');
+        service.loads++;
+      }
+      return { id: file, file, url, invalidate: true, code: kept };
+    },
+  };
+  versions.refresh(service);
+  share?.wrap(service, 'lane', [dirname(file)]);
+  return {
+    service,
+    code: async (options) => (await service.fetch('/a.js', undefined, env, false, options)).code,
+  };
+}
+
+test('a file that changed on disk is loaded again, by every lane', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'transform-share-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'a.js');
+  const versions = new DiskVersions();
+  const share = new TransformShare(versions);
+  const first = server(versions, share, file);
+  const second = server(versions, share, file);
+  const loads = () => [first.service.loads, second.service.loads];
+  await writeFile(file, 'one');
+  assert.deepEqual([await first.code(), await second.code()], ['one', 'one']);
+  assert.deepEqual(loads(), [1, 0]);
+  // The lane that made the shared entry still holds the old module in its own server.
+  await writeFile(file, 'two');
+  assert.deepEqual([await first.code(), await second.code()], ['two', 'two']);
+  assert.deepEqual([await first.code(), await second.code()], ['two', 'two']);
+  const settled = loads();
+  assert.deepEqual([await first.code(), await second.code()], ['two', 'two']);
+  assert.deepEqual(loads(), settled, 'an unchanged file is not loaded again');
+  await rm(file);
+  await assert.rejects(first.code(), { code: 'ENOENT' });
+});
+
+test('a changed file is noticed without sharing, except for a module already evaluated', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'transform-share-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'a.js');
+  const only = server(new DiskVersions(), undefined, file);
+  await writeFile(file, 'one');
+  assert.equal(await only.code(), 'one');
+  await writeFile(file, 'two');
+  assert.equal(await only.code({ cached: true }), 'one');
+  assert.equal(await only.code(), 'two');
 });
 
 test('clear during an in-flight computation does not repopulate the new map', async () => {
