@@ -243,7 +243,8 @@ Requests stay within 8 MiB (checked by the slot from the header) and responses
 within 1 MiB (checked by the scheduler from the header).
 
 The slot blocks reading its channel. The scheduler waits with `poll(2)` on
-every busy slot's channel until the next resource sample (50 ms) or the
+every busy slot's channel until the next resource sample (every 50 ms, and at
+least 25 ms after a slow one ended) or the
 earliest slot deadline, so a response is accepted, and the next job sent, as
 soon as it arrives; sampling keeps its own cadence and never gates dispatch.
 The slot marks its end close-on-exec, so only the slot holds it: a slot that
