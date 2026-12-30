@@ -1514,13 +1514,15 @@ mod tests {
         assert!(due >= started + slow + Duration::from_millis(SAMPLE_PAUSE_MS));
         // No longer than the pause: the memory limit is checked again soon.
         assert!(due <= ended + Duration::from_millis(SAMPLE_PAUSE_MS));
-        // A fast sample keeps its cadence, counted from its start. A busy host can
-        // make even this one slow, so take the best of a few.
+        // A usual sample keeps the exact interval, counted from its start. A busy host
+        // can make even this one slow, so take the best of a few.
+        let usual = Duration::from_millis(5);
+        let interval = Duration::from_millis(SAMPLE_MS);
         assert!((0..20).any(|_| {
-            let (started, ended) = sampled(&mut state, Duration::ZERO);
+            let (started, ended) = sampled(&mut state, usual);
             ended - started < Duration::from_millis(SAMPLE_PAUSE_MS / 2)
-                && state.next_sample_at() <= ended + Duration::from_millis(SAMPLE_MS)
-                && state.next_sample_at() >= started + Duration::from_millis(SAMPLE_MS)
+                && state.next_sample_at() >= started + interval
+                && state.next_sample_at() < ended - Duration::from_millis(3) + interval
         }));
     }
 
