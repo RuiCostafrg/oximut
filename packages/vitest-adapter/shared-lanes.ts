@@ -1233,7 +1233,7 @@ export class SharedLanes {
   }
 
   /**
-   * The template key (the JSON list of test files) a job's worker could be forked from,
+   * The template key (the sorted JSON list of test files) a job's worker could be forked from,
    * before any template is built for it. Selections that are not whole test files, or whose
    * files use Vitest APIs a template cannot hand over, keep the ordinary zygote path.
    */
@@ -1252,7 +1252,10 @@ export class SharedLanes {
       }
       if (!safe) return undefined;
     }
-    return JSON.stringify(files);
+    // Vitest orders a project's files by the durations it saved for that project, so lanes can hold
+    // the same files in different orders. A template of several files only holds fetched code, which
+    // serves any order; each lane still runs its files in its own.
+    return JSON.stringify([...files].sort());
   }
 
   /**

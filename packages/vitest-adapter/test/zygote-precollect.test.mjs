@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, fork, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -45,9 +46,11 @@ async function fixture(t, testSuffix = '', observe = true) {
     join(root, 'subject.ts'),
     'export const top = 1;\nexport function fn() { return 1; }',
   );
+  // Vitest saves test durations in its cache and orders files by them. node_modules is a
+  // link to the repository's, so the default cache would carry them from run to run.
   await writeFile(
     join(root, 'vitest.config.mjs'),
-    "export default { test: { include: ['*.test.ts'] } };",
+    "export default { cacheDir: './cache', test: { include: ['*.test.ts'] } };",
   );
   const testFile = join(root, 'sample.test.ts');
   const suffix = typeof testSuffix === 'function' ? testSuffix(root) : testSuffix;
@@ -372,6 +375,53 @@ zygoteTest(
     assert.deepEqual(workers.map((event) => event.active).sort(), ['fn', 'fn', 'none', 'top']);
   },
 );
+
+// Vitest saves each project's test durations and runs the longest file first, so lanes
+// with different saved times order the same files differently.
+function savedTimes(root) {
+  const times = (sample, other) => ({
+    files: {
+      'sample.test.ts': { failed: false, duration: sample },
+      'other.test.ts': { failed: false, duration: other },
+    },
+  });
+  // Vitest names the directory after the hash of the (empty) project name.
+  const results = join(root, 'cache/vitest', createHash('sha1').update('').digest('hex'));
+  mkdirSync(results, { recursive: true });
+  writeFileSync(
+    join(results, 'results.json'),
+    JSON.stringify({
+      version: 1,
+      projects: { 'oximut-lane-0': times(900, 1), 'oximut-lane-1': times(1, 900) },
+    }),
+  );
+  return '';
+}
+
+for (const [mode, width] of [
+  ['barrier', undefined],
+  ['rolling', 2],
+])
+  zygoteTest(
+    `lanes that order the same files differently share one template (${mode})`,
+    { timeout: 240000 },
+    async (t) => {
+      const lanes = ['fn', 'n1', 'n2', 'n3'].slice(0, width ? 4 : 2);
+      const result = await scenario(
+        t,
+        [lanes.map((id) => [id, true, 'both'])],
+        { OXIMUT_ZYGOTE: '1' },
+        savedTimes,
+        'baseline',
+        width,
+      );
+      assert.deepEqual(result.outcomes, [lanes.map((id) => (id === 'fn' ? 'failed' : 'passed'))]);
+      assert.equal(result.counters.templates, 1);
+      assert.equal(result.counters.templated, lanes.length);
+      assert.equal(result.counters.zygoteFailures, 0);
+      assert.equal(result.counters.fallbacks, 0);
+    },
+  );
 
 zygoteTest(
   'a controller initialized with a mutant job still builds templates and leaves no worker behind',
