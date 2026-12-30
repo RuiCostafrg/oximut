@@ -1927,6 +1927,7 @@ fn generate_with(
     let no_code: Arc<str> = Arc::from("");
     let no_map = Arc::new(serde_json::Value::Null);
     let mut scratch = Allocator::default();
+    let mut previous_start = position(source, 0);
     let mut map_positions = None;
     for edit in collector.edits {
         let start = edit.span.start as usize;
@@ -1993,6 +1994,8 @@ fn generate_with(
             ));
             continue;
         }
+        // Starts are sorted, but nested edits can end before the preceding edit.
+        previous_start = position_from(source, &previous_start, start);
         mutants.push(Mutant {
             id,
             file: file.clone(),
@@ -2000,8 +2003,8 @@ fn generate_with(
             original: source[start..end].into(),
             replacement: edit.replacement.into_owned(),
             location: Location {
-                start: position(source, start),
-                end: position(source, end),
+                start: previous_start.clone(),
+                end: position_from(source, &previous_start, end),
             },
             map: if materialize {
                 // Only fresh mutants need individual maps. Their original coordinates agree.
@@ -2097,6 +2100,31 @@ fn switch(
     Ok((generated, switched))
 }
 
+/// The most conditionals a switched module nests around one expression. V8 stops
+/// parsing with a stack overflow between 600 and 800 of them, and a worker may have
+/// used some of its stack already.
+const MAX_SWITCH_NESTING: usize = 256;
+
+/// The largest switched module, encoded with its source map: the CLI's budget for
+/// what one 8 MiB adapter request carries (`request_budget` in crates/cli).
+const MAX_SWITCHED_MODULE: usize = 7 * 1024 * 1024;
+
+/// The length of `value` as JSON, without building it.
+fn encoded_len(value: &(impl serde::Serialize + ?Sized)) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
+}
+
 /// `switch` with static mutants left without their modules (see `generate_with`).
 fn switch_shared(
     identity: &str,
@@ -2143,23 +2171,34 @@ fn switch_shared(
     // An edit that replaces everything inside it leaves one copy of what it
     // encloses; only edits of a token (or other part) of their expression
     // duplicate that expression's operands, once per alternative.
-    let depth = edits
-        .iter()
-        .map(|(edit, _)| {
-            edits
-                .iter()
-                .filter(|(outer, _)| {
-                    outer.expression.start <= edit.expression.start
-                        && outer.expression.end >= edit.expression.end
-                        && (std::ptr::eq(*outer, *edit) || !outer.covers(edit))
-                })
-                .count()
-        })
-        .max()
-        .unwrap_or(0);
+    // Independently of that, every alternative of an expression, and every edit
+    // around it, is one more conditional its original sits inside.
+    let (mut depth, mut nesting) = (0, 0);
+    for (edit, _) in &edits {
+        let (mut copies, mut around) = (0, 0);
+        for (outer, _) in &edits {
+            if outer.expression.start <= edit.expression.start
+                && outer.expression.end >= edit.expression.end
+            {
+                around += 1;
+                copies += usize::from(std::ptr::eq(*outer, *edit) || !outer.covers(edit));
+            }
+        }
+        depth = depth.max(copies);
+        nesting = nesting.max(around);
+    }
+    if nesting > MAX_SWITCH_NESTING {
+        generated.diagnostics.push(format!("mutation switching fallback: {nesting} nested switches exceed the limit of {MAX_SWITCH_NESTING}; using fresh static mutants"));
+        return Ok((generated, Switch::Static));
+    }
+    // A replacement is usually a few characters, but a regex mutant holds a whole
+    // copy of its pattern.
+    let inserted = edits.iter().fold(0usize, |total, (edit, _)| {
+        total.saturating_add(edit.replacement.len().max(256))
+    });
     if source
         .len()
-        .saturating_add(edits.len().saturating_mul(256))
+        .saturating_add(inserted)
         .saturating_mul(1usize.checked_shl(depth as u32).unwrap_or(usize::MAX))
         > 8 * 1024 * 1024
     {
@@ -2374,6 +2413,12 @@ fn switch_shared(
     };
     let file = path.to_string_lossy().into_owned();
     let map = Arc::new(mapped_code(&file, source, &output.code, &output.origins));
+    // The estimate above leaves out the source map. Every mutant of the file travels
+    // with this module, so one that no request can carry would lose them all.
+    if encoded_len(&output.code).saturating_add(encoded_len(&*map)) > MAX_SWITCHED_MODULE {
+        generated.diagnostics.push("mutation switching fallback: the shared module and its source map exceed the request budget; using fresh static mutants".into());
+        return Ok((generated, Switch::Static));
+    }
     let code: Arc<str> = output.code.into();
     for mutant in &mut generated.mutants {
         mutant.code = Arc::clone(&code);
@@ -2698,10 +2743,12 @@ pub fn generate_probes(
             .entry(edit.expression.start as usize)
             .or_default()
             .push((edit.expression.end as usize, mutant.id.clone()));
-        *closes.entry(edit.expression.end as usize).or_default() += 1;
     }
     for entries in opens.values_mut() {
         entries.sort_by_key(|(end, _)| std::cmp::Reverse(*end));
+        for expression in entries.chunk_by(|a, b| a.0 == b.0) {
+            *closes.entry(expression[0].0).or_default() += 1;
+        }
     }
     let mut bytes = Vec::new();
     let mut origins = vec![];
@@ -2720,8 +2767,14 @@ pub fn generate_probes(
             if collector.open_starts.contains(&(offset as u32)) {
                 insert(";");
             }
-            for (_, id) in entries {
-                insert(&format!("(globalThis.__oximut_m3_hit__?.(\"{id}\"), ("));
+            // One pair of parentheses holds all probes of an expression: a long regex has
+            // hundreds, and a parser's stack ends before that many nested pairs do.
+            for expression in entries.chunk_by(|a, b| a.0 == b.0) {
+                insert("(");
+                for (_, id) in expression {
+                    insert(&format!("globalThis.__oximut_m3_hit__?.(\"{id}\"), "));
+                }
+                insert("(");
             }
         }
         if let Some(byte) = source.as_bytes().get(offset) {
@@ -2743,10 +2796,27 @@ pub fn generate_probes(
 }
 
 pub fn position(source: &str, offset: usize) -> Position {
-    let mut line = 1;
-    let mut column = 1;
-    let mut previous_cr = false;
-    for ch in source[..offset].chars() {
+    position_from(
+        source,
+        &Position {
+            offset: 0,
+            line: 1,
+            column: 1,
+        },
+        offset,
+    )
+}
+
+fn position_from(source: &str, from: &Position, offset: usize) -> Position {
+    let start = from.offset as usize;
+    if offset < start {
+        return position(source, offset);
+    }
+    let mut line = from.line;
+    let mut column = from.column;
+    // A checkpoint can split a CRLF pair.
+    let mut previous_cr = source[..start].ends_with('\r');
+    for ch in source[start..offset].chars() {
         if ch == '\n' && previous_cr {
             previous_cr = false;
             continue;
@@ -3164,6 +3234,56 @@ mod tests {
                 .mutants[0]
                 .id
         );
+    }
+
+    #[test]
+    fn resumed_positions_match_full_scans_at_every_char_boundary() {
+        let source = "é漢😀\r\nα\rβ\n\u{2028}😀\u{2029}\r\r\n";
+        let offsets = source.char_indices().map(|(i, _)| i).chain([source.len()]);
+        for start in offsets.clone() {
+            let from = position(source, start);
+            for end in offsets.clone() {
+                let actual = position_from(source, &from, end);
+                let expected = position(source, end);
+                assert_eq!(
+                    (actual.offset, actual.line, actual.column),
+                    (expected.offset, expected.line, expected.column),
+                    "from {start} to {end}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_mutant_locations_match_full_scans() {
+        let source = "/*😀*/ if (a &&\r\n true && b) {\u{2028}returnValue(false);\u{2029}}";
+        let generated = super::generate(
+            "a.js",
+            Path::new("a.js"),
+            source,
+            &select(&[CONDITIONAL, COMPARISON, BOOLEAN]),
+        )
+        .unwrap();
+        assert!(
+            generated
+                .mutants
+                .windows(2)
+                .any(|pair| pair[0].location.end.offset > pair[1].location.end.offset)
+        );
+        for mutant in generated.mutants {
+            let location = mutant.location;
+            assert_eq!(
+                &source[location.start.offset as usize..location.end.offset as usize],
+                mutant.original
+            );
+            for actual in [location.start, location.end] {
+                let expected = position(source, actual.offset as usize);
+                assert_eq!(
+                    (actual.line, actual.column),
+                    (expected.line, expected.column)
+                );
+            }
+        }
     }
 
     #[test]
@@ -5373,6 +5493,85 @@ console.log(JSON.stringify([results, log]));
         };
         let (shallow, deep) = (size(6), size(12));
         assert!(deep < shallow * 3, "{shallow} -> {deep}");
+    }
+
+    /// `count` character classes, each with a quantifier: two mutants per class.
+    fn long_regex(count: usize, filler: &str) -> String {
+        let pattern: String = (0..count).map(|_| format!("[ab]+{filler}")).collect();
+        format!("export const r = /{pattern}/;\nexport const add = (a, b) => a + b;")
+    }
+
+    #[test]
+    fn a_long_regex_gets_static_mutants_instead_of_a_module_too_large_to_run() {
+        let path = Path::new("/project/src/a.ts");
+        let families = Families::from([REGEX.to_string()]);
+        for (source, mutants, reason) in [
+            // Small, but V8 cannot parse hundreds of nested alternatives.
+            (long_regex(300, ""), 600, "nested switches exceed the limit"),
+            // Few alternatives, each with its own copy of a pattern of 350 KB.
+            (
+                long_regex(6, &"x".repeat(60_000)),
+                12,
+                "exceeds size budget",
+            ),
+        ] {
+            let (shared, coverage) =
+                super::generate_switched_probed("a.ts", path, &source, &families).unwrap();
+            assert!(
+                shared.diagnostics.iter().any(|d| d.contains(reason)),
+                "{:?}",
+                shared.diagnostics
+            );
+            assert!(coverage.is_ok(), "{coverage:?}");
+            assert!(shared.mutants.len() >= mutants, "{}", shared.mutants.len());
+            // Each module holds one changed copy of the pattern, not all of them.
+            for mutant in &shared.mutants {
+                assert!(mutant.code.len() < source.len() + 256);
+            }
+        }
+    }
+
+    #[test]
+    fn a_regex_of_ordinary_length_keeps_its_shared_module() {
+        let source = long_regex(100, "x");
+        let families = Families::from([REGEX.to_string()]);
+        let shared =
+            super::generate_switched("a.ts", Path::new("/p/a.ts"), &source, &families).unwrap();
+        assert!(shared.diagnostics.is_empty(), "{:?}", shared.diagnostics);
+        assert!(shared.mutants.len() >= 200);
+        assert!(
+            shared
+                .mutants
+                .iter()
+                .all(|m| m.code == shared.mutants[0].code)
+        );
+    }
+
+    #[test]
+    fn a_shared_module_no_request_can_carry_gets_static_mutants() {
+        // Every alternative repeats the long operand, and original text needs a source
+        // map segment per character, so the map is several times the module's size.
+        let source = format!(
+            "export const total = [{}].length + 1 + 2;",
+            "1,".repeat(200_000)
+        );
+        let families = Families::from(["arithmetic".to_string()]);
+        let path = Path::new("/p/a.ts");
+        let shared = super::generate_switched("a.ts", path, &source, &families).unwrap();
+        assert!(
+            shared
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("exceed the request budget")),
+            "{:?}",
+            shared.diagnostics
+        );
+        assert_eq!(shared.mutants.len(), 2);
+        for mutant in &shared.mutants {
+            assert_eq!(mutant.code.len(), source.len());
+            let size = super::encoded_len(&*mutant.code) + super::encoded_len(&*mutant.map);
+            assert!(size <= super::MAX_SWITCHED_MODULE, "{size}");
+        }
     }
 
     #[test]

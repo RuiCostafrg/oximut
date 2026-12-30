@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizePath } from 'vite';
 import { createVitest, type Reporter, version } from 'vitest/node';
-import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { semiSpaceArgs } from './heap-flags.ts';
 import { bailLimit, observeCancellations, stoppedAtFirstFailure } from './bail.ts';
 import { indexProbes, SelectionSupport, selectedSpecification } from './m3-selection.ts';
@@ -456,10 +455,9 @@ async function command(name: string, args: Request): Promise<unknown> {
   // executed results from adapters that ignore them.
   if (job.resident) result.resident = job.resident.length;
   if (coverageMaps !== undefined) result.coverageMaps = coverageMaps;
-  result.coverage = selectionSupport.finish(vitest, job, modules, result);
-  attachBaselineEvidence(job, modules, result);
+  const response = selectionSupport.finish(vitest, job, modules, result);
   selectionSupport.close();
-  return result;
+  return response;
 }
 
 process.on('message', async (input: unknown) => {
