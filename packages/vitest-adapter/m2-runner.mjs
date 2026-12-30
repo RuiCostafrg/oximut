@@ -198,6 +198,9 @@ async function run(request) {
         result.outcome === 'timeout' ||
         result.outcome === 'infrastructure-error' ||
         controller.reuse !== 'controller';
+      // A reply can win the race against the timer that enforces the deadline. Such a
+      // late result is never published; only the check below may run past the deadline.
+      if (!retire) checkpoint();
       // A baseline PID reused by a test process is a new, unexpected generation.
       const unexpectedDescendants = async () =>
         [...(await tree(controller.supervisorPid, checkpoint))].filter(
@@ -211,10 +214,13 @@ async function run(request) {
           unexpectedDescendants,
           async ([pid, start]) => (await identity(pid)).start === start,
           checkpoint,
-        ));
-      // Verification may cross the deadline; never publish a late result. Only
-      // verification is bounded here: retiring a controller is not job time.
-      if (!retire) checkpoint();
+        ).catch((error) => {
+          // The tests finished in time, so their verdict stands: a timeout would count a
+          // mutant that survived as detected. Without a finished check, though, the
+          // controller is as untrusted as one that did leak.
+          if (error.code === 'OXIMUT_TIMEOUT') return true;
+          throw error;
+        }));
       // The supervisor reaps even detached descendants before another job starts.
       if (retire || leaked) await close();
       if (result.termination)
