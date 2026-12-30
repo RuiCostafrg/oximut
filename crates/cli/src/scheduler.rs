@@ -85,7 +85,7 @@ fn request_frame(index: usize, request: &Request) -> Result<Vec<u8>, String> {
     let (tag, payload) = encode_request(index, request)?;
     if payload.len() > MAX_REQUEST {
         return Err(format!(
-            "request of {} bytes exceeds the 8 MiB limit; not executed",
+            "request of {} bytes exceeds the 8 MiB limit",
             payload.len()
         ));
     }
@@ -1030,6 +1030,11 @@ impl<'a> Scheduler<'a> {
                         lane.bypass_zygote = Some(true);
                     }
                 }
+                // The job was admitted, whether or not it can run.
+                // Real jobs reserve admission headroom; warm slots remain busy
+                // and their entire trees remain in aggregate RSS sampling.
+                paused = false;
+                idle_pressure_since = None;
                 // Only this job fails when it is too large: no slot ever sees it.
                 let frame = match request_frame(index, &request) {
                     Ok(frame) => frame,
@@ -1038,6 +1043,9 @@ impl<'a> Scheduler<'a> {
                             self.diagnostics
                                 .push(format!("spare warm skipped: {error}"));
                         } else {
+                            // A rerun that never ran says nothing about the zygote, and
+                            // lane batches reuse its index.
+                            self.zygote.rerunning.remove(&index);
                             completed.push((index, infrastructure(&request, error)));
                         }
                         continue;
@@ -1062,6 +1070,7 @@ impl<'a> Scheduler<'a> {
                                 self.diagnostics
                                     .push(format!("spare start failed: {error}"));
                             } else {
+                                self.zygote.rerunning.remove(&index);
                                 completed.push((index, infrastructure(&request, error)));
                             }
                             continue;
@@ -1089,16 +1098,13 @@ impl<'a> Scheduler<'a> {
                         if index == WARM_JOB {
                             self.diagnostics.push(format!("spare send failed: {error}"));
                         } else {
+                            self.zygote.rerunning.remove(&index);
                             completed.push((index, infrastructure(&request, error)));
                         }
                         worker.abort();
                         self.slots[slot] = None;
                     }
                 }
-                // Real jobs reserve admission headroom; warm slots remain busy
-                // and their entire trees remain in aggregate RSS sampling.
-                paused = false;
-                idle_pressure_since = None;
             } else if capacity == 0 && free_slot.is_some() {
                 // Memory pressure: a slot is free but admission must wait.
                 // Busy slots alone are ordinary waiting (below), relying on
@@ -2553,6 +2559,25 @@ mod tests {
         // The slot never saw the request, so it served all the others.
         assert_eq!(scheduler.slots[0].as_ref().unwrap().child.id(), pid);
         assert_eq!(fs::read_to_string(&log).unwrap(), "0\n0\n0\n");
+    }
+
+    #[test]
+    fn a_rerun_too_large_to_send_does_not_disable_the_zygote() {
+        let _guard = PROCESS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut options = options();
+        options.zygote = true;
+        let mut scheduler = Scheduler::new(&options).unwrap();
+        scheduler.budget.simulate_host(ample, 100 << 30, 1 << 30);
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("jobs");
+        scheduler.slots = vec![Some(answering_worker(&log, &request()))];
+        scheduler.zygote.rerunning.insert(0);
+        let completed = scheduler.dispatch(mutants(1, 0, None).into(), false);
+        assert_eq!(completed[0].1.outcome, TestOutcome::InfrastructureError);
+        // A lane batch has index 0 too: its result must not be taken for the rerun's.
+        let (_, next) = mutants(1, usize::MAX, None).remove(0);
+        assert_eq!(scheduler.execute(&next).outcome, TestOutcome::Passed);
+        assert!(!scheduler.zygote.disabled);
     }
 
     #[test]
