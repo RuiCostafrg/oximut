@@ -1253,8 +1253,7 @@ fn reusable_result<'a>(
         && selection
             .as_ref()
             .is_some_and(|selected| selected.mode == "none");
-    (cache::same(&previous.selection, selection)
-        && (previous.outcome != Outcome::NoCoverage || no_coverage))
+    (&previous.selection == selection && (previous.outcome != Outcome::NoCoverage || no_coverage))
         .then_some(previous)
 }
 
