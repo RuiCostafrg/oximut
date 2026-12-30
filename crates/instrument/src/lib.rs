@@ -1929,30 +1929,30 @@ fn generate_with(
     let mut scratch = Allocator::default();
     let mut previous_start = position(source, 0);
     let mut map_positions = None;
+    fn add_id_field(hash: &mut Sha256, item: &str) {
+        hash.update((item.len() as u64).to_le_bytes());
+        hash.update(item.as_bytes());
+    }
+    // Every edit has the same length-prefixed identity and source.
+    let mut id_prefix = Sha256::new();
+    if !collector.edits.is_empty() {
+        add_id_field(&mut id_prefix, &normalized_identity);
+        add_id_field(&mut id_prefix, source);
+    }
     for edit in collector.edits {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
-        let mut hash = Sha256::new();
+        let mut hash = id_prefix.clone();
         let key = (start, end, edit.operator, edit.replacement.to_string());
-        let mut add = |item: &str| {
-            hash.update((item.len() as u64).to_le_bytes());
-            hash.update(item.as_bytes());
-        };
-        for item in [
-            &normalized_identity,
-            source,
-            &start.to_string(),
-            &end.to_string(),
-            edit.operator,
-            edit.replacement.as_ref(),
-        ] {
-            add(item);
-        }
+        add_id_field(&mut hash, &start.to_string());
+        add_id_field(&mut hash, &end.to_string());
+        add_id_field(&mut hash, edit.operator);
+        add_id_field(&mut hash, edit.replacement.as_ref());
         // Regex edits all span the whole literal, so `/^^/` yields the same edit twice.
         // Only a repeat is numbered: every other ID stays what it was.
         let repeats = seen.entry(key).or_insert(0usize);
         if *repeats > 0 {
-            add(&repeats.to_string());
+            add_id_field(&mut hash, &repeats.to_string());
         }
         *repeats += 1;
         const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -1966,7 +1966,7 @@ fn generate_with(
                 ]
             })
             .collect::<String>();
-        let (code, origins) = edited_code(source, &edit);
+        let (code, origins) = edited_code(source, &edit, materialize);
         if code == source {
             collector.diagnostics.push(format!(
                 "excluded {id}: the replacement leaves the file unchanged"
@@ -2860,7 +2860,7 @@ fn vlq(value: i64, output: &mut String) {
 /// original UTF-16 position; replacement characters map to the replaced token.
 /// The source with `edit` applied, and the source offset every byte of it came
 /// from (the replacement and inserted parentheses map to the token they edit).
-fn edited_code(source: &str, edit: &Edit) -> (String, Vec<usize>) {
+fn edited_code(source: &str, edit: &Edit, record_origins: bool) -> (String, Vec<usize>) {
     let (start, end) = (edit.span.start as usize, edit.span.end as usize);
     let mut parens: Vec<(usize, &str)> = edit
         .wrap
@@ -2869,10 +2869,14 @@ fn edited_code(source: &str, edit: &Edit) -> (String, Vec<usize>) {
         .collect();
     parens.sort_by_key(|(offset, _)| *offset);
     let mut code = String::with_capacity(source.len() + edit.replacement.len() + parens.len());
-    let mut origins = Vec::with_capacity(code.capacity());
+    // Switched generation builds its own map after selecting edits.
+    let mut origins = Vec::with_capacity(if record_origins { code.capacity() } else { 0 });
     let mut cursor = 0;
     let mut push = |text: &str, from: usize, origin: Option<usize>| {
         code.push_str(text);
+        if !record_origins {
+            return;
+        }
         match origin {
             Some(origin) => origins.extend(std::iter::repeat_n(origin, text.len())),
             None => origins.extend(from..from + text.len()),
