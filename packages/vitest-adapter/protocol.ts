@@ -37,7 +37,7 @@ export interface Coverage {
     /** The test files that evaluated it while no test ran, when all of them are known. */
     outsideFiles?: string[];
     /** Compact form of `tests` for large suites: inclusive index runs into `Coverage.tests`. */
-    testRanges?: [number, number][];
+    testRanges?: ReadonlyArray<readonly [number, number]>;
   }[];
   reasons: string[];
   /**

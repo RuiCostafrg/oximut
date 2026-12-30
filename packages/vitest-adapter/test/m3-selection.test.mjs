@@ -3,7 +3,6 @@ import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from '
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { attachBaselineEvidence } from '../baseline-evidence.ts';
 import { MAX_RESPONSE_BYTES } from '../protocol.mjs';
 import { indexProbes, SelectionSupport, selectedSpecification } from '../m3-selection.ts';
 
@@ -108,7 +107,7 @@ test('hits are read from batched streams, with their test and outside-test attri
       { test: 'b_0_1', hits: [0] },
     ]);
     const result = { outcome: 'passed' };
-    const coverage = support.finish(vitest, request, modules, result);
+    const { coverage } = support.finish(vitest, request, modules, result);
     assert.deepEqual(coverage.reasons, []);
     assert.equal(coverage.complete, true);
     assert.deepEqual(
@@ -141,7 +140,7 @@ test('the files that hit a mutant outside tests are listed only when some did no
         { ids: [id(0), id(1)] },
         { outside },
       ]);
-    const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
+    const { coverage } = support.finish(vitest, request, modules, { outcome: 'passed' });
     assert.deepEqual(coverage.reasons, []);
     const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
     // No list selects the full suite, which is what a list of every file would select.
@@ -161,7 +160,7 @@ function __oxn() { return __oxn.ids ??= "${id(0)} ${id(1)}".split(" "); } functi
   const { support, vitest, directory } = begin(request);
   try {
     stream(directory, '1-0', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
-    const coverage = support.finish(vitest, request, [moduleOf('a', 1)], { outcome: 'passed' });
+    const { coverage } = support.finish(vitest, request, [moduleOf('a', 1)], { outcome: 'passed' });
     assert.equal(coverage.complete, true);
     const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
     assert.deepEqual(hits.get(id(0)).tests, ['a_0_0']);
@@ -185,7 +184,7 @@ test('a worker that sets up twice restarts its mutant indices and names no file'
       { ids: [id(2), id(1)] },
       { test: 'b_0_0', hits: [0, 1] },
     ]);
-    const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
+    const { coverage } = support.finish(vitest, request, modules, { outcome: 'passed' });
     assert.deepEqual(coverage.reasons, []);
     const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
     // Index 0 of the second setup is mutant 2, not mutant 0 of the first.
@@ -218,7 +217,7 @@ test('duplicate hits at position zero and promotions across words count distinct
           .filter((_, index) => index !== 0 && index !== 32)
           .map((test) => ({ test, hits: [1] })),
       ]);
-      const coverage = support.finish(vitest, request, [suite], { outcome: 'passed' });
+      const { coverage } = support.finish(vitest, request, [suite], { outcome: 'passed' });
       assert.equal(coverage.complete, true);
       const [single, promoted] = coverage.hits;
       if (count === 19_999) {
@@ -230,10 +229,71 @@ test('duplicate hits at position zero and promotions across words count distinct
         assert.deepEqual(single.tests, []);
         assert.deepEqual(single.testRanges, [[0, 0]]);
         assert.deepEqual(promoted.testRanges, [[0, count - 1]]);
+        for (const { testRanges } of [single, promoted]) {
+          assert.equal(Object.isFrozen(testRanges), false);
+          assert.equal(Object.isFrozen(testRanges[0]), false);
+        }
       }
     } finally {
       support.close();
     }
+  }
+});
+
+test('fragmented rows stay exact across repeats, last-word changes and eviction', () => {
+  // A and B alternate. C differs from A only in the partial final word.
+  const patterns = ['A', 'B', 'A', 'B', 'C', 'A', 'C', 'B', 'A', 'B'];
+  const slots = patterns.map((_, slot) => slot);
+  const request = collecting(slots);
+  const { support, vitest, directory } = begin(request);
+  try {
+    const suite = moduleOf('a', 4097);
+    const ids = suite.children.allTests().map((candidate) => candidate.id);
+    ids.sort((a, b) => a.localeCompare(b));
+    const expected = {
+      A: ids.filter((_, i) => i % 2 === 0),
+      B: ids.filter((_, i) => i % 2 === 1),
+    };
+    expected.C = expected.A.slice(0, -1);
+    stream(directory, '1', [
+      { ready: true },
+      { ids: slots.map(id) },
+      ...ids.map((test, i) => ({
+        test,
+        hits: slots.filter((slot) => {
+          if (patterns[slot] === 'B') return i % 2 === 1;
+          return i % 2 === 0 && (patterns[slot] === 'A' || i < 4096);
+        }),
+      })),
+    ]);
+    // A failed file write must leave immutable ranges in the inline response.
+    const job = { ...request, kind: 'baseline', coverageDir: join(directory, 'missing') };
+    const { coverage } = support.finish(vitest, job, [suite], { outcome: 'passed' });
+    assert.equal(coverage.complete, true);
+    for (const slot of slots) {
+      assert.deepEqual(expandRuns(coverage, coverage.hits[slot]), expected[patterns[slot]]);
+    }
+    const file = support.finish(vitest, { ...job, coverageDir: directory }, [suite], {
+      outcome: 'passed',
+    });
+    assert.equal(file.coverage, undefined);
+    assert.equal(
+      readFileSync(join(directory, file.coverageFile), 'utf8'),
+      JSON.stringify(coverage),
+    );
+    const rows = coverage.hits.map((hit) => hit.testRanges);
+    assert.strictEqual(rows[0], rows[2]);
+    assert.strictEqual(rows[1], rows[3]);
+    assert.strictEqual(rows[4], rows[6]);
+    assert.notStrictEqual(rows[0], rows[5]); // C evicted A.
+    assert.notStrictEqual(rows[1], rows[7]); // Reloading A evicted B.
+    const ranges = rows[0];
+    assert.throws(() => ranges.push([0, 0]), TypeError);
+    assert.throws(() => {
+      ranges[0][1] = 1;
+    }, TypeError);
+  } finally {
+    support.close();
   }
 });
 
@@ -244,7 +304,9 @@ test('a malformed or truncated record after a singleton leaves coverage incomple
     try {
       stream(directory, '1', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
       appendFileSync(join(directory, '1.jsonl'), tail);
-      const coverage = support.finish(vitest, request, [moduleOf('a', 2)], { outcome: 'passed' });
+      const { coverage } = support.finish(vitest, request, [moduleOf('a', 2)], {
+        outcome: 'passed',
+      });
       assert.equal(coverage.complete, false);
       assert.deepEqual(coverage.reasons, ['missing-or-invalid-probe-records']);
       assert.deepEqual(coverage.hits[0].tests, ['a_0_0']);
@@ -266,7 +328,9 @@ test('records that name nothing known make attribution incomplete', () => {
     const { support, vitest, directory } = begin(request);
     try {
       stream(directory, '1-0', [{ ready: true }, ...lines]);
-      const coverage = support.finish(vitest, request, [moduleOf('a', 1)], { outcome: 'passed' });
+      const { coverage } = support.finish(vitest, request, [moduleOf('a', 1)], {
+        outcome: 'passed',
+      });
       assert.equal(coverage.complete, false, reason);
       assert.deepEqual(coverage.reasons, [reason]);
     } finally {
@@ -302,7 +366,14 @@ test('a suite of 25,000 tests keeps its hits as runs and its coverage goes to a 
       tests: { passed: files * perFile, failed: 0, skipped: 0 },
       errors: [],
     };
-    const coverage = support.finish(vitest, request, modules, result);
+    const response = support.finish(vitest, { ...request, coverageDir: outputs }, modules, result);
+    assert.equal(response.coverage, undefined);
+    assert.match(response.coverageFile, /^coverage-\d+-\d+\.json$/);
+    assert.ok(Buffer.byteLength(JSON.stringify(response)) < MAX_RESPONSE_BYTES);
+    assert.deepEqual(readdirSync(outputs), [response.coverageFile]);
+    const text = readFileSync(join(outputs, response.coverageFile), 'utf8');
+    assert.ok(Buffer.byteLength(text) > 2 * MAX_RESPONSE_BYTES);
+    const coverage = JSON.parse(text);
     assert.equal(coverage.complete, true, JSON.stringify(coverage.reasons));
     assert.equal(coverage.tests.length, 25_000);
     const hits = new Map(coverage.hits.map((hit) => [hit.mutantId, hit]));
@@ -313,19 +384,6 @@ test('a suite of 25,000 tests keeps its hits as runs and its coverage goes to a 
     assert.equal(coverage.tests[hits.get(id(1)).testRanges[0][0]].file, `${root}/f0007.test.ts`);
     assert.deepEqual(hits.get(id(2)).testRanges ?? [], []);
     assert.equal(hits.size, 40);
-
-    // The payload is far past a response: it travels as a file the CLI is told to read.
-    assert.ok(Buffer.byteLength(JSON.stringify(coverage)) > 2 * MAX_RESPONSE_BYTES);
-    const response = { ...result, coverage };
-    attachBaselineEvidence({ kind: 'baseline', coverageDir: outputs }, modules, response);
-    assert.equal(response.coverage, undefined);
-    assert.match(response.coverageFile, /^coverage-\d+-\d+\.json$/);
-    assert.ok(Buffer.byteLength(JSON.stringify(response)) < MAX_RESPONSE_BYTES);
-    assert.deepEqual(readdirSync(outputs), [response.coverageFile]);
-    assert.deepEqual(
-      JSON.parse(readFileSync(join(outputs, response.coverageFile), 'utf8')),
-      coverage,
-    );
   } finally {
     support.close();
     rmSync(outputs, { recursive: true, force: true });
@@ -343,7 +401,7 @@ test('the inventory carries test durations when Vitest reports them', () => {
     ];
     stream(directory, '1-0', [{ ready: true }, { ids: [id(0)] }, { test: 'a_0_0', hits: [0] }]);
     stream(directory, '2-0', [{ ready: true }]);
-    const coverage = support.finish(vitest, request, modules, { outcome: 'passed' });
+    const { coverage } = support.finish(vitest, request, modules, { outcome: 'passed' });
     assert.deepEqual(coverage.reasons, []);
     assert.deepEqual(
       coverage.tests.map((candidate) => candidate.durationMs),
@@ -385,7 +443,7 @@ test('hit counts are summed over streams and kept only for mutants evaluated oft
     // Mutant 0 is evaluated 600 times in each of two workers: often only in sum.
     stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 600, [id(1)]: 5 } }]);
     stream(directory, '2-0', [{ ready: true }, { counts: { [id(0)]: 600 } }]);
-    const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
+    const { coverage } = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
       outcome: 'passed',
     });
     assert.deepEqual(coverage.hitCounts, { [id(0)]: 1200 });
@@ -406,7 +464,7 @@ test('the evaluations of a module are the sum over its mutants and streams', () 
   try {
     stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 26000, [id(2)]: 30000 } }]);
     stream(directory, '2-0', [{ ready: true }, { counts: { [id(0)]: 1, [id(1)]: 4000 } }]);
-    const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
+    const { coverage } = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
       outcome: 'passed',
     });
     assert.deepEqual(coverage.moduleEvaluations, { '/often.ts': 30001 });
@@ -421,7 +479,7 @@ test('one stream that did not report its counts leaves every hit count unknown',
   try {
     stream(directory, '1-0', [{ ready: true }, { counts: { [id(0)]: 5000 } }]);
     stream(directory, '2-0', [{ ready: true }, { ready: true }, { counts: { [id(0)]: 5000 } }]);
-    const coverage = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
+    const { coverage } = support.finish(vitest, request, [moduleOf('a', 1), moduleOf('b', 1)], {
       outcome: 'passed',
     });
     assert.equal(coverage.hitCounts, undefined);
