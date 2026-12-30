@@ -647,14 +647,19 @@ export class SharedLanes {
       this.fileTests.set(plan.name, plan.fileTests);
       plans.push(plan);
     }
-    for (const [index, job] of jobs.entries()) {
+    const keys: (string | undefined)[] = [];
+    if (precollect) {
+      for (const [index, job] of jobs.entries())
+        keys[index] = await this.templateCandidate(job, plans[index].files, ctx.projects[index]);
+      this.chooseTemplates(keys);
+    }
+    for (const index of jobs.keys()) {
       const project = ctx.projects[index];
       const { OXIMUT_ZYGOTE_TEMPLATE: _stale, ...env } = project.config.env;
       // Experimental precollect: a lane whose selected test files have a warm
       // template forks its worker from that template (zygote/pool.cjs).
-      const template = precollect
-        ? await this.templateKey(job, plans[index].files, project)
-        : undefined;
+      const key = keys[index];
+      const template = key && (await this.warm(key, plans[index].files)) ? key : undefined;
       project.config.env = template ? { ...env, OXIMUT_ZYGOTE_TEMPLATE: template } : env;
     }
     for (const [index, { files, selected }] of plans.entries()) {
@@ -735,28 +740,7 @@ export class SharedLanes {
     if (precollect) {
       for (const [position, job] of jobs.entries())
         keys[position] = await this.templateCandidate(job, plans[position].files, ctx.projects[0]);
-      const lanes = new Map<string, number>();
-      for (const key of keys) if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
-      // A template that already exists costs nothing more; a new one is built only for
-      // a file set that enough of this batch's lanes share. The other lanes take the
-      // ordinary zygote path, which gives the same outcomes.
-      const minimum = minLanesPerTemplate();
-      const wanted = new Set(
-        [...lanes]
-          .filter(([key, count]) => count >= minimum || this.templates.has(key))
-          .map(([key]) => key),
-      );
-      // A lane whose file set gets no template is a lane without one from here on.
-      for (const [position, key] of keys.entries())
-        if (key && !wanted.has(key)) keys[position] = undefined;
-      for (const key of wanted) {
-        remaining.set(key, lanes.get(key) ?? 0);
-        this.templateUses.set(key, (this.templateUses.get(key) ?? 0) + 1);
-      }
-      // The controller outlives batches (a timeout no longer retires it), and a
-      // template is a live process: keep only what this batch uses, so that the
-      // run's process count and memory do not grow with the number of batches.
-      this.dropTemplatesExcept(wanted);
+      for (const [key, count] of this.chooseTemplates(keys)) remaining.set(key, count);
     }
     // Slots take lanes grouped by template: a lane that shares a template with an earlier one is
     // taken right after it, so each template is needed for a short stretch and is retired when it
@@ -1243,20 +1227,10 @@ export class SharedLanes {
   }
 
   /**
-   * The template key (the JSON list of test files) a job's worker is forked from,
-   * if any. Selections that are not whole test files, or whose files use Vitest
-   * APIs a template cannot hand over, keep the ordinary zygote path.
+   * The template key (the JSON list of test files) a job's worker could be forked from,
+   * before any template is built for it. Selections that are not whole test files, or whose
+   * files use Vitest APIs a template cannot hand over, keep the ordinary zygote path.
    */
-  private async templateKey(
-    job: Omit<Request, 'lanes'>,
-    files: string[],
-    project: Context['projects'][number],
-  ): Promise<string | undefined> {
-    const key = await this.templateCandidate(job, files, project);
-    return key && (await this.warm(key, files)) ? key : undefined;
-  }
-
-  /** The template key a job could use, before any template is built for it. */
   private async templateCandidate(
     job: Omit<Request, 'lanes'>,
     files: string[],
@@ -1273,6 +1247,32 @@ export class SharedLanes {
       if (!safe) return undefined;
     }
     return JSON.stringify(files);
+  }
+
+  /**
+   * Decide which templates a batch uses, given the template key of each of its lanes. The key
+   * of a lane that gets no template is cleared. Returns the lane count of each chosen key.
+   */
+  private chooseTemplates(keys: (string | undefined)[]): Map<string, number> {
+    const lanes = new Map<string, number>();
+    for (const key of keys) if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
+    // A template that already exists costs nothing more; a new one is built only for
+    // a file set that enough of this batch's lanes share. The other lanes take the
+    // ordinary zygote path, which gives the same outcomes.
+    const minimum = minLanesPerTemplate();
+    const wanted = new Map(
+      [...lanes].filter(([key, count]) => count >= minimum || this.templates.has(key)),
+    );
+    // A lane whose file set gets no template is a lane without one from here on.
+    for (const [position, key] of keys.entries())
+      if (key && !wanted.has(key)) keys[position] = undefined;
+    for (const key of wanted.keys())
+      this.templateUses.set(key, (this.templateUses.get(key) ?? 0) + 1);
+    // The controller outlives batches (a timeout no longer retires it), and a
+    // template is a live process: keep only what this batch uses, so that the
+    // run's process count and memory do not grow with the number of batches.
+    this.dropTemplatesExcept(new Set(wanted.keys()));
+    return wanted;
   }
 
   private dropTemplates() {

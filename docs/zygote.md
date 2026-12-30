@@ -201,8 +201,9 @@ and a loop pays it on every iteration); a worker forked from a template sets the
 global with its environment, because the template's modules already ran.
 
 A template is a process of its own and stays resident while its lanes run, so it is
-only built for a set of test files that **at least 6 lanes of the batch share** (a
-template that already exists is always used). The other lanes take the ordinary zygote
+only built for a set of test files that **at least 6 lanes of the batch share**, whether
+the batch is rolling or starts all its lanes at once (a template that already exists is
+always used). The other lanes take the ordinary zygote
 path and get the same outcomes. A lane forked from a template only skips fetching and
 evaluating the imports of its test file: a few milliseconds for most of es-toolkit's
 files, much more for a heavy file such as tslog's, while a template costs about 0.8 s of
