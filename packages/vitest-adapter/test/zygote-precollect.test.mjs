@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, fork, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -147,8 +147,6 @@ async function scenario(
     expectedSkipped: 0,
     reasons: [],
   };
-  // The same files in the other order: a template key of its own.
-  const reversed = { ...both, files: [testFile, otherFile] };
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (name.startsWith('OXIMUT_ZYGOTE')) delete env[name];
   Object.assign(env, {
@@ -201,7 +199,6 @@ async function scenario(
         ...(precollect === undefined ? {} : { precollect }),
         ...(selection === 'both' ? { selection: both } : {}),
         ...(selection === 'other' ? { selection: only } : {}),
-        ...(selection === 'reversed' ? { selection: reversed } : {}),
       }),
     );
     // A width below the lane count makes the batch rolling.
@@ -378,7 +375,19 @@ zygoteTest(
 
 // Vitest saves each project's test durations and runs the longest file first, so lanes
 // with different saved times order the same files differently.
+// The setup file logs which file each worker starts with.
 function savedTimes(root) {
+  writeFileSync(
+    join(root, 'vitest.config.mjs'),
+    "export default { cacheDir: './cache', test: { include: ['*.test.ts'], setupFiles: ['./order.ts'] } };",
+  );
+  writeFileSync(
+    join(root, 'order.ts'),
+    `import { appendFileSync } from 'node:fs';
+import { basename } from 'node:path';
+import { expect } from 'vitest';
+appendFileSync(${JSON.stringify(join(root, 'order'))}, JSON.stringify({ pid: process.pid, active: process.env.OXIMUT_ACTIVE_MUTANT, file: basename(expect.getState().testPath) }) + '\\n');`,
+  );
   const times = (sample, other) => ({
     files: {
       'sample.test.ts': { failed: false, duration: sample },
@@ -407,17 +416,27 @@ for (const [mode, width] of [
     { timeout: 240000 },
     async (t) => {
       const lanes = ['fn', 'n1', 'n2', 'n3'].slice(0, width ? 4 : 2);
+      let order;
       const result = await scenario(
         t,
         [lanes.map((id) => [id, true, 'both'])],
         { OXIMUT_ZYGOTE: '1' },
-        savedTimes,
+        (root) => {
+          order = join(root, 'order');
+          return savedTimes(root);
+        },
         'baseline',
         width,
       );
       assert.deepEqual(result.outcomes, [lanes.map((id) => (id === 'fn' ? 'failed' : 'passed'))]);
       assert.equal(result.counters.templates, 1);
       assert.equal(result.counters.templated, lanes.length);
+      // The lanes did start with different files: Vitest used the saved times.
+      const first = new Map();
+      for (const line of readFileSync(order, 'utf8').trim().split('\n').map(JSON.parse))
+        if (line.active && !first.has(line.pid)) first.set(line.pid, line.file);
+      assert.equal(first.size, lanes.length);
+      assert.deepEqual([...new Set(first.values())].sort(), ['other.test.ts', 'sample.test.ts']);
       assert.equal(result.counters.zygoteFailures, 0);
       assert.equal(result.counters.fallbacks, 0);
     },

@@ -1253,8 +1253,8 @@ export class SharedLanes {
       if (!safe) return undefined;
     }
     // Vitest orders a project's files by the durations it saved for that project, so lanes can hold
-    // the same files in different orders. A template of several files only holds fetched code, which
-    // serves any order; each lane still runs its files in its own.
+    // the same files in different orders. A lane evaluates the modules of several files afresh, so one
+    // template serves any order; each lane still runs its files in its own.
     return JSON.stringify([...files].sort());
   }
 
