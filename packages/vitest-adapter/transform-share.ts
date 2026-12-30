@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
+import { DiskVersions, evaluatedOnce, isCurrent } from './disk-versions.ts';
 
 /** The part of a Vite environment the share key depends on. */
 export interface TransformEnvironment {
@@ -42,6 +43,8 @@ export interface TransformShareStats {
 interface Slot {
   result: unknown;
   entry?: TransformEntry;
+  /** The version of its file the entry was made from, when it is known. */
+  version?: string;
 }
 
 interface Request {
@@ -72,6 +75,11 @@ export class TransformShare {
   private entries = new Map<string, Promise<Slot>>();
   private services = new WeakSet<object>();
   private clears = 0;
+  private readonly versions: DiskVersions;
+
+  constructor(versions = new DiskVersions()) {
+    this.versions = versions;
+  }
 
   /** Number of `clear()` calls, exposed so tests can observe invalidation. */
   get generation(): number {
@@ -132,7 +140,12 @@ export class TransformShare {
         // A failed computation is never shared: use this lane's own service.
       }
       const entry = slot?.entry;
-      if (entry && (typeof entry.tmp !== 'string' || existsSync(entry.tmp))) {
+      // A mutant's tests can write a module that the next mutant's tests write differently.
+      if (
+        entry &&
+        isCurrent(entry.file, slot?.version) &&
+        (typeof entry.tmp !== 'string' || existsSync(entry.tmp))
+      ) {
         this.stats.hits++;
         // Callers and plugins may annotate results; never expose the stored one.
         return { ...entry };
@@ -146,7 +159,8 @@ export class TransformShare {
       (result): Slot => {
         const entry = this.store(result, call.prefixes);
         if (!entry) entries.delete(key);
-        return { result, entry };
+        const version = entry && this.versions.of(call.environment, entry.id);
+        return { result, entry, version };
       },
       (error: unknown) => {
         // Waiters fall back to their own service; the first requester keeps its error.
@@ -173,16 +187,6 @@ export class TransformShare {
     if (!prefixes.some((prefix) => isUnder(file, prefix))) return undefined;
     return entry as TransformEntry;
   }
-}
-
-/**
- * `invalidate` tells a worker to evaluate again a module it already evaluated, because this
- * server had not transformed it yet: a file changed in watch mode. A lane's server also lacks
- * a transform it was served from the share, so there the flag would evaluate a module twice.
- * Every lane runs in a new worker that no file change can reach, so it never applies.
- */
-function evaluatedOnce(result: unknown): unknown {
-  return isRecord(result) && result.invalidate === true ? { ...result, invalidate: false } : result;
 }
 
 function callOriginal(call: Request): Promise<unknown> {
