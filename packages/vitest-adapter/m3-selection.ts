@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:f
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestModule, TestSpecification, Vitest } from 'vitest/node';
+import { attachBaselineEvidence } from './baseline-evidence.ts';
 import { COUNTS_ABOVE, EVALUATIONS_ABOVE } from './probe-recorder.ts';
 import type { Coverage, Request, Result, Selection } from './protocol.ts';
 import { temporaryRoot } from './temp-dir.ts';
@@ -60,6 +61,32 @@ function runs(row: Uint32Array, count: number): [number, number][] {
   }
   if (first >= 0) found.push([first, count - 1]);
   return found;
+}
+
+/** All rows are final and use the same inventory for this finish call. Keep the
+ * last two misses so alternating rows can share their runs through serialization. */
+function rangeEncoder(count: number) {
+  type Entry = { row: Uint32Array; ranges: [number, number][] };
+  let latest: Entry | undefined;
+  let previous: Entry | undefined;
+
+  function matches(row: Uint32Array, entry: Entry) {
+    for (let i = 0; i < row.length; i++) {
+      if (row[i] !== entry.row[i]) return false;
+    }
+    return true;
+  }
+
+  return (row: Uint32Array) => {
+    if (latest && matches(row, latest)) return latest.ranges;
+    if (previous && matches(row, previous)) return previous.ranges;
+    const ranges = runs(row, count);
+    // A contiguous row saves just one tuple. Keep the cache for fragmented rows.
+    if (ranges.length === 1) return ranges;
+    previous = latest;
+    latest = { row, ranges };
+    return ranges;
+  };
 }
 
 /** The mutants of a switched module, which lists them once (crates/instrument, `helpers`). */
@@ -125,6 +152,28 @@ export class SelectionSupport {
   }
 
   finish(
+    vitest: Vitest,
+    request: Request,
+    modules: ReadonlyArray<TestModule>,
+    result: Result,
+  ): Result {
+    // Shared ranges stay private through JSON serialization. Freezing before the
+    // file write slows down stringify. Protect shared ranges that escape inline,
+    // including when the file write failed.
+    const response = { ...result, coverage: this.#collect(vitest, request, modules, result) };
+    attachBaselineEvidence(request, modules, response);
+    if (response.coverage) {
+      for (const { testRanges } of response.coverage.hits) {
+        // Single runs are never cached, so no other hit can reference them.
+        if (!testRanges || testRanges.length === 1 || Object.isFrozen(testRanges)) continue;
+        for (const range of testRanges) Object.freeze(range);
+        Object.freeze(testRanges);
+      }
+    }
+    return response;
+  }
+
+  #collect(
     vitest: Vitest,
     request: Request,
     modules: ReadonlyArray<TestModule>,
@@ -316,6 +365,7 @@ export class SelectionSupport {
       else if (row) for (const word of row) pairs += popcount(word);
     }
     const explicit = pairs <= MAX_EXPLICIT_PAIRS;
+    const encode = rangeEncoder(tests.length);
     return {
       complete,
       tests,
@@ -339,7 +389,7 @@ export class SelectionSupport {
           hit.tests = positions(row, tests.length)
             .map((at) => tests[at].id)
             .sort();
-        else hit.testRanges = runs(row, tests.length);
+        else hit.testRanges = encode(row);
         return hit;
       }),
       reasons: [...reasons].sort(),

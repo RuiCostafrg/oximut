@@ -133,6 +133,12 @@ class SourceDistribution(unittest.TestCase):
                     prefix / f"lib/oximut/packages/vitest-adapter/{runner}-runner.mjs"), *arguments])
                 self.assertTrue(Path(result[1]).is_file())
 
+    def test_missing_baseline_evidence_rejected(self):
+        self.git("rm", "packages/vitest-adapter/baseline-evidence.ts")
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "missing required source files.*baseline-evidence.ts"):
+            self.build(revision=self.git("rev-parse", "HEAD").strip())
+
     def test_missing_protocol_runtime_rejected(self):
         self.git("rm", "packages/vitest-adapter/protocol.mjs")
         self.commit()
