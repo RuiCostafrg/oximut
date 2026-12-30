@@ -3,6 +3,7 @@
 use super::trace;
 use super::*;
 use crate::deadlines::ShortLimit;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -64,16 +65,47 @@ fn encode_request(index: usize, request: &Request) -> Result<(u8, Vec<u8>), Stri
             serde_json::to_vec(request).map_err(|e| e.to_string())?,
         ));
     }
-    let Some(wire) = without_duplicate_lane_residents(request) else {
-        return Ok((RUN, serde_json::to_vec(request).map_err(|e| e.to_string())?));
+    let (tag, mut wire) = match without_duplicate_lane_residents(request) {
+        Some(wire) => (RUN_LANES, Cow::Owned(wire)),
+        None => (RUN, Cow::Borrowed(request)),
     };
-    Ok((
-        RUN_LANES,
-        serde_json::to_vec(&wire).map_err(|e| e.to_string())?,
-    ))
+    // The job's own mutant is usually its file's resident module: a second copy of up
+    // to 7 MiB, which alone would push the frame over the limit.
+    if let (Some(set), Some(mutation)) = (&request.resident, &request.mutation)
+        && lane_mutation_matches_resident(mutation, set)
+    {
+        wire.to_mut().mutation = Some(resident_reference(mutation));
+    }
+    Ok((tag, serde_json::to_vec(&wire).map_err(|e| e.to_string())?))
 }
 
-/// Inverse of `encode_request` for `RUN_LANES`: every lane takes the batch's
+/// Gives a mutation that is a reference the code and map of its file's resident module.
+/// One that references an absent module is malformed.
+fn resolve_reference(mutation: &mut Mutation, set: &[Mutation]) -> Result<(), String> {
+    if is_resident_reference(mutation) {
+        let module = set
+            .iter()
+            .find(|module| module.file == mutation.file)
+            .ok_or("malformed scheduler request")?;
+        mutation.code = module.code.clone();
+        mutation.map = module.map.clone();
+    }
+    Ok(())
+}
+
+/// Inverse of `encode_request`.
+fn restore_request(tag: u8, request: &mut Request) -> Result<(), String> {
+    if let Some(mutation) = &mut request.mutation {
+        let set = request.resident.as_deref().map_or(&[][..], |set| set);
+        resolve_reference(mutation, set)?;
+    }
+    if tag == RUN_LANES {
+        restore_lane_resident(request)?;
+    }
+    Ok(())
+}
+
+/// The part of `restore_request` for `RUN_LANES`: every lane takes the batch's
 /// resident set and resolves a mutation reference against it. A frame whose
 /// lanes already carry a resident set, or reference an absent module, is malformed.
 fn restore_lane_resident(request: &mut Request) -> Result<(), String> {
@@ -84,15 +116,8 @@ fn restore_lane_resident(request: &mut Request) -> Result<(), String> {
         if lane.resident.replace(set.clone()).is_some() {
             return Err("malformed scheduler request".into());
         }
-        if let Some(mutation) = &mut lane.mutation
-            && is_resident_reference(mutation)
-        {
-            let module = set
-                .iter()
-                .find(|module| module.file == mutation.file)
-                .ok_or("malformed scheduler request")?;
-            mutation.code = module.code.clone();
-            mutation.map = module.map.clone();
+        if let Some(mutation) = &mut lane.mutation {
+            resolve_reference(mutation, set)?;
         }
     }
     Ok(())
@@ -599,11 +624,14 @@ impl RequestSizes {
         len
     }
     /// Size of a batch of just this request, as it travels: the resident set
-    /// once, the lane without it.
+    /// once, the lane without it and, like the job itself, with its mutation as a reference.
     fn batch_len(&mut self, request: &mut Request) -> usize {
-        let top = self.request_len(request);
         let set = request.resident.clone();
         let lane = self.lane_len(request, set.as_ref());
+        let top = set.map_or(lane, |set| {
+            lane.saturating_add(Self::RESIDENT_MEMBER)
+                .saturating_add(self.resident_len(&set))
+        });
         top.saturating_add(Self::LANES_MEMBER).saturating_add(lane)
     }
     /// Whether two requests carry the very same resident modules (one shared
@@ -1577,9 +1605,7 @@ fn serve(mut channel: UnixStream, options: &Options) -> Result<(), String> {
             Some(frame) => frame,
         };
         let mut request: Request = serde_json::from_slice(&payload).map_err(|e| e.to_string())?;
-        if tag == RUN_LANES {
-            restore_lane_resident(&mut request)?;
-        }
+        restore_request(tag, &mut request)?;
         let response = match tag {
             WARM => {
                 if session.is_none() {
@@ -1826,7 +1852,7 @@ mod tests {
                 .iter()
                 .all(|l| l.resident.is_none())
         );
-        restore_lane_resident(&mut received).unwrap();
+        restore_request(RUN_LANES, &mut received).unwrap();
         assert_eq!(serde_json::to_vec(&received).unwrap(), full);
         assert!(received.lanes.iter().flatten().all(|l| Arc::ptr_eq(
             l.resident.as_ref().unwrap(),
@@ -1857,10 +1883,10 @@ mod tests {
         // share, is malformed.
         let mut bad: Request =
             serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-        assert!(restore_lane_resident(&mut bad).is_err());
+        assert!(restore_request(RUN_LANES, &mut bad).is_err());
         let mut bad = batch(vec![lane("1", None)]);
-        assert!(restore_lane_resident(&mut bad).is_err());
-        assert!(restore_lane_resident(&mut request()).is_err());
+        assert!(restore_request(RUN_LANES, &mut bad).is_err());
+        assert!(restore_request(RUN_LANES, &mut request()).is_err());
     }
 
     #[test]
@@ -2030,13 +2056,13 @@ mod tests {
         for (_, job) in &mut jobs[1..] {
             batch_len += sizes.lane_len(job, Some(&set)) + 1;
         }
-        let wire = encoded_len(&without_duplicate_lane_residents(&lane_batch(&jobs, 4)).unwrap());
+        let wire = encode_request(0, &lane_batch(&jobs, 4)).unwrap().1.len();
         // Within the batch's own, slightly longer, deadline and worker fields.
         assert!(
             batch_len <= wire + 64 && wire <= batch_len + 64,
             "{batch_len} {wire}"
         );
-        assert!(wire < 2 * encoded_len(&*set) + 2 * code.len() / 2);
+        assert!(wire < encoded_len(&*set) + 3000, "{wire}");
         // A mutation that is not its file's resident module keeps its own code.
         let mut other = lane("4", "a");
         other.mutation.as_mut().unwrap().code = format!("{code}!").into();
@@ -2057,7 +2083,7 @@ mod tests {
                 .flatten()
                 .all(|l| is_resident_reference(l.mutation.as_ref().unwrap()))
         );
-        restore_lane_resident(&mut received).unwrap();
+        restore_request(RUN_LANES, &mut received).unwrap();
         assert_eq!(
             serde_json::to_vec(&received).unwrap(),
             serde_json::to_vec(&lane_batch(&jobs, 4)).unwrap()
@@ -2068,7 +2094,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .file = "/p/z.ts".into();
-        assert!(restore_lane_resident(&mut dangling).is_err());
+        assert!(restore_request(RUN_LANES, &mut dangling).is_err());
     }
 
     #[test]
@@ -2094,6 +2120,40 @@ mod tests {
         assert!(encoded_len(&without_duplicate_lane_residents(&batch).unwrap()) < MAX_LANE_BATCH);
         // One that cannot travel in a frame is not a lane.
         assert!(sizes.batch_len(&mut resident(8)) > MAX_LANE_BATCH);
+    }
+
+    #[test]
+    fn a_module_of_more_than_half_the_limit_fits_with_the_mutant_that_is_that_module() {
+        let mut job = request();
+        job.kind = "mutant".into();
+        let module = Mutation {
+            id: "1".into(),
+            file: "/p/module.ts".into(),
+            code: "x".repeat(5 * 1024 * 1024).into(),
+            map: serde_json::json!({"version": 3, "sources": [], "mappings": ""}).into(),
+        };
+        job.resident = Some(Arc::new(vec![module.clone()]));
+        job.mutation = Some(module);
+        assert!(RequestSizes::default().batch_len(&mut job) <= MAX_LANE_BATCH);
+        let batch = lane_batch(&[(0, job.clone()), (1, job.clone())], 2);
+        for request in [&job, &batch] {
+            let (tag, payload) = encode_request(0, request).unwrap();
+            assert!(payload.len() <= MAX_REQUEST, "{}", payload.len());
+            let mut received: Request = serde_json::from_slice(&payload).unwrap();
+            restore_request(tag, &mut received).unwrap();
+            assert!(encoded_len(&received) == encoded_len(request));
+            let mutation = received.mutation.as_ref().unwrap();
+            assert!(mutation.code == job.mutation.as_ref().unwrap().code);
+            // Without its module a reference is malformed.
+            let mut dangling: Request = serde_json::from_slice(&payload).unwrap();
+            dangling.resident = None;
+            assert!(restore_request(tag, &mut dangling).is_err());
+        }
+        // A mutant with a module of its own travels whole.
+        job.mutation.as_mut().unwrap().code = "y".into();
+        let (tag, payload) = encode_request(0, &job).unwrap();
+        assert_eq!(tag, RUN);
+        assert!(payload == serde_json::to_vec(&job).unwrap());
     }
 
     #[test]
