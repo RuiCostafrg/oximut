@@ -60,9 +60,10 @@ mutant deadline = baseline time of the test files the mutant runs * --timeout-fa
   full one. An explicit `--timeout-constant-ms` is used for every job and an explicit
   `--timeout-ms` is never derived. The report's `deadlineMs` is the deadline the first
   attempt ran under.
-* The deadline is for the tests. A result that arrives in time is kept, even when the check
-  for left-over processes that follows it does not finish before the deadline. The
-  controller is then closed and its processes are killed, as when the check does find one.
+* The deadline covers everything up to the result: starting a controller when the mutant
+  needs one, and the tests. A result that arrives in time is kept, even when the check for
+  left-over processes that follows it cannot finish before the deadline. The controller is
+  then closed and any process it leaves is killed, as when the check does find one.
 * A rolling lane also has a **CPU budget**, which stops it before its wall-clock
   deadline when it is looping:
 

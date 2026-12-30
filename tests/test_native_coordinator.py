@@ -250,7 +250,7 @@ process.on('message', (message) => {
     const started = jobs === 1 ? performance.timeOrigin : received;
     setTimeout(() => reply({ result: { outcome: 'passed', tests: { passed: 1, failed: 0, skipped: 0 },
       errors: [], ...(request.resident ? { resident: request.resident.length } : {}) } }),
-    request.deadlineMs - 300 - (Date.now() - started));
+    request.deadlineMs - 450 - (Date.now() - started));
     return;
   }
   // 'helper' declares its own child; 'helper-stranger' a live process that is

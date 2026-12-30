@@ -198,6 +198,9 @@ async function run(request) {
         result.outcome === 'timeout' ||
         result.outcome === 'infrastructure-error' ||
         controller.reuse !== 'controller';
+      // A reply can win the race against the timer that enforces the deadline. Such a
+      // late result is never published; only the check below may run past the deadline.
+      if (!retire) checkpoint();
       // A baseline PID reused by a test process is a new, unexpected generation.
       const unexpectedDescendants = async () =>
         [...(await tree(controller.supervisorPid, checkpoint))].filter(
