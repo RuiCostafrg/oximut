@@ -78,3 +78,32 @@ test('other processes inheriting the preload never listen or flush', {
 }, async (t) => {
   assert.equal(await run(t, 'user/child.js', true), 0);
 });
+
+test('a start request sent while the fork worker still loads reaches it', {
+  timeout: 30000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'oximut-compile-cache-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = join(root, 'node_modules/vitest/dist/workers/forks.js');
+  await mkdir(resolve(script, '..'), { recursive: true });
+  // Like Vitest's own entry point: it listens only after its imports, here a slow one.
+  await writeFile(
+    script,
+    `setTimeout(() => {
+  process.on('message', (message) => process.send(message.type));
+}, 500);`,
+  );
+  const child = fork(script, [], {
+    execArgv: ['--require', preload],
+    env: { ...process.env, NODE_COMPILE_CACHE: join(root, 'cache') },
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    child.kill('SIGKILL');
+    await exited;
+  });
+  child.send({ type: 'start', __vitest_worker_request__: true });
+  const [reply] = await once(child, 'message', { signal: AbortSignal.timeout(10000) });
+  assert.equal(reply, 'start');
+});
