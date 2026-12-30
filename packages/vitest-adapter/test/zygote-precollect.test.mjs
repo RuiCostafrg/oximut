@@ -479,6 +479,42 @@ zygoteTest(
 );
 
 zygoteTest(
+  'a batch that starts all its lanes at once keeps to the same template minimum',
+  { timeout: 240000 },
+  async (t) => {
+    // As wide as the larger batch, so neither is rolling. Two lanes reach the minimum in the
+    // first; in the second, one lane reuses that template and the `other` lane gets none.
+    const result = await scenario(
+      t,
+      [
+        [
+          ['fn', true],
+          ['none', true],
+          ['n1', true, 'other'],
+        ],
+        [
+          ['fn', true],
+          ['n1', true, 'other'],
+        ],
+      ],
+      { OXIMUT_ZYGOTE: '1', OXIMUT_PRECOLLECT_MIN_LANES: '2' },
+      '',
+      'baseline',
+      3,
+    );
+    assert.deepEqual(result.outcomes, [
+      ['failed', 'passed', 'passed'],
+      ['failed', 'passed'],
+    ]);
+    assert.equal(result.counters.templates, 1);
+    assert.equal(result.counters.templated, 3);
+    assert.equal(result.counters.zygoteFailures, 0);
+    assert.equal(result.counters.fallbacks, 0);
+    assert.deepEqual(result.alive, [[], []]);
+  },
+);
+
+zygoteTest(
   'rolling lanes build no template when no file set reaches the minimum',
   { timeout: 240000 },
   async (t) => {
