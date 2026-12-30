@@ -153,7 +153,9 @@ test('a file that changed on disk is loaded again, by every lane', async (t) => 
   await writeFile(file, 'one');
   assert.deepEqual([await first.code(), await second.code()], ['one', 'one']);
   assert.deepEqual(loads(), [1, 0]);
-  // The lane that made the shared entry still holds the old module in its own server.
+  // A `cached` request bypasses the share, so both servers hold the old module.
+  assert.equal(await second.code({ cached: true }), 'one');
+  assert.deepEqual(loads(), [1, 1]);
   await writeFile(file, 'two');
   assert.deepEqual([await first.code(), await second.code()], ['two', 'two']);
   assert.deepEqual([await first.code(), await second.code()], ['two', 'two']);
