@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { createVitest, ForksPoolWorker, ThreadsPoolWorker, version } from 'vitest/node';
+import { DiskVersions } from './disk-versions.ts';
 import { semiSpaceArgs } from './heap-flags.ts';
 import {
   envelope,
@@ -213,7 +214,8 @@ export class SharedLanes {
   private exiting = new Set<Promise<void>>();
   private rolling = false;
   private threads = new Set<ThreadsPoolWorker>();
-  private transforms = new TransformShare();
+  private versions = new DiskVersions();
+  private transforms = new TransformShare(this.versions);
   private laneMutants = new Map<string, string>();
   // Template keys (JSON lists of test files) whose zygote exists or could not be built.
   private templates = new Map<string, boolean>();
@@ -343,6 +345,7 @@ export class SharedLanes {
                   if (module) return { code: module.code, map: JSON.stringify(module.map) };
                 },
               },
+              this.versions.plugin(),
             ],
             test: {
               name: `oximut-lane-${index}`,
@@ -353,6 +356,7 @@ export class SharedLanes {
                     pool === 'threads'
                       ? new ExitOnlyThreadsPoolWorker(options)
                       : new ForksPoolWorker(options);
+                  this.versions.guardSnapshot(worker, options.project);
                   const start = worker.start.bind(worker);
                   const stop = worker.stop.bind(worker);
                   const send = worker.send.bind(worker);
@@ -1166,6 +1170,7 @@ export class SharedLanes {
             if (module) return { code: module.code, map: JSON.stringify(module.map) };
           },
         },
+        this.versions.plugin(),
       ],
       test: {
         name: WARM_PROJECT,
@@ -1173,6 +1178,7 @@ export class SharedLanes {
           name: 'oximut-lane-forks',
           createPoolWorker: (options: ConstructorParameters<typeof ForksPoolWorker>[0]) => {
             const worker = new ForksPoolWorker(options);
+            this.versions.guardSnapshot(worker, options.project);
             const send = worker.send.bind(worker);
             const on = worker.on.bind(worker);
             const off = worker.off.bind(worker);
@@ -1405,6 +1411,7 @@ export class SharedLanes {
       const service = (project as unknown as { _transformService?: unknown })._transformService;
       if (!isTransformService(service) || seen.has(service)) return;
       seen.add(service);
+      this.versions.refresh(service);
       services.push(service);
     }
     let names: string[];
