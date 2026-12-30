@@ -229,6 +229,10 @@ test('duplicate hits at position zero and promotions across words count distinct
         assert.deepEqual(single.tests, []);
         assert.deepEqual(single.testRanges, [[0, 0]]);
         assert.deepEqual(promoted.testRanges, [[0, count - 1]]);
+        for (const { testRanges } of [single, promoted]) {
+          assert.equal(Object.isFrozen(testRanges), false);
+          assert.equal(Object.isFrozen(testRanges[0]), false);
+        }
       }
     } finally {
       support.close();
@@ -277,7 +281,13 @@ test('fragmented rows stay exact across repeats, last-word changes and eviction'
       readFileSync(join(directory, file.coverageFile), 'utf8'),
       JSON.stringify(coverage),
     );
-    const ranges = coverage.hits[0].testRanges;
+    const rows = coverage.hits.map((hit) => hit.testRanges);
+    assert.strictEqual(rows[0], rows[2]);
+    assert.strictEqual(rows[1], rows[3]);
+    assert.strictEqual(rows[4], rows[6]);
+    assert.notStrictEqual(rows[0], rows[5]); // C evicted A.
+    assert.notStrictEqual(rows[1], rows[7]); // Reloading A evicted B.
+    const ranges = rows[0];
     assert.throws(() => ranges.push([0, 0]), TypeError);
     assert.throws(() => {
       ranges[0][1] = 1;

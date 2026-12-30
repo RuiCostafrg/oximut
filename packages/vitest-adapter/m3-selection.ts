@@ -158,13 +158,14 @@ export class SelectionSupport {
     result: Result,
   ): Result {
     // Shared ranges stay private through JSON serialization. Freezing before the
-    // file write slows down stringify. Protect any ranges that escape inline,
+    // file write slows down stringify. Protect shared ranges that escape inline,
     // including when the file write failed.
     const response = { ...result, coverage: this.#collect(vitest, request, modules, result) };
     attachBaselineEvidence(request, modules, response);
     if (response.coverage) {
       for (const { testRanges } of response.coverage.hits) {
-        if (!testRanges || Object.isFrozen(testRanges)) continue;
+        // Single runs are never cached, so no other hit can reference them.
+        if (!testRanges || testRanges.length === 1 || Object.isFrozen(testRanges)) continue;
         for (const range of testRanges) Object.freeze(range);
         Object.freeze(testRanges);
       }
