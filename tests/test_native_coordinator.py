@@ -25,6 +25,7 @@ log({ event: 'start' });
 let jobs = 0;
 let helper;
 process.on('message', (message) => {
+  const received = Date.now();
   const { id, command, args } = message;
   const reply = (body) => process.send({ protocol: 1, id, ...body });
   if (command === 'initialize') {
@@ -237,6 +238,20 @@ process.on('message', (message) => {
       { detached: true, stdio: 'ignore' });
     child.unref();
     log({ event: 'leaked', child: child.pid });
+  }
+  if (mode === 'late-leak' && request.kind === 'mutant') {
+    // The tests pass in time and leave a process behind, so close to the deadline that
+    // the leak check, which first gives the process 500 ms to exit, cannot end in time.
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'],
+      { detached: true, stdio: 'ignore' });
+    child.unref();
+    log({ event: 'leaked', child: child.pid });
+    // A job that had to start this controller has been running since then.
+    const started = jobs === 1 ? performance.timeOrigin : received;
+    setTimeout(() => reply({ result: { outcome: 'passed', tests: { passed: 1, failed: 0, skipped: 0 },
+      errors: [], ...(request.resident ? { resident: request.resident.length } : {}) } }),
+    request.deadlineMs - 300 - (Date.now() - started));
+    return;
   }
   // 'helper' declares its own child; 'helper-stranger' a live process that is
   // not the controller's child (the slot worker above it).
@@ -1038,6 +1053,21 @@ class NativeCoordinator(unittest.TestCase):
         self.assertFalse(alive(leaked), 'detached descendant survived')
         # The next job could not reuse a controller whose job leaked a process.
         self.assertEqual(len(self.controllers(events)), 2)
+        self.assert_reaped(events)
+
+    def test_a_leak_check_that_passes_the_deadline_keeps_the_verdict(self):
+        # A timeout counts as a detected mutant, so it must not replace the verdict of
+        # tests that finished in time.
+        result, report, events = self.run_cli('late-leak', full=True, timeout_ms=2500)
+        self.assertTrue(report['mutants'])
+        self.assertEqual({m['outcome'] for m in report['mutants']}, {'survived'}, result.stderr)
+        self.assertEqual(report['summary']['detected'], 0)
+        leaked = [e['child'] for e in events if e['event'] == 'leaked']
+        self.assertEqual(len(leaked), len(report['mutants']))
+        self.assertFalse(any(alive(child) for child in leaked), 'descendant survived')
+        # No later job ran on a controller whose check did not finish.
+        runs = [e['pid'] for e in events if e['event'] == 'run' and e['kind'] == 'mutant']
+        self.assertEqual(len(set(runs)), len(runs))
         self.assert_reaped(events)
 
     def test_exiting_children_do_not_retire_a_healthy_controller(self):
