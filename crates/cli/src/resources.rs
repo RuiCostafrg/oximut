@@ -337,6 +337,12 @@ pub const SAMPLE_MS: u64 = 50;
 /// how much later such a host notices that memory runs out.
 const SAMPLE_PAUSE_MS: u64 = 25;
 
+/// The time the next `SAMPLE_MS` interval counts from after a periodic sample: its start, or
+/// later when it was so slow that less than the pause would be left.
+fn interval_start(started: Instant, ended: Instant) -> Instant {
+    started.max(ended - Duration::from_millis(SAMPLE_MS - SAMPLE_PAUSE_MS))
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cgroup {
@@ -1223,8 +1229,7 @@ impl Budget {
             // exact periodic sample in front of the next dispatch.
             self.last_sample = Instant::now();
         } else {
-            let pause = Duration::from_millis(SAMPLE_MS - SAMPLE_PAUSE_MS);
-            self.last_sample = self.last_sample.max(Instant::now() - pause);
+            self.last_sample = interval_start(self.last_sample, Instant::now());
         }
         if let Err(error) = observed
             && self.exhaustion.is_none()
@@ -1484,46 +1489,46 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_periodic_sample_leaves_a_pause_and_a_fast_one_keeps_the_interval() {
+    fn a_slow_periodic_sample_leaves_a_pause() {
         let cli = std::process::id();
         let identity = move |pid: u32| Ok(Some((if pid == cli { 0 } else { cli }, u64::from(pid))));
-        // `sampled` takes one due periodic sample and returns its start and end.
-        let sampled = |state: &mut Budget, takes: Duration| {
-            state.last_sample = Instant::now() - Duration::from_millis(SAMPLE_MS);
-            let before = state.samples;
-            let started = Instant::now();
-            state.sample_with_readers(
-                &[],
-                false,
-                || {
-                    std::thread::sleep(takes);
-                    ProcessTable::collect([Ok(Some(cli))], identity)
-                },
-                identity,
-                |_| Ok(Some(MIB)),
-            );
-            assert_eq!(state.samples, before + 1);
-            assert!(state.exhaustion.is_none());
-            (started, Instant::now())
-        };
         let mut state = budget();
         // Timed from its start, the next sample would be due at once.
         let slow = Duration::from_millis(SAMPLE_MS + 20);
-        let (started, ended) = sampled(&mut state, slow);
+        state.last_sample = Instant::now() - Duration::from_millis(SAMPLE_MS);
+        let started = Instant::now();
+        state.sample_with_readers(
+            &[],
+            false,
+            || {
+                std::thread::sleep(slow);
+                ProcessTable::collect([Ok(Some(cli))], identity)
+            },
+            identity,
+            |_| Ok(Some(MIB)),
+        );
+        let ended = Instant::now();
+        assert_eq!(state.samples, 1);
+        assert!(state.exhaustion.is_none());
         let due = state.next_sample_at();
         assert!(due >= started + slow + Duration::from_millis(SAMPLE_PAUSE_MS));
         // No longer than the pause: the memory limit is checked again soon.
         assert!(due <= ended + Duration::from_millis(SAMPLE_PAUSE_MS));
-        // A usual sample keeps the exact interval, counted from its start. A busy host
-        // can make even this one slow, so take the best of a few.
-        let usual = Duration::from_millis(5);
-        let interval = Duration::from_millis(SAMPLE_MS);
-        assert!((0..20).any(|_| {
-            let (started, ended) = sampled(&mut state, usual);
-            ended - started < Duration::from_millis(SAMPLE_PAUSE_MS / 2)
-                && state.next_sample_at() >= started + interval
-                && state.next_sample_at() < ended - Duration::from_millis(3) + interval
-        }));
+    }
+
+    #[test]
+    fn only_a_slow_periodic_sample_moves_the_next_one() {
+        let started = Instant::now() + Duration::from_secs(1);
+        let ms = Duration::from_millis;
+        let due = |takes| interval_start(started, started + ms(takes)) + ms(SAMPLE_MS) - started;
+        // Up to the pause, the interval counts from the start of the sample.
+        assert_eq!(due(0), ms(50));
+        assert_eq!(due(5), ms(50));
+        assert_eq!(due(25), ms(50));
+        // A slower one leaves the pause after its end.
+        assert_eq!(due(26), ms(51));
+        assert_eq!(due(50), ms(75));
+        assert_eq!(due(200), ms(225));
     }
 
     #[test]
