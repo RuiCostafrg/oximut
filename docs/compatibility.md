@@ -21,7 +21,7 @@ developer and release-candidate environments. Linux arm64 and macOS arm64
 | Oxc crates | `0.152.0` | Exact versions pinned in `Cargo.toml` and `Cargo.lock`. |
 | Vitest | `5.1.2` exactly | All adapter entrypoints reject any other version at initialization. The lockfile pins this version. Historical M0/M2 lifecycle and benchmark records used `4.1.10`; those results are not current-version support evidence. |
 | `@vitest/coverage-v8` | `5.1.2` | Lockfile-pinned with Vitest; used by the M0 lifecycle coverage oracle. M3 uses conservative runtime probes. |
-| Stryker (benchmark dependency only) | Core and Vitest runner `10.1.1` | Pinned for the baseline benchmark harness; not required to run Oximut. |
+| Stryker (benchmark dependency only) | Core and Vitest runner `10.3.0` | Pinned for the baseline benchmark harness; not required to run Oximut. |
 
 The [Vitest 5 audit](vitest-5-audit.md) records internal contracts and migration fixes.
 The adapter disables filesystem module caching because transformed mutations do
