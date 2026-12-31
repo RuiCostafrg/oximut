@@ -1250,11 +1250,10 @@ impl Coordinator {
         } else {
             match self.leaked(deadline) {
                 Ok(leaked) => leaked,
-                // Verification may cross the deadline; never publish late.
-                Err(Wait::Deadline) => {
-                    let late = timeout("Job deadline exceeded during descendant verification");
-                    return self.retire_with(request, late);
-                }
+                // The reply arrived in time, so its verdict stands: a timeout would count
+                // a mutant that survived as detected. Without a finished check, though,
+                // the controller is as untrusted as one that did leak.
+                Err(Wait::Deadline) => true,
                 Err(Wait::Failed(error)) => {
                     let failure = infrastructure(request, error);
                     return self.retire_with(request, failure);
@@ -1264,13 +1263,11 @@ impl Coordinator {
         if warm && leaked {
             return self.retire_with(
                 request,
-                infrastructure(request, "warm left owned descendants"),
+                infrastructure(
+                    request,
+                    "warm left owned descendants, or the check for them ran out of time",
+                ),
             );
-        }
-        // Never publish a result after the deadline, retiring or not.
-        if Instant::now() >= deadline {
-            let late = timeout("Job deadline exceeded during descendant verification");
-            return self.retire_with(request, late);
         }
         // Retiring is not job time: cleanup has its own bound.
         if retire || leaked {

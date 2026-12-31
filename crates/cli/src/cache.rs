@@ -1805,8 +1805,8 @@ mod tests {
         assert_eq!(count(&mut cache, &options), everything);
         assert_eq!(cache.report.instrumentation_hits, 2);
     }
-    #[test]
-    fn outcomes_require_integrity_inventory_and_valid_success_evidence() {
+
+    fn killed_result() -> (oximut_instrument::Generated, MutantResult) {
         let (root, _, _) = project();
         let generated = oximut_instrument::generate(
             "source.ts",
@@ -1839,6 +1839,56 @@ mod tests {
                 original_run_id: None,
             },
         };
+        (generated, result)
+    }
+
+    #[test]
+    fn reuse_requires_the_same_selection_including_filters_and_defaults() {
+        let (generated, mut result) = killed_result();
+        let mutant = &generated.mutants[0];
+        let wire = serde_json::json!({
+            "mode": "files", "files": ["a", "b"], "selectedTests": 3,
+            "totalTests": 4, "reasons": ["covering-tests-only"]
+        });
+        result.selection = serde_json::from_value(wire.clone()).unwrap();
+        let indexed = std::collections::BTreeMap::from([(mutant.id.as_str(), &result)]);
+        let check = |value, expected| {
+            let fresh = serde_json::from_value(value).unwrap();
+            assert_eq!(same(&result.selection, &fresh), expected);
+            assert_eq!(
+                crate::reusable_result(&indexed, mutant, &fresh, true).is_some(),
+                expected
+            );
+        };
+        let mut explicit = wire.clone();
+        explicit["fileTests"] = serde_json::json!({});
+        explicit["filteredTests"] = 0.into();
+        explicit["expectedSkipped"] = 0.into();
+        check(explicit, true);
+        check(serde_json::Value::Null, false);
+        for (field, value) in [
+            ("mode", serde_json::json!("full")),
+            ("files", serde_json::json!(["b", "a"])),
+            ("fileTests", serde_json::json!({"a": ["suite > test"]})),
+            ("selectedTests", 2.into()),
+            ("filteredTests", 1.into()),
+            ("totalTests", 5.into()),
+            ("expectedSkipped", 1.into()),
+            (
+                "reasons",
+                serde_json::json!(["outside-test-execution-files"]),
+            ),
+        ] {
+            let mut changed = wire.clone();
+            changed[field] = value;
+            check(changed, false);
+        }
+    }
+
+    #[test]
+    fn outcomes_require_integrity_inventory_and_valid_success_evidence() {
+        let (generated, result) = killed_result();
+        let mutant = &generated.mutants[0];
         let tests = Tests {
             passed: 1,
             failed: 0,

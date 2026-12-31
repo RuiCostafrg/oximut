@@ -239,11 +239,14 @@ over a private socket pair: length-prefixed frames (4-byte big-endian length,
 a tag byte, then JSON) for run, warm and stop requests, responses and shutdown
 diagnostics. The channel is IPC, not durable state, so nothing on it is
 synced to disk; `options.json` stays a file written once when the slot starts.
-Requests stay within 8 MiB (checked by the slot from the header) and responses
-within 1 MiB (checked by the scheduler from the header).
+Requests stay within 8 MiB and responses within 1 MiB (each checked by its
+reader from the header). The scheduler never sends a longer request, because the
+slot would exit: that one mutant is reported as an infrastructure error, which is
+never a detection, and the others run as usual.
 
 The slot blocks reading its channel. The scheduler waits with `poll(2)` on
-every busy slot's channel until the next resource sample (50 ms) or the
+every busy slot's channel until the next resource sample (every 50 ms, and at
+least 25 ms after a slow one ended) or the
 earliest slot deadline, so a response is accepted, and the next job sent, as
 soon as it arrives; sampling keeps its own cadence and never gates dispatch.
 The slot marks its end close-on-exec, so only the slot holds it: a slot that
@@ -339,6 +342,19 @@ under the project root or the lane runner's directory are shared; externalized m
 results whose tmp copy vanished go to the lane's own service. The share is cleared
 whenever `SharedLanes` invalidates the module graphs (changed resident modules),
 on close and on every new context, and `fsModuleCache` stays off.
+
+Tests can write a module and then import it, and a lane's server outlives the mutant
+that wrote it. `disk-versions.ts` therefore notes the version of every file a lane
+loads (inode, size, modification and change time). A shared result or a lane's own
+module whose file has changed since is loaded again. A module a worker has already
+evaluated is not evaluated again, as in ordinary Vitest. A forked worker also gets a
+snapshot of its server's modules at its first import, before its tests write anything.
+The snapshot leaves out every module that is reached only through `import()` or whose
+file was written after the lanes started. In a file with `vi.mock` only the second rule
+applies, because Vitest turns all its imports into `import()`. Two limits remain. Mutants that
+run at the same time share one checkout, so tests that write the same path can still
+read each other's file: run such a project with `--workers 1`. A template keeps the
+modules its test files imported statically when it was built.
 
 This depends on
 private details of Vitest 5.1.2; `shared-lanes.ts` refuses any other version.
