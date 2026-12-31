@@ -50,8 +50,7 @@ prerequisites and limits.
   projects, and no temporary folders left after Ctrl-C. See the
   [2.4.0 release notes](release-notes-2.4.0.md).
 - **2.4.1** — bug fixes: large files and long regexes no longer stop a run,
-  results no longer come from another mutant's generated file, and warm caches
-  load faster. See the [2.4.1 release notes](release-notes-2.4.1.md).
+  mutants mix up generated files less often, and warm caches load faster. See the [2.4.1 release notes](release-notes-2.4.1.md).
 
 ## Next
 
