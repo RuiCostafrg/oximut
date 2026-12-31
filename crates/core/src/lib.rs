@@ -225,7 +225,7 @@ pub enum Granularity {
     #[default]
     Test,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Selection {
     pub mode: String,
