@@ -330,6 +330,12 @@ pub const MIB: u64 = 1024 * 1024;
 /// Conservative RSS assumed per baseline fork before any has been measured.
 const UNMEASURED_FORK_BYTES: u64 = 256 * MIB;
 pub const SAMPLE_MS: u64 = 50;
+/// The least time between the end of a periodic sample and the start of the next.
+/// Usual samples take a few milliseconds and never need it. On a slow host, or with
+/// many processes, one can outlast the interval: the next would be due at once, and
+/// the scheduler would do nothing but sample. The pause is short, because it is also
+/// how much later such a host notices that memory runs out.
+const SAMPLE_PAUSE_MS: u64 = 25;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1216,6 +1222,9 @@ impl Budget {
             // forced sample (job completion) trigger an immediate, redundant
             // exact periodic sample in front of the next dispatch.
             self.last_sample = Instant::now();
+        } else {
+            let pause = Duration::from_millis(SAMPLE_MS - SAMPLE_PAUSE_MS);
+            self.last_sample = self.last_sample.max(Instant::now() - pause);
         }
         if let Err(error) = observed
             && self.exhaustion.is_none()
@@ -1472,6 +1481,49 @@ mod tests {
             |_| Ok(Some(MIB)),
         );
         assert_eq!(state.samples, 2);
+    }
+
+    #[test]
+    fn a_slow_periodic_sample_leaves_a_pause_and_a_fast_one_keeps_the_interval() {
+        let cli = std::process::id();
+        let identity = move |pid: u32| Ok(Some((if pid == cli { 0 } else { cli }, u64::from(pid))));
+        // `sampled` takes one due periodic sample and returns its start and end.
+        let sampled = |state: &mut Budget, takes: Duration| {
+            state.last_sample = Instant::now() - Duration::from_millis(SAMPLE_MS);
+            let before = state.samples;
+            let started = Instant::now();
+            state.sample_with_readers(
+                &[],
+                false,
+                || {
+                    std::thread::sleep(takes);
+                    ProcessTable::collect([Ok(Some(cli))], identity)
+                },
+                identity,
+                |_| Ok(Some(MIB)),
+            );
+            assert_eq!(state.samples, before + 1);
+            assert!(state.exhaustion.is_none());
+            (started, Instant::now())
+        };
+        let mut state = budget();
+        // Timed from its start, the next sample would be due at once.
+        let slow = Duration::from_millis(SAMPLE_MS + 20);
+        let (started, ended) = sampled(&mut state, slow);
+        let due = state.next_sample_at();
+        assert!(due >= started + slow + Duration::from_millis(SAMPLE_PAUSE_MS));
+        // No longer than the pause: the memory limit is checked again soon.
+        assert!(due <= ended + Duration::from_millis(SAMPLE_PAUSE_MS));
+        // A usual sample keeps the exact interval, counted from its start. A busy host
+        // can make even this one slow, so take the best of a few.
+        let usual = Duration::from_millis(5);
+        let interval = Duration::from_millis(SAMPLE_MS);
+        assert!((0..20).any(|_| {
+            let (started, ended) = sampled(&mut state, usual);
+            ended - started < Duration::from_millis(SAMPLE_PAUSE_MS / 2)
+                && state.next_sample_at() >= started + interval
+                && state.next_sample_at() < ended - Duration::from_millis(3) + interval
+        }));
     }
 
     #[test]
