@@ -1,6 +1,6 @@
 # Oximut roadmap
 
-Oximut 2.4.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
+Oximut 2.4.1 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
 Apple silicon (arm64), with Node 26.3.1 and Vitest 5.1.2. The
 [compatibility contract](compatibility.md) is the source of truth for
 prerequisites and limits.
@@ -49,6 +49,8 @@ prerequisites and limits.
 - **2.4.0** — more regex mutants, source maps in the coverage run of large
   projects, and no temporary folders left after Ctrl-C. See the
   [2.4.0 release notes](release-notes-2.4.0.md).
+- **2.4.1** — bug fixes: large files and long regexes no longer stop a run,
+  mutants mix up generated files less often, and warm caches load faster. See the [2.4.1 release notes](release-notes-2.4.1.md).
 
 ## Next
 
