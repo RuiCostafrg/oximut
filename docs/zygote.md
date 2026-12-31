@@ -229,7 +229,9 @@ Each child gets its own IPC channel and runs a second Vitest `start` and `run`.
   setup files are evaluated again; every other module is inherited copy-on-write.
 - **Several selected files:** each file must start from fresh modules, so the
   template only leaves fetched code and loaded externals behind; modules are
-  evaluated in the child as usual.
+  evaluated in the child as usual. The order of the files does not matter here:
+  Vitest orders them by durations it saved per project, so two lanes can order the
+  same files differently. They share the template, and each runs its own order.
 
 Mutants evaluated while a module loads would never see their mutation in an
 inherited module, so they keep the ordinary zygote path:
