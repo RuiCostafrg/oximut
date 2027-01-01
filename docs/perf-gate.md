@@ -24,7 +24,7 @@ binary and adapter directory (and zygote addon), then measures both before any o
 
 | workload | what it exercises | candidates | rounds |
 |---|---|---|---|
-| `colord-scale` | 206 mutants on the vendored colord corpus at 4 workers (per-mutant cost) | base, head and StrykerJS 10.1.1 | 1 warmup + 8 |
+| `colord-scale` | 206 mutants on the vendored colord corpus at 4 workers (per-mutant cost) | base, head and StrykerJS 10.3.0 | 1 warmup + 8 |
 | `ufo` | the pinned ufo project at 4 workers (start-up and test selection) | base and head | 1 warmup + 8 |
 | `tslog` | the pinned tslog project at 4 workers (start-up and test selection) | base and head | 1 warmup + 8 |
 | `es-toolkit-no-globalthis` | a large real project, hundreds of mutants | base and head | 1 warmup + 3 |

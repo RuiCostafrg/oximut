@@ -102,7 +102,7 @@ class ScopeTests(ProjectCase):
         # Both of Oximut's comparison families are Stryker's one EqualityOperator.
         self.assertEqual(bench.STRYKER_FAMILIES['comparison-boundary'], bench.STRYKER_FAMILIES['equality-operator'])
         # What is left excluded has no Oximut family.
-        self.assertEqual(excluded, {'CallExpression'})
+        self.assertEqual(excluded, {'CallExpression', 'BitwiseOperator'})
 
     def test_stryker_is_configured_for_the_matched_concurrency_and_per_test_coverage(self):
         matched = bench.stryker_config(['src/a.ts'], 4, 'matched')

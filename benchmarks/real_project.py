@@ -23,16 +23,16 @@ METRICS = m6.METRICS
 WORKLOADS = {'colord': 'workload.json', 'colord-scale': 'workload-scale.json'}
 DEFAULT_WORKLOAD = 'colord'
 # Stryker operators a workload manifest excludes unless it declares an Oximut family that maps
-# onto them. Oximut has a family for every operator here except `CallExpression` (not an
-# operator Oximut mirrors); the list keeps its original order so a pinned manifest (colord)
-# excludes exactly what it always did.
+# onto them. Oximut has a family for every operator here except `CallExpression` and
+# `BitwiseOperator` (new in Stryker 10.3.0), which it does not mirror; the list keeps its
+# original order, and a pinned manifest (colord) still measures exactly what it always did.
 # Each family maps onto the Stryker operator that makes the same kind of edit, and a family
 # a manifest does not declare is excluded too.
 STRYKER_ALWAYS_EXCLUDED = [
     'EqualityOperator', 'AssignmentOperator', 'CallExpression', 'ArrayDeclaration',
     'ArrowFunction', 'BlockStatement', 'ConditionalExpression', 'LogicalOperator',
     'MethodExpression', 'ObjectLiteral', 'OptionalChaining', 'StringLiteral',
-    'UnaryOperator', 'UpdateOperator',
+    'UnaryOperator', 'UpdateOperator', 'BitwiseOperator',
 ]
 STRYKER_FAMILIES = {
     'arithmetic': 'ArithmeticOperator',
@@ -393,8 +393,8 @@ def main(argv=None):
     verify_inputs(CORPUS, manifest)
     meta = measurement.metadata()
     if (meta['versions']['node'] != 'v26.3.1' or meta['versions']['vitest'] != '5.1.2'
-            or meta['versions']['@stryker-mutator/core'] != '10.1.1'
-            or meta['versions']['@stryker-mutator/vitest-runner'] != '10.1.1'):
+            or meta['versions']['@stryker-mutator/core'] != '10.3.0'
+            or meta['versions']['@stryker-mutator/vitest-runner'] != '10.3.0'):
         raise ValueError('pinned Node/Vitest/Stryker toolchain required')
     meta.update(execution_inputs=execution_inputs(args), workload=manifest, workload_name=args.workload, diagnostic_unrestricted=args.diagnostic_unrestricted,
                 concurrency=args.concurrency,

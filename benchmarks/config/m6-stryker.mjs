@@ -16,7 +16,7 @@ export default {
     excludedMutations: [
       'AssignmentOperator', 'CallExpression', 'ArrayDeclaration', 'ArrowFunction', 'BlockStatement', 'ConditionalExpression',
       'LogicalOperator', 'MethodExpression', 'ObjectLiteral', 'OptionalChaining',
-      'StringLiteral', 'UnaryOperator', 'UpdateOperator',
+      'StringLiteral', 'UnaryOperator', 'UpdateOperator', 'BitwiseOperator',
     ],
   },
   incremental: process.env.OXIMUT_BENCH_INCREMENTAL === 'true',

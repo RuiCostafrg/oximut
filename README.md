@@ -294,7 +294,7 @@ Read the [2.4.1 notes](docs/release-notes-2.4.1.md) and
 
 Use Linux, Node **26.3.1**, npm **11.16.0**, Python **3.13**, and Rust **1.96.0**.
 Oxc is pinned to **0.152.0**, compatible with the pinned Rust toolchain. The
-JavaScript lockfile pins Vitest/coverage-v8 **5.1.2** and Stryker **10.1.1**.
+JavaScript lockfile pins Vitest/coverage-v8 **5.1.2** and Stryker **10.3.0**.
 Historical M0/M2 benchmark results used Vitest **4.1.10**; this migration
 does not update recorded measurements. See the [Vitest 5 audit](docs/vitest-5-audit.md).
 

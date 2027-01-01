@@ -78,7 +78,7 @@ class WarmupOnlyTests(unittest.TestCase):
             for name in ('vitest.config.ts', 'stryker.config.mjs', 'package.json'):
                 (project / name).write_text('{}')
         versions = {'node': 'v26.3.1', 'vitest': '5.1.2',
-                    '@stryker-mutator/core': '10.1.1', '@stryker-mutator/vitest-runner': '10.1.1'}
+                    '@stryker-mutator/core': '10.3.0', '@stryker-mutator/vitest-runner': '10.3.0'}
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'warmup'
             with mock.patch.object(benchmark.measurement, 'metadata', return_value={'versions': versions}), \
@@ -120,7 +120,7 @@ class FailedCampaignRatioTests(unittest.TestCase):
                     'mutations': {'a': {'outcome': 'killed'}}}
 
         versions = {'node': 'v26.3.1', 'vitest': '5.1.2',
-                    '@stryker-mutator/core': '10.1.1', '@stryker-mutator/vitest-runner': '10.1.1'}
+                    '@stryker-mutator/core': '10.3.0', '@stryker-mutator/vitest-runner': '10.3.0'}
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'campaign'
             with mock.patch.object(benchmark.measurement, 'metadata', return_value={'versions': versions}), \
@@ -316,7 +316,7 @@ class MatchedConcurrencyTests(unittest.TestCase):
 class WorkloadSelectionTests(unittest.TestCase):
     """--workload picks the mutation scope on the one vendored corpus; default is unchanged."""
     VERSIONS = {'node': 'v26.3.1', 'vitest': '5.1.2',
-                '@stryker-mutator/core': '10.1.1', '@stryker-mutator/vitest-runner': '10.1.1'}
+                '@stryker-mutator/core': '10.3.0', '@stryker-mutator/vitest-runner': '10.3.0'}
 
     def test_default_is_the_original_manifest_with_its_original_sentinel(self):
         self.assertEqual(benchmark.DEFAULT_WORKLOAD, 'colord')
@@ -335,7 +335,7 @@ class WorkloadSelectionTests(unittest.TestCase):
             'EqualityOperator', 'AssignmentOperator', 'CallExpression', 'ArrayDeclaration',
             'ArrowFunction', 'BlockStatement', 'ConditionalExpression', 'LogicalOperator',
             'MethodExpression', 'ObjectLiteral', 'OptionalChaining', 'StringLiteral',
-            'UnaryOperator', 'UpdateOperator', 'Regex'])
+            'UnaryOperator', 'UpdateOperator', 'BitwiseOperator', 'Regex'])
 
     def test_colord_workloads_stay_pinned_to_their_families(self):
         # The operator families are on by default in Oximut, so the colord workloads pin the

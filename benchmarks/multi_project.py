@@ -59,10 +59,10 @@ STRYKER_STATUS = {'Killed': 'killed', 'Survived': 'survived', 'NoCoverage': 'no-
                   'Ignored': 'ignored'}
 # An Oximut outcome that means the engine, not the mutant, failed: the run says nothing about speed.
 ENGINE_FAILURES = frozenset({'infrastructure-error', 'resource-exhausted', 'skipped'})
-# tsconfig files are left out of every private copy: Stryker 10.1.1 rewrites any tsconfig it finds with
-# `ts.parseConfigFileTextToJson`, which the repository's TypeScript 7 no longer has, so Stryker would
-# crash on projects that ship one. Vitest and Oximut do not need them to run the sources, and both tools
-# see the same copy.
+# tsconfig files are left out of every private copy: Stryker up to 10.1.1 crashed on projects that ship
+# one, because it needed a compiler API that TypeScript 7 no longer has. 10.3.0 does not, but the copies
+# stay as they were so results remain comparable. Vitest and Oximut do not need the files to run the
+# sources, and both tools see the same copy.
 COPY_IGNORE = shutil.ignore_patterns('node_modules', '.oximut', '.vitest', '.stryker-tmp*', '.parity-commit',
                                      'tsconfig*.json')
 
