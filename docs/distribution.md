@@ -70,7 +70,7 @@ claim that release validation has passed.
 ## Install and relocate
 
 Installation requires Linux or macOS arm64 (Xcode command-line tools for the native linker), Rust **1.96.0** (Cargo and a working native linker /
-C toolchain), Node **26.3.1**, npm **11.16.0**, and Python **3.11 or newer** on PATH.
+C toolchain), Node **26.15.1**, npm **11.21.3**, and Python **3.11 or newer** on PATH.
 Cargo and npm registry access is needed unless all locked dependencies are cached.
 The archive contains source and lockfiles, not vendored dependencies. Provide
 sufficient disk space for the release build and full npm development dependency
@@ -207,9 +207,9 @@ pre-release) is a second artifact derived from it:
 
 The prefix includes the compiled zygote addon
 (`lib/oximut/packages/vitest-adapter/native/build/zygote-fork.node`). It is built
-by `scripts/build-zygote-addon.py` against the Node 26.3.1 headers that the
+by `scripts/build-zygote-addon.py` against the Node 26.15.1 headers that the
 runner used. It is a Node-API (`node_api.h`) addon, so it loads in any Node
-26.3.1 build, including the private Node the formula installs. It needs glibc
+26.15.1 build, including the private Node the formula installs. It needs glibc
 2.34 or newer (the Oximut binary itself needs glibc 2.39). The R3 smoke runs
 with `--require-zygote`: the prefix must contain the addon, every persistent run
 that executes mutants must report `zygote=on`, and the pool's own counters must
@@ -235,7 +235,7 @@ Use a full commit SHA for the action ref. For a separate pin on the artifact's
 source and signing workflow, set `release-commit` to the full reviewed release
 tag commit SHA.
 
-Set up Node.js **26.3.1** and a current Python **3.13** patch release (minimum
+Set up Node.js **26.15.1** and a current Python **3.13** patch release (minimum
 **3.13.5**) on `PATH` before calling the action. GitHub's Ubuntu runner includes
 `gh` with artifact attestation support (verified CLI interface: **2.95.0**).
 The action uses the job's GitHub token by default. Use a read-only token with
@@ -255,7 +255,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '26.3.1'
+          node-version: '26.15.1'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'

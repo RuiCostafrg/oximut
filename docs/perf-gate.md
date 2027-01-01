@@ -186,7 +186,8 @@ virtual Apple M1 (macOS). The macOS runner is much noisier, so its wall and CPU 
 the head's harness. When the lockfiles match they share the head's `node_modules`, and only the binary
 and adapter directory differ. When the pull request changes `package-lock.json`, the base gets its own
 `npm ci`, so a dependency bump (such as the Vitest version the adapter pins exactly) is measured as
-part of the change. A regression that appears only at
+part of the change. Each candidate also runs on the Node its own `.node-version` pins, so a Node bump
+is measured the same way; StrykerJS runs on the head's Node. A regression that appears only at
 other worker counts, other projects or larger scales is outside the gate.
 
 ## Noise and tolerances

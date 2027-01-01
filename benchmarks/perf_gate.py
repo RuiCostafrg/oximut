@@ -18,6 +18,7 @@ from pathlib import Path
 import platform as host
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -167,8 +168,15 @@ def candidate(args, label):
                            diagnostic_unrestricted=False)
 
 
-def env_for(report):
-    return {**os.environ, 'CI': 'true', 'NO_COLOR': '1', 'OXIMUT_BENCH_REPORT': str(report)}
+def env_for(report, node_bin=None):
+    env = {**os.environ, 'CI': 'true', 'NO_COLOR': '1', 'OXIMUT_BENCH_REPORT': str(report)}
+    if node_bin is not None:  # Oximut starts `node` from PATH
+        env['PATH'] = os.pathsep.join(filter(None, (str(node_bin), env.get('PATH'))))
+    return env
+
+
+def node_version(node_bin=None):
+    return subprocess.check_output(['node', '--version'], env=env_for('', node_bin), text=True).strip()
 
 
 def measure_colord(args, name, settings, output):
@@ -190,7 +198,8 @@ def measure_colord(args, name, settings, output):
             cmd = real_project.command(tool, candidates.get(label, args), project, report, manifest)
             print(f'{name} round {index}{" (warmup)" if warmup else ""}: {label}', flush=True)
             row = measurement.run_command(cmd, project, directory / 'output.log', settings['timeout'],
-                                          .02, 16_777_216, env_for(report))
+                                          .02, 16_777_216,
+                                          env_for(report, getattr(args, f'{label}_node_bin', None)))
             multi_project.save_memory_profile(row, directory, label)
             try:
                 row.update(real_project.validate(tool, report, project, row, manifest))
@@ -239,7 +248,8 @@ def measure_multi_project(args, name, settings, output):
                                              args.workers, report) + ['--adapter', str(adapter)]
             print(f'{name} round {index}{" (warmup)" if warmup else ""}: {label}', flush=True)
             row = measurement.run_command(cmd, project_dir, directory / 'output.log', settings['timeout'],
-                                          .02, 16_777_216, env_for(report))
+                                          .02, 16_777_216,
+                                          env_for(report, getattr(args, f'{label}_node_bin', None)))
             multi_project.save_memory_profile(row, directory, label)
             try:
                 extra = multi_project.analyze('oximut', row, report, project_dir, args.workers)
@@ -279,6 +289,12 @@ def command_measure(args):
             sys.exit(f'{label}: build the binary and supply its adapter directory before measuring')
         setattr(args, f'{label}_binary', binary)
         setattr(args, f'{label}_adapter_dir', adapter)
+        node_bin = getattr(args, f'{label}_node_bin')
+        if node_bin is not None:
+            node_bin = node_bin.resolve()
+            if not (node_bin / 'node').is_file():
+                sys.exit(f'{label}: no node executable in {node_bin}')
+            setattr(args, f'{label}_node_bin', node_bin)
     args.platform = args.platform or detect_platform()
     if args.platform not in config.get('platforms', {}):
         sys.exit(f'platform {args.platform!r} has no section in {args.config.name}')
@@ -288,6 +304,7 @@ def command_measure(args):
             'workloads': names, 'base_commit': args.base_commit,
             'head_commit': args.head_commit, 'noise': args.base_commit == args.head_commit,
             'machine': machine(), 'versions': measurement.metadata()['versions'],
+            'node': {label: node_version(getattr(args, f'{label}_node_bin')) for label in ('base', 'head')},
             'binary_sha256': {label: measurement.file_hash(getattr(args, f'{label}_binary'))
                               for label in ('base', 'head')}}
     m6.write_json(output / 'plan.json', plan)
@@ -366,6 +383,8 @@ def main(argv=None):
         measure.add_argument(f'--{label}-binary', type=Path, required=True)
         measure.add_argument(f'--{label}-adapter-dir', type=Path, required=True)
         measure.add_argument(f'--{label}-commit', required=True)
+        measure.add_argument(f'--{label}-node-bin', type=Path,
+                             help=f'directory of the node that runs the {label} (default: the one on PATH)')
     decide = sub.add_parser('decide', help='apply the rules and labels to the measurements')
     decide.add_argument('--config', type=Path, default=CONFIG)
     decide.add_argument('--measurements', type=Path, required=True)

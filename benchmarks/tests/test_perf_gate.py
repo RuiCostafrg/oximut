@@ -3,6 +3,7 @@ from pathlib import Path
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -587,6 +588,23 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(perf_gate.round_order(1, False), ['head', 'base'])
         firsts = [perf_gate.round_order(i, False)[0] for i in range(6)]
         self.assertEqual(firsts, ['base', 'head'] * 3)
+
+    def test_each_candidate_runs_on_its_own_node(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for label, version in (('base', 'v1.0.0'), ('head', 'v2.0.0')):
+                node = Path(directory, label, 'node')
+                node.parent.mkdir()
+                node.write_text(f'#!/bin/sh\necho {version}\n')
+                node.chmod(0o755)
+            self.assertEqual(perf_gate.node_version(Path(directory, 'base')), 'v1.0.0')
+            self.assertEqual(perf_gate.node_version(Path(directory, 'head')), 'v2.0.0')
+        self.assertEqual(perf_gate.env_for('report')['PATH'], os.environ['PATH'])
+
+    def test_the_summary_says_when_the_candidates_ran_on_different_nodes(self):
+        decision = decide(ok_record())
+        render = lambda base, head: rules.render_markdown(decision, {'node': {'base': base, 'head': head}})
+        self.assertIn('Node differs: base on v1.0.0, head on v2.0.0.', render('v1.0.0', 'v2.0.0'))
+        self.assertNotIn('Node differs', render('v2.0.0', 'v2.0.0'))
 
     def test_the_checked_in_config_selects_workloads_by_profile(self):
         config = perf_gate.load_config()

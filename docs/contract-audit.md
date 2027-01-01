@@ -1,7 +1,7 @@
 # R1 release contract audit
 
 This audit maps the narrow contract to executable checks. It does not widen the
-support matrix: Linux process controls and `/proc`, Linux Node **26.3.1**, and
+support matrix: Linux process controls and `/proc`, Linux Node **26.15.1**, and
 Vitest **5.1.2** remain the boundary in [compatibility.md](compatibility.md).
 Tests on another runtime would not establish support for it. The report/list
 versioning rules remain in [report-schema.md](report-schema.md).
