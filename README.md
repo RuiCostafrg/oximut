@@ -11,7 +11,7 @@ points to a missing assertion, an untested branch, or a change that doesn't affe
 ## Install
 
 Use a Node-based **Vitest** project with ES modules. The tested toolchain is
-Node **26.15.1**, Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
+Node **26.15.1** (or **24.24.0** from Oximut 2.6.0), Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
 `PATH` (3.11+ for the npm install). Prebuilt packages target glibc Linux x64 and
 arm64, and Apple silicon macOS. Intel Macs, Windows and musl Linux aren't supported.
 
@@ -292,7 +292,7 @@ Read the [2.5.0 notes](docs/release-notes-2.5.0.md) and
 
 ## Run the feasibility checks
 
-Use Linux, Node **26.15.1**, npm **11.21.3**, Python **3.13**, and Rust **1.96.0**.
+Use Linux, Node **24.24.0** or **26.15.1**, npm **11.21.3**, Python **3.13**, and Rust **1.96.0**.
 Oxc is pinned to **0.152.0**, compatible with the pinned Rust toolchain. The
 JavaScript lockfile pins Vitest/coverage-v8 **5.1.2** and Stryker **10.3.0**.
 Historical M0/M2 benchmark results used Vitest **4.1.10**; this migration

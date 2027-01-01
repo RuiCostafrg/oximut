@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -180,6 +181,12 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         result = self.install(OXIMUT_ACTION_VERSION="1.0.0", OXIMUT_ACTION_RELEASE_COMMIT="")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_node_24_needs_a_release_that_supports_it(self):
+        node_versions = runpy.run_path(str(ACTION / "install.py"))["node_versions"]
+        self.assertEqual(node_versions("2.5.0"), ["26.15.1"])
+        self.assertEqual(node_versions("2.6.0"), ["24.24.0", "26.15.1"])
+        self.assertEqual(node_versions("10.0.0"), ["24.24.0", "26.15.1"])
+
     def test_rejects_bad_inputs_prerequisites_and_runner_paths(self):
         for env, diagnostic in (
             ({"OXIMUT_ACTION_VERSION": ""}, "pinned stable release"),
@@ -189,6 +196,9 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             ({"OXIMUT_ACTION_RELEASE_COMMIT": "main"}, "full lowercase Git commit SHA"),
             ({"OXIMUT_ACTION_RUN": "yes"}, "run must be true or false"),
             ({"TEST_NODE_VERSION": "v26.15.2"}, "install Node.js 26.15.1"),
+            ({"TEST_NODE_VERSION": "v24.24.0"}, "install Node.js 26.15.1"),
+            ({"OXIMUT_ACTION_VERSION": "2.6.0", "TEST_NODE_VERSION": "v24.24.1"},
+             "install Node.js 24.24.0 or 26.15.1"),
             ({"TEST_HOST": "26.04"}, "requires Ubuntu 24.04 x86-64"),
             ({"TEST_ARCH": "aarch64"}, "requires Ubuntu 24.04 x86-64"),
             ({"RUNNER_TEMP": str(self.workspace)}, "outside the checkout"),

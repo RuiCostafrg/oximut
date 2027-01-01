@@ -160,7 +160,7 @@ to run the adapter's `.ts` files and never unloads. The closed baseline Vitest k
 
 * **The adapter is loaded already stripped.** The install step writes stripped copies
   (`strip-adapter.mjs`) and the controller preloads `prestrip.mjs`, which serves a copy only while it
-  matches the source's bytes and the Node version. Stripping blanks the types, so stack traces keep
+  matches the source's bytes. Stripping blanks the types, so stack traces keep
   their lines and columns.
 * **The controller collects between lanes.** After a rolling lane's result, at most every 2 s and
   never for more than 1% of the time (0.25% after 1000 lanes), it runs a last-resort collection, the

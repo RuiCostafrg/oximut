@@ -51,7 +51,7 @@ class NpmPackageTest(unittest.TestCase):
             NPM.ADDON: native,
             NPM.LICENSE: b"license text\n",
             f"{NPM.BUNDLE}/package.json": json.dumps({
-                "name": "oximut", "version": VERSION, "engines": {"node": "26.15.1"},
+                "name": "oximut", "version": VERSION, "engines": {"node": "24.24.0 || 26.15.1"},
             }).encode(),
             f"{NPM.BUNDLE}/package-lock.json": b"{}\n",
             f"{NPM.BUNDLE}/node_modules/vitest/package.json": b"{}\n",
@@ -212,7 +212,7 @@ class NpmPackageTest(unittest.TestCase):
         self.assertEqual(manifest["optionalDependencies"], {
             "@lotinha/oximut-linux-x64": VERSION, "@lotinha/oximut-linux-arm64": VERSION,
             "@lotinha/oximut-darwin-arm64": VERSION})
-        self.assertEqual(manifest["engines"], {"node": "26.15.1"})
+        self.assertEqual(manifest["engines"], {"node": "24.24.0 || 26.15.1"})
         self.assertTrue({"scripts", "dependencies", "os", "cpu", "libc"}.isdisjoint(manifest))
 
     def test_main_package_requires_every_platform_tarball_and_matching_manifests(self):
