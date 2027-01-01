@@ -78,7 +78,7 @@ The workflow gives each tool command 600 seconds on `colord` and 1200 seconds on
 ## Reproduce
 
 Install from the root lockfile before timing. Required versions are Node 26.3.1,
-Vitest 5.1.2, and Stryker core/vitest-runner 10.1.1. The runner checks them.
+Vitest 5.1.2, and Stryker core/vitest-runner 10.3.0. The runner checks them.
 Use a release Oximut binary and the adapter from the same candidate checkout.
 `--adapter` explicitly overrides the runner entrypoint; its parent package is
 hashed recursively. Without an override, provide `--adapter-source-dir` for the

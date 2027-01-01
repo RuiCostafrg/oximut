@@ -62,9 +62,9 @@ same list to Oximut `--source` and Stryker `mutate`). They do not generate the s
   `EqualityOperator`, `LogicalOperator`, `MethodExpression`, `ObjectLiteral`, `OptionalChaining`, `Regex`,
   `StringLiteral`, `UnaryOperator`, `UpdateOperator`; `benchmarks/real_project.py` `STRYKER_FAMILIES` maps each
   family to its operator, and `comparison-boundary` and `equality-operator` are both Stryker's
-  `EqualityOperator`); the one Stryker operator left excluded is `CallExpression`, which is not an
-  operator Oximut mirrors. `--scope full` runs everything each tool has by default (Stryker then also
-  generates its `CallExpression` mutants).
+  `EqualityOperator`); the Stryker operators left excluded are `CallExpression` and
+  `BitwiseOperator`, which Oximut does not mirror. `--scope full` runs everything each tool has by default (Stryker then also
+  generates its `CallExpression` and `BitwiseOperator` mutants).
 * The operators still differ in detail (Stryker's arithmetic operator also rewrites `%`, it reprints some
   expressions, and it keeps a replacement Oximut drops when it would fuse with the preceding token; the
   regex parser emits no mutants for a pattern it rejects and drops a replacement whose edited file does not
