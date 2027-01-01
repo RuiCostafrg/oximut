@@ -3,8 +3,9 @@
 // TypeScript stripper. That is a WebAssembly parser which stays resident for the life of the
 // process: about 25 to 30 MiB of the controller (docs/macos-performance.md).
 //
-// A copy is used only while it was made from the source's exact bytes. Anything else (no build,
-// an edited source, another Node) falls through to Node's own stripping.
+// A copy is used only while it was made from the source's exact bytes. It is plain JavaScript, so
+// the copies that a release makes with one supported Node also serve the other. Anything else (no build,
+// an edited source) falls through to Node's own stripping.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -26,7 +27,7 @@ function stripped(url) {
     throw error;
   }
   const digest = createHash('sha256').update(readFileSync(fileURLToPath(url))).digest('hex');
-  if (copy.endsWith(`\n// source ${process.versions.node} ${digest}\n`)) return copy;
+  if (copy.endsWith(`\n// source ${digest}\n`)) return copy;
 }
 
 registerHooks({

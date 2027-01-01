@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Rust/Oxc mutation testing with a Vitest adapter — feasibility prototype",
   "engines": {
-    "node": "26.15.1"
+    "node": "24.24.0 || 26.15.1"
   },
   "packageManager": "npm@11.21.3",
   "scripts": {

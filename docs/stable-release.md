@@ -12,7 +12,8 @@ Review the [release checklist](maintenance.md) against the final revision.
    the npm workspace manifests, and both lockfiles.
 2. Run correctness CI on the exact `main` commit. `outcome-parity.yml` runs on
    `pull_request` only, so dispatch it on `main` after the final merge
-   (`gh workflow run outcome-parity.yml --ref main`) and wait for it to succeed
+   (`gh workflow run outcome-parity.yml --ref main`, which covers both supported
+   Node versions) and wait for it to succeed
    before tagging. Run the Stable release workflow manually on that commit to
    validate the candidate archive and installed prefix. Record the run URLs and
    results before tagging; the tag workflow requires a successful `ci.yml` and

@@ -17,6 +17,7 @@ REPOSITORY_ID = "1431290496"
 SIGNER = f"https://github.com/{REPOSITORY}/.github/workflows/release.yml"
 LEGACY_ARCHIVE = "validated-prefix.tar.gz"  # the only prefix of releases up to LEGACY_LAST
 LEGACY_LAST = (1, 0, 1)
+NODE_VERSIONS = ("v24.24.0", "v26.15.1")
 ROOT = "relocated prefix with spaces"
 
 
@@ -113,8 +114,8 @@ def install():
     require(shutil.which("gh"), "GitHub CLI (gh) is required")
     env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
     require(shutil.which("node") and
-            subprocess.check_output(["node", "--version"], env=env, text=True).strip() == "v26.15.1",
-            "install Node.js 26.15.1 on PATH before using this action")
+            subprocess.check_output(["node", "--version"], env=env, text=True).strip() in NODE_VERSIONS,
+            "install Node.js 24.24.0 or 26.15.1 on PATH before using this action")
 
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)

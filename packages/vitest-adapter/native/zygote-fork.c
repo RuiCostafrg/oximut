@@ -168,7 +168,9 @@ static int FindWorkerCondvar(uintptr_t* condvar, int* workers) {
     if (!f) continue;
     int ok = fgets(comm, sizeof(comm), f) != NULL;
     fclose(f);
-    if (!ok || strncmp(comm, "node-V8Worker", 13) != 0) continue;
+    // Node 26 prefixes its thread names with "node-"; Node 24 does not.
+    const char* name = strncmp(comm, "node-", 5) == 0 ? comm + 5 : comm;
+    if (!ok || strncmp(name, "V8Worker", 8) != 0) continue;
     count++;
     long nr;
     uintptr_t addr;

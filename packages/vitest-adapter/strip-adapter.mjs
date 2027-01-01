@@ -19,7 +19,7 @@ for (const name of readdirSync(adapter)) {
     const digest = createHash('sha256').update(bytes).digest('hex');
     writeFileSync(
       temporary,
-      `${stripTypeScriptTypes(bytes.toString('utf8'))}\n// source ${process.versions.node} ${digest}\n`,
+      `${stripTypeScriptTypes(bytes.toString('utf8'))}\n// source ${digest}\n`,
     );
     renameSync(temporary, new URL(`${name}.js`, output));
     written += 1;

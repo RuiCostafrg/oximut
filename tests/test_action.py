@@ -180,6 +180,10 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         result = self.install(OXIMUT_ACTION_VERSION="1.0.0", OXIMUT_ACTION_RELEASE_COMMIT="")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_accepts_node_24(self):
+        result = self.install(TEST_NODE_VERSION="v24.24.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rejects_bad_inputs_prerequisites_and_runner_paths(self):
         for env, diagnostic in (
             ({"OXIMUT_ACTION_VERSION": ""}, "pinned stable release"),
@@ -188,7 +192,8 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             ({"OXIMUT_ACTION_VERSION": "1.0.00"}, "pinned stable release"),
             ({"OXIMUT_ACTION_RELEASE_COMMIT": "main"}, "full lowercase Git commit SHA"),
             ({"OXIMUT_ACTION_RUN": "yes"}, "run must be true or false"),
-            ({"TEST_NODE_VERSION": "v26.15.2"}, "install Node.js 26.15.1"),
+            ({"TEST_NODE_VERSION": "v26.15.2"}, "install Node.js 24.24.0 or 26.15.1"),
+            ({"TEST_NODE_VERSION": "v24.24.1"}, "install Node.js 24.24.0 or 26.15.1"),
             ({"TEST_HOST": "26.04"}, "requires Ubuntu 24.04 x86-64"),
             ({"TEST_ARCH": "aarch64"}, "requires Ubuntu 24.04 x86-64"),
             ({"RUNNER_TEMP": str(self.workspace)}, "outside the checkout"),

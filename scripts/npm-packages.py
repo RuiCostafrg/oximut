@@ -172,9 +172,11 @@ def package_files(archive, files, evidence, prefix_digest, version, key):
     with archive.extractfile(manifest) as stream:
         source = VALIDATOR.decode_json(stream.read())
     node = source["engines"]["node"]
+    # Every supported Node, such as "24.24.0 || 26.15.1". The prefix is built with one of them.
+    supported = node.split(" || ")
     require(source["name"] == "oximut" and source["version"] == version
-            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", node)
-            and evidence["toolVersions"]["node"] == f"v{node}", "prefix package metadata mismatch")
+            and all(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item) for item in supported)
+            and evidence["toolVersions"]["node"].removeprefix("v") in supported, "prefix package metadata mismatch")
     # The runtime package has no `bin`: the main package's launcher runs the
     # wrapper by path, and a second `oximut` command could only conflict.
     manifest = {
