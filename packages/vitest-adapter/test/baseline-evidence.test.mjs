@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -100,6 +100,48 @@ test('hit lists become index runs over the sorted test inventory', () => {
   assert.equal(compact.tests, coverage.tests);
 });
 
+test('existing test ranges are preserved, including mixed and unknown hits', () => {
+  const coverage = suite(3, 4, 0);
+  const at = (...positions) => positions.map((position) => coverage.tests[position].id);
+  const ranges = [
+    [0, 1],
+    [4, 4],
+  ];
+  const compactHit = { mutantId: 'compact', tests: [], outsideTest: false, testRanges: ranges };
+  const mixedHit = { mutantId: 'mixed', tests: at(1), outsideTest: false, testRanges: ranges };
+  const unknownHit = { mutantId: 'unknown', tests: ['not-collected'], outsideTest: false, testRanges: ranges };
+  const explicitHit = { mutantId: 'explicit', tests: at(0, 1), outsideTest: false };
+  coverage.hits = [compactHit, mixedHit, unknownHit, explicitHit];
+  const compact = compactHits(coverage);
+  assert.equal(compact.hits[0], compactHit);
+  assert.equal(compact.hits[0].testRanges, ranges);
+  assert.equal(compact.hits[1], mixedHit);
+  assert.equal(compact.hits[2], unknownHit);
+  assert.deepEqual(compact.hits[3], {
+    mutantId: 'explicit',
+    tests: [],
+    outsideTest: false,
+    testRanges: [
+      [0, 1],
+    ],
+  });
+  // Data that is already compact is returned as is, without rebuilding its hits.
+  const compactOnly = { ...coverage, hits: [compactHit, mixedHit, unknownHit] };
+  assert.equal(compactHits(compactOnly), compactOnly);
+});
+
+test('empty ranges keep zero hits stable and allow explicit ids to compact', () => {
+  const coverage = suite(1, 3, 0);
+  const empty = { mutantId: 'empty', tests: [], outsideTest: false, testRanges: [] };
+  coverage.hits = [empty];
+  assert.equal(compactHits(coverage), coverage);
+  coverage.hits.push({ ...empty, mutantId: 'explicit', tests: coverage.tests.map((test) => test.id) });
+  const compact = compactHits(coverage);
+  assert.deepEqual(compact.hits[1].testRanges, [[0, 2]]);
+  assert.deepEqual(compact.hits[1].tests, []);
+  assert.equal(compactHits(compact), compact);
+});
+
 test('a large suite’s coverage is compacted to fit the response limit, losslessly', () => {
   // 120 files of 30 tests and 400 mutants that every test reaches at load time:
   // 3,600 tests x 400 mutants of explicit ids is tens of megabytes.
@@ -185,4 +227,69 @@ test('without a usable coverage directory coverage keeps to the response limit',
     assert.ok(size(baseline) < MAX_RESPONSE_BYTES);
     assert.equal(baseline.coverage.complete, true);
   }
+});
+
+test('oversized coverage that already carries ranges falls back instead of losing them', () => {
+  // 500 tests and 500 hits that each reach 250 scattered tests as singleton runs:
+  // already compact, and still larger than one response.
+  const tests = Array.from({ length: 500 }, (_, index) => ({
+    id: `test-${index}`,
+    file: `${root}/f${String(index).padStart(4, '0')}.test.ts`,
+    name: `suite ${index} > case handles an ordinary example`,
+  }));
+  const ranges = Array.from({ length: 250 }, (_, index) => [2 * index, 2 * index]);
+  const coverage = {
+    complete: true,
+    tests,
+    hits: Array.from({ length: 500 }, (_, index) => ({
+      mutantId: index.toString(16).padStart(64, '0'),
+      tests: [],
+      outsideTest: false,
+      testRanges: ranges,
+    })),
+    reasons: [],
+  };
+  assert.ok(size(result(coverage)) > MAX_RESPONSE_BYTES);
+
+  const directory = mkdtempSync(join(tmpdir(), 'oximut-evidence-test-'));
+  const notADirectory = join(directory, 'not-a-directory');
+  writeFileSync(notADirectory, '');
+  try {
+    for (const input of [
+      job,
+      { ...job, coverageDir: join(directory, 'missing', 'nowhere') },
+      { ...job, coverageDir: notADirectory },
+    ]) {
+      const baseline = result(coverage);
+      attachBaselineEvidence(input, [], baseline);
+      assert.equal(baseline.coverageFile, undefined);
+      assert.ok(size(baseline) < MAX_RESPONSE_BYTES);
+      assert.equal(baseline.coverage.complete, false);
+      assert.deepEqual(baseline.coverage.tests, []);
+      assert.deepEqual(baseline.coverage.hits, []);
+      assert.deepEqual(baseline.coverage.reasons, [COVERAGE_TOO_LARGE]);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a fitting payload with existing ranges is left unchanged', () => {
+  const coverage = suite(5, 4, 0);
+  const ranges = [
+    [0, 2],
+    [5, 5],
+  ];
+  coverage.hits = Array.from({ length: 5 }, (_, index) => ({
+    mutantId: `mutant-${index}`,
+    tests: [],
+    outsideTest: false,
+    testRanges: ranges,
+  }));
+  assert.ok(size(result(coverage)) < MAX_RESPONSE_BYTES);
+  const baseline = result(coverage);
+  attachBaselineEvidence(job, [], baseline);
+  assert.equal(baseline.coverage, coverage);
+  assert.equal(baseline.coverage.complete, true);
+  assert.equal(baseline.coverage.hits[0].testRanges, ranges);
 });

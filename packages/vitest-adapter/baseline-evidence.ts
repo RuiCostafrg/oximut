@@ -46,28 +46,34 @@ export function fileTimings(modules: ReadonlyArray<TestModule>): Result['fileTim
 /**
  * Hit lists as inclusive index runs into the sorted test inventory. Tests of one
  * file are contiguous in that order, so a mutant that every test of a large suite
- * reaches costs a few runs instead of one id per test.
+ * reaches costs a few runs instead of one id per test. Hits that carry nonempty
+ * ranges are left verbatim, including mixed or malformed hits the CLI must reject;
+ * only explicit id lists are converted.
  */
 export function compactHits(coverage: Coverage): Coverage {
-  const index = new Map(coverage.tests.map((test, position) => [test.id, position]));
-  return {
-    ...coverage,
-    hits: coverage.hits.map((hit) => {
-      // An unknown id stays explicit: the CLI rejects it as it always did.
-      const known = hit.tests.filter((id) => index.has(id));
-      const unknown = hit.tests.filter((id) => !index.has(id));
-      if (unknown.length) return hit;
-      const positions = known.map((id) => index.get(id) as number).sort((a, b) => a - b);
-      const runs: [number, number][] = [];
-      for (const position of positions) {
-        const last = runs[runs.length - 1];
-        if (last && position === last[1] + 1) last[1] = position;
-        else runs.push([position, position]);
-      }
-      const { tests: _, ...rest } = hit;
-      return { ...rest, tests: [], testRanges: runs };
-    }),
-  };
+  let index: Map<string, number> | undefined;
+  let changed = false;
+  const hits = coverage.hits.map((hit) => {
+    // The CLI treats empty ranges with explicit ids as an explicit hit.
+    if (hit.testRanges && (hit.testRanges.length || !hit.tests.length)) return hit;
+    index ??= new Map(coverage.tests.map((test, position) => [test.id, position]));
+    const positions = index;
+    // An unknown id stays explicit: the CLI rejects it as it always did.
+    const known = hit.tests.filter((id) => positions.has(id));
+    const unknown = hit.tests.filter((id) => !positions.has(id));
+    if (unknown.length) return hit;
+    const order = known.map((id) => positions.get(id) as number).sort((a, b) => a - b);
+    const runs: [number, number][] = [];
+    for (const position of order) {
+      const last = runs[runs.length - 1];
+      if (last && position === last[1] + 1) last[1] = position;
+      else runs.push([position, position]);
+    }
+    const { tests: _, ...rest } = hit;
+    changed = true;
+    return { ...rest, tests: [], testRanges: runs };
+  });
+  return changed ? { ...coverage, hits } : coverage;
 }
 
 let files = 0;
@@ -117,7 +123,7 @@ export function attachBaselineEvidence(
     MAX_RESPONSE_BYTES - RESERVED_BYTES - (result.fileTimings ? size(result.fileTimings) : 0);
   if (size(coverage) <= budget) return;
   const compact = compactHits(coverage);
-  if (size(compact) <= budget) {
+  if (compact !== coverage && size(compact) <= budget) {
     result.coverage = compact;
     return;
   }
