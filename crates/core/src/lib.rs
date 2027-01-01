@@ -1275,17 +1275,19 @@ mod tests {
     }
 
     #[test]
-    fn decoded_ranges_keep_their_contents_without_spare_capacity() {
-        let hit = Hit {
-            mutant_id: "scattered".into(),
-            test_ranges: (0..1025).map(|i| [2 * i, 2 * i]).collect(),
-            ..Default::default()
-        };
-        let bytes = serde_json::to_vec(&hit).unwrap();
-        let decoded: Hit = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(decoded.test_ranges, hit.test_ranges);
-        assert_eq!(decoded.test_ranges.capacity(), decoded.test_ranges.len());
-        assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+    fn decoded_ranges_round_trip_across_growth_boundaries() {
+        // Allocators may keep spare capacity after shrink_to_fit.
+        for count in [0, 1, 1024, 1025] {
+            let hit = Hit {
+                mutant_id: "scattered".into(),
+                test_ranges: (0..count).map(|i| [2 * i, 2 * i]).collect(),
+                ..Default::default()
+            };
+            let bytes = serde_json::to_vec(&hit).unwrap();
+            let decoded: Hit = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(decoded.test_ranges, hit.test_ranges);
+            assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+        }
     }
 
     #[test]
