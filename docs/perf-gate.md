@@ -177,8 +177,8 @@ the outcome and measurement checks. It also records the runner's CPU model. The 
   python3 benchmarks/perf_gate.py decide --measurements /tmp/perf-gate --labels '[]'
   ```
 
-  The two `-node-bin` options name the `bin` directory of the Node each side's `.node-version` pins. Without
-  them that side runs on the `node` on `PATH`. Keep the head's Node on `PATH` too.
+  `--base-node-bin` and `--head-node-bin` name the `bin` directory of the Node each side's `.node-version`
+  pins. A side whose option is left out runs on the `node` on `PATH`. StrykerJS uses the head's.
 
   Keep the machine otherwise idle; the numbers are only comparable within one run.
 * **Decision logic tests:** `python3 benchmarks/tests/test_perf_gate.py`.

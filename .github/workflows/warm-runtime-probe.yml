@@ -35,7 +35,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .node-version
+          # The Node that the frozen manifests below pin, not the project's current one.
+          node-version: '26.3.1'
           cache: npm
       # This probe is a frozen record of Vitest 4.1.12 behaviour and uses its private paths,
       # so it installs the exact dependency tree of the last revision on that version.
