@@ -130,6 +130,18 @@ test('existing test ranges are preserved, including mixed and unknown hits', () 
   assert.equal(compactHits(compactOnly), compactOnly);
 });
 
+test('empty ranges keep zero hits stable and allow explicit ids to compact', () => {
+  const coverage = suite(1, 3, 0);
+  const empty = { mutantId: 'empty', tests: [], outsideTest: false, testRanges: [] };
+  coverage.hits = [empty];
+  assert.equal(compactHits(coverage), coverage);
+  coverage.hits.push({ ...empty, mutantId: 'explicit', tests: coverage.tests.map((test) => test.id) });
+  const compact = compactHits(coverage);
+  assert.deepEqual(compact.hits[1].testRanges, [[0, 2]]);
+  assert.deepEqual(compact.hits[1].tests, []);
+  assert.equal(compactHits(compact), compact);
+});
+
 test('a large suite’s coverage is compacted to fit the response limit, losslessly', () => {
   // 120 files of 30 tests and 400 mutants that every test reaches at load time:
   // 3,600 tests x 400 mutants of explicit ids is tens of megabytes.

@@ -46,7 +46,7 @@ export function fileTimings(modules: ReadonlyArray<TestModule>): Result['fileTim
 /**
  * Hit lists as inclusive index runs into the sorted test inventory. Tests of one
  * file are contiguous in that order, so a mutant that every test of a large suite
- * reaches costs a few runs instead of one id per test. Hits that already carry
+ * reaches costs a few runs instead of one id per test. Hits that carry nonempty
  * ranges are left verbatim, including mixed or malformed hits the CLI must reject;
  * only explicit id lists are converted.
  */
@@ -54,7 +54,8 @@ export function compactHits(coverage: Coverage): Coverage {
   let index: Map<string, number> | undefined;
   let changed = false;
   const hits = coverage.hits.map((hit) => {
-    if (hit.testRanges?.length) return hit;
+    // The CLI treats empty ranges with explicit ids as an explicit hit.
+    if (hit.testRanges && (hit.testRanges.length || !hit.tests.length)) return hit;
     index ??= new Map(coverage.tests.map((test, position) => [test.id, position]));
     const positions = index;
     // An unknown id stays explicit: the CLI rejects it as it always did.
