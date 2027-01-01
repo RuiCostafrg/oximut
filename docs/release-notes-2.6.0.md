@@ -8,9 +8,10 @@ Commands, defaults and the mutants that Oximut creates do not change.
 Oximut supports exactly two Node versions: **26.15.1** and **24.24.0**. Both come
 with npm 11.21.3.
 
-- **From 2.5.0:** nothing to do. You can stay on Node 26.15.1.
-- **From 2.4.1 or earlier:** those releases used Node 26.3.1. Install one of the two
-  versions above first.
+- **From 2.5.0:** nothing to do. You can stay on Node 26.15.1. To use Node 24.24.0,
+  upgrade Oximut first.
+- **From 2.4.1 or earlier:** those releases used Node 26.3.1. Move to one of the two
+  versions above in the same change as the Oximut upgrade.
 - **npm:** another Node version gives a warning, or an error if your project sets
   `engine-strict=true`.
 - **GitHub Action:** the action uses the Node that is already on `PATH`. Run
