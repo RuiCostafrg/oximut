@@ -47,6 +47,13 @@ const realHrtime = process.hrtime.bigint;
 const trace = process.env.OXIMUT_TRACE_TIMELINE ? require('./timeline.cjs') : undefined;
 const realClearTimeout = timers.clearTimeout;
 
+// What the zygote's worker is started with, besides `--expose-internals`. V8 schedules a memory
+// clean-up this long after a collection, as a libuv timer that holds the stop back while it is
+// due before the deadline. 30 s is Node 26's default. Node 24's is 8 s, which falls inside the
+// timeout of many hung tests. Too late for v8.setFlagsFromString: start-up may collect.
+const DELAY_FLAG = '--gc-memory-reducer-start-delay-ms=30000';
+const WORKER_FLAGS = ['--expose-internals', DELAY_FLAG];
+
 const ARM_MS = 500;
 const PROBE_MS = 250;
 const STABLE_PROBES = 3;
@@ -229,8 +236,8 @@ let prepared;
  * per process: Node's timer lists, the addon, the handles that exist (by identity, not
  * count), the platform API watch. The zygote calls it before it forks, so a lane worker,
  * whose every millisecond is a mutant's cost, finds it done and no test code is ahead of it.
- * The `--expose-internals` it needed is then hidden: removed from `process.execArgv` (so
- * a `fork` or `Worker` of the program does not inherit it) and `require('internal/...')`
+ * The flags it needed (WORKER_FLAGS) are then hidden: removed from `process.execArgv` (so
+ * a `fork` or `Worker` of the program does not inherit them) and `require('internal/...')`
  * is refused again.
  */
 function prepare() {
@@ -242,8 +249,10 @@ function prepare() {
   prepared.rpc = trackRpc();
   watchPlatformApis(prepared.platform);
   for (const row of addon.loopCensus().handles) prepared.baseline.add(handleKey(row));
-  const index = process.execArgv.indexOf('--expose-internals');
-  if (index !== -1) process.execArgv.splice(index, 1);
+  for (const flag of WORKER_FLAGS) {
+    const index = process.execArgv.indexOf(flag);
+    if (index !== -1) process.execArgv.splice(index, 1);
+  }
   const Module = require('node:module');
   const load = Module._load;
   Module._load = function (request, ...rest) {
@@ -399,4 +408,4 @@ function create(runner) {
   };
 }
 
-module.exports = { create, prepare, ARM_MS, PROBE_MS, STABLE_PROBES };
+module.exports = { create, prepare, WORKER_FLAGS, ARM_MS, PROBE_MS, STABLE_PROBES };

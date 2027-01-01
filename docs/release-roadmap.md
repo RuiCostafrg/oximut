@@ -1,7 +1,8 @@
 # Oximut roadmap
 
 Oximut 2.5.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
-Apple silicon (arm64), with Node 26.15.1 and Vitest 5.1.2. The
+Apple silicon (arm64), with Node 26.15.1 and Vitest 5.1.2. Oximut 2.6.0
+will also support Node 24.24.0. The
 [compatibility contract](compatibility.md) is the source of truth for
 prerequisites and limits.
 

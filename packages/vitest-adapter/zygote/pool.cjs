@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const { syncBuiltinESMExports } = require('node:module');
 const path = require('node:path');
 const v8 = require('node:v8');
+const { WORKER_FLAGS } = require('../idle-stop.cjs');
 
 // Opt-in diagnostic timeline (OXIMUT_TRACE_TIMELINE); see ../timeline.cjs.
 const trace = process.env.OXIMUT_TRACE_TIMELINE ? require('../timeline.cjs') : undefined;
@@ -458,7 +459,7 @@ function startZygote(entry, args, options, template) {
         ...(options.execArgv ?? []),
         '--single-threaded',
         // The lane runner's idle stop reads Node's timer lists (idle-stop.cjs).
-        ...(process.env.OXIMUT_IDLE_STOP === 'off' ? [] : ['--expose-internals']),
+        ...(process.env.OXIMUT_IDLE_STOP === 'off' ? [] : WORKER_FLAGS),
       ],
     },
   ]);

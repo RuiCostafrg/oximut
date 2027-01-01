@@ -17,6 +17,7 @@ REPOSITORY_ID = "1431290496"
 SIGNER = f"https://github.com/{REPOSITORY}/.github/workflows/release.yml"
 LEGACY_ARCHIVE = "validated-prefix.tar.gz"  # the only prefix of releases up to LEGACY_LAST
 LEGACY_LAST = (1, 0, 1)
+NODE_24_FIRST = (2, 6, 0)  # the first release that supports Node 24
 ROOT = "relocated prefix with spaces"
 
 
@@ -30,6 +31,13 @@ def archive_name(version):
     if tuple(map(int, version.split("."))) <= LEGACY_LAST:
         return LEGACY_ARCHIVE
     return f"oximut-{version}-linux-x64-prefix.tar.gz"
+
+
+def node_versions(version):
+    """The Node.js versions this action accepts for an Oximut release."""
+    if tuple(map(int, version.split("."))) < NODE_24_FIRST:
+        return ["26.15.1"]
+    return ["24.24.0", "26.15.1"]
 
 
 def verify(assets, version, commit):
@@ -112,9 +120,10 @@ def install():
             "the release prefix requires Ubuntu 24.04 x86-64")
     require(shutil.which("gh"), "GitHub CLI (gh) is required")
     env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    supported = node_versions(version)
     require(shutil.which("node") and
-            subprocess.check_output(["node", "--version"], env=env, text=True).strip() == "v26.15.1",
-            "install Node.js 26.15.1 on PATH before using this action")
+            subprocess.check_output(["node", "--version"], env=env, text=True).strip().removeprefix("v") in supported,
+            f"install Node.js {' or '.join(supported)} on PATH before using this action")
 
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
