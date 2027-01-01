@@ -600,6 +600,11 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(perf_gate.node_version(Path(directory, 'head')), 'v2.0.0')
         self.assertEqual(perf_gate.env_for('report')['PATH'], os.environ['PATH'])
 
+    def test_stryker_runs_on_the_heads_node(self):
+        args = SimpleNamespace(base_node_bin='base-bin', head_node_bin='head-bin')
+        self.assertEqual([perf_gate.node_bin_for(args, label) for label in ('base', 'stryker', 'head')],
+                         ['base-bin', 'head-bin', 'head-bin'])
+
     def test_the_summary_says_when_the_candidates_ran_on_different_nodes(self):
         decision = decide(ok_record())
         render = lambda base, head: rules.render_markdown(decision, {'node': {'base': base, 'head': head}})

@@ -175,6 +175,11 @@ def env_for(report, node_bin=None):
     return env
 
 
+def node_bin_for(args, label):
+    """StrykerJS is compared with the head, so it runs on the head's Node."""
+    return args.base_node_bin if label == 'base' else args.head_node_bin
+
+
 def node_version(node_bin=None):
     return subprocess.check_output(['node', '--version'], env=env_for('', node_bin), text=True).strip()
 
@@ -199,7 +204,7 @@ def measure_colord(args, name, settings, output):
             print(f'{name} round {index}{" (warmup)" if warmup else ""}: {label}', flush=True)
             row = measurement.run_command(cmd, project, directory / 'output.log', settings['timeout'],
                                           .02, 16_777_216,
-                                          env_for(report, getattr(args, f'{label}_node_bin', None)))
+                                          env_for(report, node_bin_for(args, label)))
             multi_project.save_memory_profile(row, directory, label)
             try:
                 row.update(real_project.validate(tool, report, project, row, manifest))
@@ -249,7 +254,7 @@ def measure_multi_project(args, name, settings, output):
             print(f'{name} round {index}{" (warmup)" if warmup else ""}: {label}', flush=True)
             row = measurement.run_command(cmd, project_dir, directory / 'output.log', settings['timeout'],
                                           .02, 16_777_216,
-                                          env_for(report, getattr(args, f'{label}_node_bin', None)))
+                                          env_for(report, node_bin_for(args, label)))
             multi_project.save_memory_profile(row, directory, label)
             try:
                 extra = multi_project.analyze('oximut', row, report, project_dir, args.workers)

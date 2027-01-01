@@ -70,7 +70,9 @@ claim that release validation has passed.
 ## Install and relocate
 
 Installation requires Linux or macOS arm64 (Xcode command-line tools for the native linker), Rust **1.96.0** (Cargo and a working native linker /
-C toolchain), Node **26.15.1**, npm **11.21.3**, and Python **3.11 or newer** on PATH.
+C toolchain), the exact Node in the archive's `.node-version`, and Python **3.11 or newer** on PATH.
+That is Node **26.15.1** with npm **11.21.3** for this checkout, and Node **26.3.1** with npm **11.16.0** for
+releases up to 2.4.1, including the rc.3 example below.
 Cargo and npm registry access is needed unless all locked dependencies are cached.
 The archive contains source and lockfiles, not vendored dependencies. Provide
 sufficient disk space for the release build and full npm development dependency
