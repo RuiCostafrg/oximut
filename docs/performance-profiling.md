@@ -234,7 +234,7 @@ present reruns the job, so remove it after the desired capture and before
 evidence-only archival pushes), or dispatch the workflow on the desired branch. PR runs record
 the checked-out merge commit; the artifact source archive and hashes identify
 what actually ran. It builds one release candidate into a newly created, private
-Cargo target directory before capturing anything. Node 26.3.1, Python 3.13, Rust
+Cargo target directory before capturing anything. Node 26.15.1, Python 3.13, Rust
 1.96.0 and action SHAs match the existing native benchmark workflow. There is no
 build-cache restore, candidate comparison, scored warmup, or automatic retry.
 The separate scored one-warmup/five-round workflow is unchanged.

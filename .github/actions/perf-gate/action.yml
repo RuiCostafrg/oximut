@@ -27,6 +27,7 @@ runs:
   using: composite
   steps:
       - name: Resolve the baseline and the workload profile
+        id: resolve
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
@@ -87,6 +88,35 @@ runs:
           } >> "$GITHUB_ENV"
           echo "head $head, base $base, profile $profile"
           git log --oneline -1 "$base"
+          base_node=$(git show "$base:.node-version" | tr -d '[:space:]')
+          head_node=$(tr -d '[:space:]' < .node-version)
+          echo "base Node $base_node, head Node $head_node"
+          {
+            echo "base_node=$base_node"
+            echo "head_node=$head_node"
+            echo "head_node_bin=$(dirname "$(command -v node)")"
+          } >> "$GITHUB_OUTPUT"
+      # Each side runs on its own pinned Node, so a Node bump is measured as part of the change.
+      - name: Set up the base's Node
+        if: ${{ steps.resolve.outputs.base_node != steps.resolve.outputs.head_node }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.resolve.outputs.base_node }}
+          package-manager-cache: false
+      - name: Record both Nodes and put the head's first on PATH
+        shell: bash
+        env:
+          BASE_NODE: ${{ steps.resolve.outputs.base_node }}
+          HEAD_NODE: ${{ steps.resolve.outputs.head_node }}
+          HEAD_BIN: ${{ steps.resolve.outputs.head_node_bin }}
+        run: |
+          set -euo pipefail
+          base_bin=$(dirname "$(command -v node)")
+          test "$("$base_bin/node" --version)" = "v$BASE_NODE"
+          test "$("$HEAD_BIN/node" --version)" = "v$HEAD_NODE"
+          echo "BASE_NODE_BIN=$base_bin" >> "$GITHUB_ENV"
+          echo "HEAD_NODE_BIN=$HEAD_BIN" >> "$GITHUB_ENV"
+          echo "$HEAD_BIN" >> "$GITHUB_PATH"
       - name: Install the dependencies
         shell: bash
         run: npm ci --ignore-scripts
@@ -110,7 +140,7 @@ runs:
             ln -s "$GITHUB_WORKSPACE/node_modules" "$BASE_WORKTREE/node_modules"
           else
             echo "::notice::the lockfile differs from the base's; installing the base's own dependencies"
-            (cd "$BASE_WORKTREE" && npm ci --ignore-scripts)
+            (cd "$BASE_WORKTREE" && PATH="$BASE_NODE_BIN:$PATH" npm ci --ignore-scripts)
           fi
           mkdir -p "$BINARY_DIR"
           cargo build --target-dir "$RUNNER_TEMP/perf-gate-head-target" --locked --release -p oximut-cli
@@ -122,8 +152,9 @@ runs:
           cp "$RUNNER_TEMP/perf-gate-base-target/release/oximut" "$BINARY_DIR/base-oximut"
           # Zygote forks are on by default, so each adapter directory needs its own addon (it builds on
           # glibc Linux and on macOS); a skip is a failure.
-          for root in "$GITHUB_WORKSPACE" "$BASE_WORKTREE"; do
-            python3 "$root/scripts/build-zygote-addon.py" | tee -a "$RUNNER_TEMP/addon-build.log"
+          for side in head base; do
+            if [[ "$side" == head ]]; then root=$GITHUB_WORKSPACE node_bin=$HEAD_NODE_BIN; else root=$BASE_WORKTREE node_bin=$BASE_NODE_BIN; fi
+            PATH="$node_bin:$PATH" python3 "$root/scripts/build-zygote-addon.py" | tee -a "$RUNNER_TEMP/addon-build.log"
             test -f "$root/packages/vitest-adapter/native/build/zygote-fork.node"
           done
           if grep -q '^skipped' "$RUNNER_TEMP/addon-build.log"; then
@@ -140,8 +171,8 @@ runs:
           args=()
           if [[ -n "$ROUNDS_OVERRIDE" ]]; then args+=(--rounds-override "$ROUNDS_OVERRIDE"); fi
           python3 benchmarks/perf_gate.py measure --platform "$PLATFORM" --profile "$PROFILE" ${args[@]+"${args[@]}"} \
-            --base-binary "$BINARY_DIR/base-oximut" --base-adapter-dir "$BASE_WORKTREE/packages/vitest-adapter" --base-commit "$BASE_SHA" \
-            --head-binary "$BINARY_DIR/head-oximut" --head-adapter-dir "$GITHUB_WORKSPACE/packages/vitest-adapter" --head-commit "$HEAD_SHA" \
+            --base-binary "$BINARY_DIR/base-oximut" --base-adapter-dir "$BASE_WORKTREE/packages/vitest-adapter" --base-commit "$BASE_SHA" --base-node-bin "$BASE_NODE_BIN" \
+            --head-binary "$BINARY_DIR/head-oximut" --head-adapter-dir "$GITHUB_WORKSPACE/packages/vitest-adapter" --head-commit "$HEAD_SHA" --head-node-bin "$HEAD_NODE_BIN" \
             --work-dir "$RUNNER_TEMP/perf-gate-work" --output "$RESULT_DIR"
       - name: Decide and publish the summary
         if: ${{ !cancelled() }}

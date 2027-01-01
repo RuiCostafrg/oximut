@@ -113,8 +113,8 @@ def install():
     require(shutil.which("gh"), "GitHub CLI (gh) is required")
     env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
     require(shutil.which("node") and
-            subprocess.check_output(["node", "--version"], env=env, text=True).strip() == "v26.3.1",
-            "install Node.js 26.3.1 on PATH before using this action")
+            subprocess.check_output(["node", "--version"], env=env, text=True).strip() == "v26.15.1",
+            "install Node.js 26.15.1 on PATH before using this action")
 
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)

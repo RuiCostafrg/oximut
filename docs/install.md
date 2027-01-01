@@ -3,7 +3,7 @@
 ## npm
 
 Prebuilt packages exist for Linux x86-64 (glibc), Linux arm64 (glibc) and
-macOS on Apple silicon (arm64). With Node 26.3.1 and Python 3.11 or newer on
+macOS on Apple silicon (arm64). With Node 26.15.1 and Python 3.11 or newer on
 PATH, install into the project you want to mutation-test:
 
 ```sh
@@ -30,14 +30,14 @@ the same install and smoke directly on a disposable CI runner.
 ## From source
 
 Oximut supports source checkout installation. See the
-[2.4.1 release notes](release-notes-2.4.1.md) for the release channels and
+[2.5.0 release notes](release-notes-2.5.0.md) for the release channels and
 [source distribution](distribution.md) for the archive format and prerequisites.
 
 Source builds also work on Linux arm64 and on macOS arm64, the same platforms
 as the prebuilt packages (Xcode command-line tools provide the C compiler for
 the optional addon). The stable source validation host is
-Ubuntu 24.04 x86-64 with Rust **1.96.0**, Node **26.3.1**, npm
-**11.16.0**, and Python 3. Use the checkout's `rust-toolchain.toml`, `.node-version`,
+Ubuntu 24.04 x86-64 with Rust **1.96.0**, Node **26.15.1**, npm
+**11.21.3**, and Python 3. Use the checkout's `rust-toolchain.toml`, `.node-version`,
 and `package.json` pins. Node and Python must also be on PATH when running the
 installed command. A source build needs network access to the Cargo and npm
 registries, unless their caches already contain every locked dependency.

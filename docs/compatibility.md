@@ -1,6 +1,6 @@
 # Compatibility and support boundary
 
-Oximut 2.4.1 targets Ubuntu 24.04 Linux x86-64 with the pinned toolchain
+Oximut 2.5.0 targets Ubuntu 24.04 Linux x86-64 with the pinned toolchain
 and one Node Vitest project. The runtime matrix also names historical
 developer and release-candidate environments. Linux arm64 and macOS arm64
 (Apple Silicon) are supported runtimes with their own CI jobs; see
@@ -14,8 +14,8 @@ developer and release-candidate environments. Linux arm64 and macOS arm64
 | Demonstrated host | Android 12, aarch64, Ubuntu userspace under Termux PRoot; Linux kernel reported as `6.17.0-PRoot-Distro` in the M0 lifecycle record | M0/M2 and M6 fixtures and benchmarks ran here. This is one environment, not a claim for all Linux distributions, kernels, or containers. |
 | Release-candidate host (1.0.0-rc.3) | Ubuntu 24.04 Linux x86_64 (glibc 2.39), GitHub-hosted runner | The R3 exact-artifact gate (install once, relocate, fresh and persistent smoke with `--require-zygote`) and the benchmark runs in the [rc.3 notes](release-notes-1.0.0-rc.3.md) used this host. Only this host is claimed for the prebuilt prefix; other Linux hosts need their own validation. |
 | Zygote addon | Linux with glibc ≥ 2.34 or macOS arm64 (Xcode command-line tools: `clang` and the Node headers), and a C compiler at build time | Auto-on for persistent runs on Linux and macOS; musl, a missing compiler or a load failure falls back to normal workers with identical outcomes. See [zygote.md](zygote.md). |
-| Node.js | `26.3.1`, Linux executable | Pinned in `package.json` and used in the recorded M0/M2 runs. Adapter code records `process.version` but does not reject other Node versions; other versions have no compatibility evidence. Android/Termux Node cannot replace the Linux binary when Linux native dependencies are loaded. |
-| npm | `11.16.0` | Pinned in `package.json`; use `npm ci` with the committed lockfile. |
+| Node.js | `26.15.1`, native build for the host | Pinned in `package.json` and `.node-version`. Recorded runs up to 2.4.1, including M0/M2, used `26.3.1`. Adapter code records `process.version` but does not reject other Node versions; other versions have no compatibility evidence. Android/Termux Node cannot replace the Linux binary when Linux native dependencies are loaded. |
+| npm | `11.21.3` | Pinned in `package.json`; use `npm ci` with the committed lockfile. |
 | Python | `3.13` in the pinned feasibility environment | Linux process supervision requires Python 3 and the standard library. The recorded supervisor executable is the Termux host Python 3.13.13. Other Python versions are not separately validated. |
 | Rust / Cargo | `1.96.0`, minimal toolchain with `clippy` and `rustfmt` | Exact toolchain in `rust-toolchain.toml`; workspace declares Rust 1.96.0. |
 | Oxc crates | `0.152.0` | Exact versions pinned in `Cargo.toml` and `Cargo.lock`. |

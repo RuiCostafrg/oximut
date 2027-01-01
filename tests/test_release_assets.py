@@ -57,8 +57,8 @@ class HomebrewFormulaTest(unittest.TestCase):
             self.assertIn(self.binary_sha[key], formula)
         for block in ("on_linux do", "on_intel do", "on_arm do", "on_macos do"):
             self.assertIn(block, formula)
-        self.assertIn("node-v26.3.1-darwin-arm64.tar.xz", formula)
-        self.assertIn("node-v26.3.1-linux-arm64.tar.xz", formula)
+        self.assertIn("node-v26.15.1-darwin-arm64.tar.xz", formula)
+        self.assertIn("node-v26.15.1-linux-arm64.tar.xz", formula)
         self.assertNotIn("validated-prefix.tar.gz", formula)
         self.assertNotRegex(formula, r"@[A-Z0-9_]+@")
 
