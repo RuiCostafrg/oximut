@@ -13,8 +13,10 @@ with npm 11.21.3.
   versions above first.
 - **npm:** another Node version gives a warning, or an error if your project sets
   `engine-strict=true`.
-- **GitHub Action:** set `node-version` to `24.24.0` or `26.15.1`. Older Oximut
-  releases installed through the action still need `26.15.1`.
+- **GitHub Action:** the action uses the Node that is already on `PATH`. Run
+  `actions/setup-node` before it, with `node-version` set to `24.24.0` or
+  `26.15.1`. Older Oximut releases installed through the action still need
+  `26.15.1`.
 - **Homebrew:** nothing to do. The formula brings its own Node 26.15.1.
 
 ## What changed
