@@ -11,7 +11,7 @@ points to a missing assertion, an untested branch, or a change that doesn't affe
 ## Install
 
 Use a Node-based **Vitest** project with ES modules. The tested toolchain is
-Node **24.24.0** or **26.15.1**, Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
+Node **26.15.1** (or **24.24.0** from Oximut 2.6.0), Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
 `PATH` (3.11+ for the npm install). Prebuilt packages target glibc Linux x64 and
 arm64, and Apple silicon macOS. Intel Macs, Windows and musl Linux aren't supported.
 
