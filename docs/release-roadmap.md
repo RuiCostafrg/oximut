@@ -1,8 +1,7 @@
 # Oximut roadmap
 
-Oximut 2.5.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
-Apple silicon (arm64), with Node 26.15.1 and Vitest 5.1.2. Oximut 2.6.0
-will also support Node 24.24.0. The
+Oximut 2.6.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
+Apple silicon (arm64), with Node 26.15.1 or 24.24.0 and Vitest 5.1.2. The
 [compatibility contract](compatibility.md) is the source of truth for
 prerequisites and limits.
 
@@ -54,6 +53,8 @@ prerequisites and limits.
   mutants mix up generated files less often, and warm caches load faster. See the [2.4.1 release notes](release-notes-2.4.1.md).
 - **2.5.0** — moves the required Node to 26.15.1. See the
   [2.5.0 release notes](release-notes-2.5.0.md).
+- **2.6.0** — also supports Node 24.24.0, so projects on Node 24 can use Oximut.
+  See the [2.6.0 release notes](release-notes-2.6.0.md).
 
 ## Next
 
