@@ -5,11 +5,14 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
+import idleStop from '../idle-stop.cjs';
+
+const { WORKER_FLAGS } = idleStop;
+
 // The lane runner's idle stop (idle-stop.cjs, docs/deadlines.md): a test that can provably
 // never finish is failed at once with the timeout it would have had, and a test with
 // anything left that could wake the event loop is never cut short. These run Vitest with the
-// lane runner in a worker started with `--expose-internals`, as the zygote starts it, and need
-// the built addon.
+// lane runner in a worker started with the zygote's flags, and need the built addon.
 const repository = resolve(import.meta.dirname, '../../..');
 const builtAddon = join(repository, 'packages/vitest-adapter/native/build/zygote-fork.node');
 const required = process.env.OXIMUT_REQUIRE_ZYGOTE_ADDON === '1';
@@ -57,7 +60,7 @@ export default {
     include: ['*.test.mjs'],
     runner: ${JSON.stringify(join(repository, 'packages/vitest-adapter/lane-runner.mjs'))},
     pool: 'forks',
-    execArgv: ['--expose-internals'],
+    execArgv: ${JSON.stringify(WORKER_FLAGS)},
     fileParallelism: false,
     testTimeout: ${timeout ?? TIMEOUT_MS},
   },
@@ -158,17 +161,19 @@ test('hang', async () => {
   assert.ok(stopped.durationMs < 2500, `took ${stopped.durationMs} ms`);
 });
 
+// Eight attempts take about 8 s: a clean-up that V8 schedules within that time, as Node 24 does
+// by default, holds some of them back (WORKER_FLAGS in idle-stop.cjs).
 idleTest('every retry of a hanging test is stopped the same way', async (t) => {
   const result = await run(
     t,
-    `test('hang', { retry: 2 }, async () => {
+    `test('hang', { retry: 7 }, async () => {
   fs.appendFileSync(process.env.OXIMUT_IDLE_STOP_MARKER, 'attempt\\n');
   await new Promise(() => {});
 });`,
   );
   assert.equal(result.tests[0].status, 'failed');
-  assert.equal(result.marker, 'attempt\nattempt\nattempt\n');
-  assert.ok(result.durationMs < 6000, `took ${result.durationMs} ms`);
+  assert.equal(result.marker, 'attempt\n'.repeat(8));
+  assert.ok(result.durationMs < 11000, `took ${result.durationMs} ms`);
 });
 
 // What is left running makes the loop alive, and the test is not stopped: it finishes by
@@ -503,6 +508,7 @@ import { fork } from 'node:child_process';
 import { createRequire } from 'node:module';
 test('x', () => {
   expect(process.execArgv).not.toContain('--expose-internals');
+  expect(process.execArgv.join()).not.toContain('memory-reducer');
   expect(() => createRequire(import.meta.url)('internal/timers')).toThrow(/Cannot find module/);
   const registry = new FinalizationRegistry(() => {});
   expect(registry instanceof FinalizationRegistry).toBe(true);
