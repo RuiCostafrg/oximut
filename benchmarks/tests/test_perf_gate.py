@@ -458,7 +458,8 @@ class UnstableMutantTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(target, name, value))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             args = SimpleNamespace(workers=4, warmups=1, rounds=len(runs) - 1, platform=LINUX, work_dir=None,
-                                   base_binary='b', head_binary='h', base_adapter_dir=Path('b'), head_adapter_dir=Path('h'))
+                                   base_binary='b', head_binary='h', base_adapter_dir=Path('b'), head_adapter_dir=Path('h'),
+                                   base_node_bin=None, head_node_bin=None)
             record = perf_gate.measure_multi_project(args, 'p', settings, Path(directory))
         self.assertEqual(record['status'], 'ok', record['error'])
         decision = rules.decide(config, {'p': record}, [], expected=['p'], platform=LINUX)
