@@ -22,14 +22,14 @@ comes with npm 11.21.3.
   whose result changed because of the new version.
 - **Speed is about the same.** We compared it with the previous code on Node
   26.3.1, on four projects. On Linux x86-64, two ran 4 to 5% faster and two were
-  within 2%. Peak memory, summed over all processes, was between 0 and 6% higher.
-  On macOS, peak memory was 1 to 6% lower. Its run times were between 6% faster
+  within 2%. Peak memory was between 0 and 6% higher. On macOS it was 1 to 6%
+  lower. Memory here is the resident size (RSS) summed over all processes. Its run times were between 6% faster
   and 4% slower, mostly within the noise of that machine.
-- **Coverage data that is too large is never emptied**
+- **Coverage data that is too large is now reported as incomplete**
   ([#234](https://github.com/RuiCostafrg/oximut/pull/234)). If coverage that was
   already in its short form did not fit in a response, Oximut could drop every
-  link between mutants and tests and still call the data complete. It now reports
-  the coverage as incomplete and runs all tests for each mutant. We know of no
+  link between mutants and tests and still call the data complete. It now says
+  that the coverage is incomplete and runs all tests for each mutant. We know of no
   real run that hit this.
 
 ## Known limits
