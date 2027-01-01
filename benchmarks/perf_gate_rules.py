@@ -393,6 +393,9 @@ def render_markdown(decision, plan=None):
                      + (' (noise run: head and base are the same commit)' if plan.get('noise') else '')
                      + f" on {plan.get('machine', {}).get('cpu_model', 'unknown CPU')}, "
                        f"{plan.get('machine', {}).get('usable_cpus', '?')} usable CPUs.")
+        node = plan.get('node') or {}
+        if node.get('base') != node.get('head'):
+            lines.append(f"Node differs: base on {node.get('base')}, head on {node.get('head')}.")
     if decision['labels']:
         lines.append('Labels: ' + ', '.join(f'`{label}`' for label in decision['labels']))
     lines.append(f"{decision['failed']} failure(s), {decision['warnings']} warning(s).")

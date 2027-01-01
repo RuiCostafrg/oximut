@@ -77,7 +77,7 @@ The workflow gives each tool command 600 seconds on `colord` and 1200 seconds on
 
 ## Reproduce
 
-Install from the root lockfile before timing. Required versions are Node 26.3.1,
+Install from the root lockfile before timing. Required versions are Node 26.15.1,
 Vitest 5.1.2, and Stryker core/vitest-runner 10.3.0. The runner checks them.
 Use a release Oximut binary and the adapter from the same candidate checkout.
 `--adapter` explicitly overrides the runner entrypoint; its parent package is
@@ -91,7 +91,7 @@ Sources and binary must remain unchanged during each timed command. These hashes
 are provenance of observed files, not proof of how an arbitrary binary was built.
 
 ```sh
-NODE_BIN=/absolute/path/to/node-v26.3.1/bin
+NODE_BIN=/absolute/path/to/node-v26.15.1/bin
 export PATH="$NODE_BIN:$PATH"
 npm ci
 # Build separately, outside measurement; serialize builds and benchmarks.
@@ -269,7 +269,7 @@ checkout paths to the exact revisions being compared. `NODE_BIN` must contain
 the pinned Linux Node executable for your host architecture:
 
 ```sh
-NODE_BIN=/absolute/path/to/node-v26.3.1/bin
+NODE_BIN=/absolute/path/to/node-v26.15.1/bin
 export PATH="$NODE_BIN:$PATH"
 BEFORE_CHECKOUT=/absolute/path/to/before-checkout
 AFTER_CHECKOUT=/absolute/path/to/after-checkout

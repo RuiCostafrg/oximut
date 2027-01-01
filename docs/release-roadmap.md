@@ -54,9 +54,6 @@ prerequisites and limits.
 
 ## Next
 
-- **Verify process cleanup on macOS.** The M5 reaping assertion checks
-  `/proc/<pid>`, so it does not exercise macOS cleanup. Add a macOS-equivalent
-  check and record its result on the supported macOS release.
 - **Keep Vitest current.** Oximut requires Vitest 5.1.2; check each new Vitest
   release against the outcome parity corpus before moving the pin.
 - **Investigate the macOS adapter hang.** A macOS adapter hang has not been

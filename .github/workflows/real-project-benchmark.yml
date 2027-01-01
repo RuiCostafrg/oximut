@@ -115,7 +115,9 @@ jobs:
             ln -s "$GITHUB_WORKSPACE/node_modules" "$BEFORE_WORKTREE/node_modules"
           else
             echo "::notice::the lockfile differs from the before commit's; installing its own dependencies"
-            (cd "$BEFORE_WORKTREE" && npm ci --ignore-scripts)
+            # Both sides run on the head's Node, so the before commit's exact engine pin cannot hold here.
+            # perf-gate runs each side on its own Node and is the check for a Node bump.
+            (cd "$BEFORE_WORKTREE" && npm ci --ignore-scripts --engine-strict=false)
           fi
           mkdir -p "$BINARY_DIR"
           cargo build --target-dir "$BEFORE_CARGO_TARGET_DIR" --manifest-path "$BEFORE_WORKTREE/Cargo.toml" --locked --release -p oximut-cli

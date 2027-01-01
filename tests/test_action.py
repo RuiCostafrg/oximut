@@ -98,7 +98,7 @@ class ActionTests(unittest.TestCase):
                         OXIMUT_ACTION_VERSION="v1.0.0", OXIMUT_ACTION_RELEASE_COMMIT=COMMIT,
                         OXIMUT_ACTION_RUN="false", RUNNER_TEMP=str(self.temp), GITHUB_WORKSPACE=str(self.workspace),
                         GITHUB_OUTPUT=str(self.base / "output"), GITHUB_PATH=str(self.base / "path"),
-                        TEST_ASSETS=str(self.assets), TEST_ATTESTATION="valid", TEST_NODE_VERSION="v26.3.1",
+                        TEST_ASSETS=str(self.assets), TEST_ATTESTATION="valid", TEST_NODE_VERSION="v26.15.1",
                         TEST_REPORTED_VERSION="1.0.0", TEST_HOST="24.04", TEST_ARCH="x86_64")
         self.write_tool("gh", f"#!{sys.executable}\n{GH}")
         self.write_tool("node", '#!/bin/sh\ntest -z "${GH_TOKEN}${GITHUB_TOKEN}" || exit 1\n'
@@ -188,7 +188,7 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             ({"OXIMUT_ACTION_VERSION": "1.0.00"}, "pinned stable release"),
             ({"OXIMUT_ACTION_RELEASE_COMMIT": "main"}, "full lowercase Git commit SHA"),
             ({"OXIMUT_ACTION_RUN": "yes"}, "run must be true or false"),
-            ({"TEST_NODE_VERSION": "v26.3.2"}, "install Node.js 26.3.1"),
+            ({"TEST_NODE_VERSION": "v26.15.2"}, "install Node.js 26.15.1"),
             ({"TEST_HOST": "26.04"}, "requires Ubuntu 24.04 x86-64"),
             ({"TEST_ARCH": "aarch64"}, "requires Ubuntu 24.04 x86-64"),
             ({"RUNNER_TEMP": str(self.workspace)}, "outside the checkout"),
