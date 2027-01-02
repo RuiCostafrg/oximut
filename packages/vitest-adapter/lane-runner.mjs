@@ -73,7 +73,7 @@ export default class LaneRunner extends TestRunner {
   constructor(config) {
     super(config);
     installHitLimit();
-    this.oximutIdle = idleStop?.create(this);
+    this.oximutIdle = idleStop?.create(this, () => this.stopAfterFailure());
     if (!trace) return;
     // Vitest-side phases of one lane worker: runner built, collection (importing
     // and registering the test files), execution of the collected tests.
@@ -112,10 +112,25 @@ export default class LaneRunner extends TestRunner {
 
   async importFile(filepath, source) {
     if (this.oximutStopped) return undefined;
-    return super.importFile(filepath, source);
+    const importing = super.importFile(filepath, source);
+    // A template's own collection has no mutant, so nothing in it can hang because of one,
+    // and a timer it armed would be copied into every lane.
+    if (!this.oximutIdle || process.env.OXIMUT_ZYGOTE_WARM === '1') return importing;
+    return this.oximutIdle.load(Promise.resolve(importing));
   }
 
-  // The idle stop watches one attempt of a test, its hooks included.
+  // The idle stop watches a suite's own hooks (`beforeAll`, `afterAll`) ...
+  async onBeforeRunSuite(suite) {
+    await super.onBeforeRunSuite?.(suite);
+    this.oximutIdle?.beginSuite(suite);
+  }
+
+  async onAfterRunSuite(suite) {
+    this.oximutIdle?.endSuite(suite);
+    await super.onAfterRunSuite?.(suite);
+  }
+
+  // ... and one attempt of a test, its hooks included.
   onBeforeTryTask(task, options) {
     super.onBeforeTryTask?.(task, options);
     this.oximutIdle?.begin(task);

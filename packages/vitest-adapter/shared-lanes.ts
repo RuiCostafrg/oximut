@@ -81,6 +81,8 @@ const HARD_DEADLINE = 'Job deadline exceeded';
 const HIT_LIMIT = 'Hit limit reached';
 // The exit code of such a lane's worker (lane-runner.mjs).
 const HIT_LIMIT_EXIT = 87;
+// Vitest's own timeouts, and a file load the idle stop ended (`LOAD_TIMED_OUT` in idle-stop.cjs).
+const TIMED_OUT = /(?:Test|Hook) timed out in \d+ms|^Module load timed out: /;
 const LANE_EXITED = 'Lane worker exited before completion';
 // V8 sizes the controller's heap for throughput: between its own collections it holds
 // tens of MiB of finished lanes' results and messages, and keeps the pages of a past peak.
@@ -1002,7 +1004,7 @@ export class SharedLanes {
     return this.laneResult(job, index, ctx.state.getTestModules(), tainted.has(name), 2048);
   }
 
-  /** A lane project's environment for `job`'s hit and evaluation limits, without a previous one's. */
+  /** A lane project's environment for `job`'s deadline and limits, without a previous one's. */
   private laneEnv(
     previous: Partial<NodeJS.ProcessEnv> | undefined,
     name: string,
@@ -1011,8 +1013,9 @@ export class SharedLanes {
     const {
       OXIMUT_HIT_LIMIT: _hits,
       OXIMUT_EVALUATION_LIMIT: _evaluations,
-      ...env
+      ...rest
     } = previous ?? {};
+    const env = { ...rest, OXIMUT_LANE_DEADLINE_MS: String(job.deadlineMs) };
     this.laneHitLimits.delete(name);
     // A worker thread cannot stop itself without stopping the controller.
     if (job.hitLimit === undefined || this.pool !== 'forks') return env;
@@ -1088,7 +1091,7 @@ export class SharedLanes {
       (tests.failed && !errors.length ? 'Failed test without error evidence' : undefined);
     // Aggregate errors have lost project identity: conservatively taint all lanes.
     const untrusted = failure || (unattributed ? 'Unattributed batch error' : undefined);
-    const timedOut = whole.some((error) => /(?:Test|Hook) timed out in \d+ms/.test(error));
+    const timedOut = whole.some((error) => TIMED_OUT.test(error));
     const invalid = moduleErrors.some((error) =>
       /Transform failed|Parse failure|Failed to parse source|Unexpected token|Expected.*but found/.test(
         String(error.message),

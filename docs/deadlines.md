@@ -145,6 +145,22 @@ the error is `Test timed out in 5000ms` (or `Hook timed out in ...`), the lane's
 `onTestFailed`, retries, later tests, `test.fails`) runs as it would have. The report,
 outcome caching and the score see no difference except the shorter time.
 
+Two waits outside a test are ended the same way:
+
+* **A `beforeAll` or `afterAll` hook.** Vitest gives it `hookTimeout`, 10 s by default, which is
+  later than the deadline of a mutant in a small project (about 5 s). Without the stop the lane
+  was therefore killed at its deadline as `idle`, and the watchdog ran the mutant a second time.
+  The hook now fails with `Hook timed out in 10000ms`, and `afterAll` still runs.
+* **Loading a test or setup file**, for example a top-level `await` in the mutated module that
+  never settles. Vitest has no timeout for it, so only the lane's deadline would end it, and the
+  process must hold no live timer at all. The load fails with `Module load timed out: nothing is
+  left that could finish it`, and the lane does not load its remaining files.
+
+Both are a `timeout` with `timeoutKind` `test-timeout`, as the event loop was seen running: a
+stalled process could not have made the checks, so there is nothing for a rerun to find out. An
+`async` `describe` body, an `aroundAll` hook and the clean-up function a `beforeAll` returns are
+not watched and still run to the deadline.
+
 The stop is a proof about the process, not a guess from a quiet period. If nothing but that
 timer can run before the deadline, running the callback early and at the deadline differ only
 in the clock: the code that runs afterwards finds the same world either way. The worker
@@ -154,10 +170,10 @@ check), and does nothing if any one is not met or not recognised:
 | What could still happen before the deadline | How it is ruled out |
 | --- | --- |
 | a user timer, ref'd or unref'd, `setInterval`, `AbortSignal.timeout`, an internal Node timer, a queued `setImmediate` | Node's own timer lists (read with `--expose-internals`, which the zygote starts with) hold exactly one live timer, Vitest's deadline timer. `process.getActiveResourcesInfo()` cannot see unref'd timers; the lists can |
-| Vitest's own timer is not the one for the running test, or is about to fire | the runner's current deadline is that timer, unref'd, with no tracked operation waiting, at least 1 s away; the test is not concurrent. With no deadline (`timeout: 0`, `Infinity`) there is no timer and nothing is done |
+| Vitest's own timer is not the one for the running test or hook, or is about to fire | the runner's current deadline is that timer, unref'd, with no tracked operation waiting, at least 1 s away; the test is not concurrent. With no deadline (`timeout: 0`, `Infinity`) there is no timer and nothing is done. While a file loads there must be no such timer, and the lane's deadline takes its place |
 | file system, DNS, write, connect or thread-pool requests, a pending `uv_async` wake-up | libuv's active request count is zero and no async handle has a pending send (the native addon reads them) |
 | sockets, servers, UDP, TTYs, polls, child processes, watchers, signals, worker threads, message ports | no active handle of a kind that can deliver events except the IPC channel; every active child process, watcher, signal and stream handle, and every async handle, is one the zygote had before any program code (compared by address, kind, descriptor and callback or signal number, not by count), so a worker thread, `MessagePort`, server or `process.on('SIGHUP')` anywhere, module load and setup files included, is new |
-| another libuv timer (the V8 platform's delayed tasks, an addon) | libuv's `uv_backend_timeout` is -1, or due more than a second after the deadline, and no handle is pending or closing. V8 schedules a memory clean-up after a collection: 30 s later on Node 26, but 8 s on Node 24, which would hold many stops back. The zygote therefore starts with `--gc-memory-reducer-start-delay-ms=30000`, Node 26's default, on both |
+| another libuv timer (the V8 platform's delayed tasks, an addon) | libuv's `uv_backend_timeout` is -1, or due more than a second after the deadline, and no handle is pending or closing. V8 schedules a memory clean-up after a collection: 30 s later on Node 26, but 8 s on Node 24, which would hold many stops back. The zygote therefore starts with `--gc-memory-reducer-start-delay-ms=30000`, Node 26's default, on both. A file load in a job whose deadline is later than that is only stopped once the clean-up is over |
 | a reply from the Vitest main process (a dynamic import, `toMatchFileSnapshot`, any RPC) | the worker's IPC traffic is tracked at `process._send` and `message`: a query with an id is pending until its reply arrives, and a message that is not recognised turns the stop off |
 | V8 platform tasks no libuv handle shows | a process that called asynchronous `WebAssembly`, `Atomics.waitAsync` or `FinalizationRegistry.prototype.register` from program code never stops (Node's own registries, in undici, and Vitest's mock registry are ignored) |
 
