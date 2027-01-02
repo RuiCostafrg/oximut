@@ -32,6 +32,12 @@
 //     STABLE_PROBES probes PROBE_MS apart, the first only after the test had run
 //     ARM_MS. This is a margin on top of the conditions, not a replacement.
 //
+// Two more waits are watched the same way. A `beforeAll` or `afterAll` hook has a Vitest
+// timer of its own (`hookTimeout`, 10 s by default), often later than the lane's deadline.
+// Loading a test or setup file (a top-level await that never settles) has none, so the
+// process may then hold no live timer at all, and what would end the wait is the lane's
+// deadline: the load is failed with LOAD_TIMED_OUT, which the controller reads as a timeout.
+//
 // Because nothing can happen before the deadline, running the callback now and running it
 // at the deadline differ only in the clock: everything after it (afterEach, onTestFailed,
 // retries, later tests, `test.fails`) runs the same code in a world with no pending event.
@@ -61,6 +67,9 @@ const STABLE_PROBES = 3;
 const MIN_REMAINING_MS = 1000;
 // A libuv timer outside Node's JS timers must be due this long after the deadline.
 const LATE_TIMER_MS = 1000;
+
+// How a stopped load fails. The controller (`TIMED_OUT` in shared-lanes.ts) knows its start.
+const LOAD_TIMED_OUT = 'Module load timed out: nothing is left that could finish it';
 
 const debug = process.env.OXIMUT_IDLE_STOP_DEBUG === '1';
 
@@ -271,7 +280,7 @@ function prepare() {
  * Install the idle stop on a lane runner, or return undefined when this process cannot
  * support it (no `--expose-internals`, no addon, no IPC channel, switched off).
  */
-function create(runner) {
+function create(runner, onStop) {
   if (process.env.OXIMUT_IDLE_STOP === 'off') return undefined;
   const { internals, addon, platform, baseline, rpc } = prepare();
   if (!internals || !addon || !rpc) return undefined;
@@ -283,19 +292,27 @@ function create(runner) {
   rpc.understood = true;
 
   let test;
+  // The suites being run, outermost first, and the file loads not settled yet.
+  const suites = [];
+  const loads = new Set();
   let timer;
   let stable = 0;
   let last;
   let began = 0n;
   let stopped = 0;
 
-  /** Why the worker is not provably idle, or undefined together with its signature. */
-  function inspect() {
-    if (test?.mode !== 'run' || test.result?.state !== 'run') return ['no running test'];
-    if (test.concurrent) return ['concurrent test'];
-    if (platform.used) return [`${platform.used} used`];
-    if (!rpc.understood) return ['unrecognised IPC message'];
-    if (rpc.pending.size) return ['request to the main process pending'];
+  const inHook = ({ result }) =>
+    result?.hooks?.beforeAll === 'run' || result?.hooks?.afterAll === 'run';
+
+  /**
+   * Why Vitest's deadline timer is not the one thing the process waits for, or undefined
+   * together with the timer and the time until it fires.
+   */
+  function inspectDeadline() {
+    const task = test ?? suites.findLast(inHook);
+    if (!task) return ['no running test or hook'];
+    if (test && (test.mode !== 'run' || test.result?.state !== 'run')) return ['no running test'];
+    if (task.concurrent) return ['concurrent test'];
     const deadline = runner._deadline;
     const own = deadline?.timer;
     if (!own || own.constructor !== internals.Timeout) return ['no Vitest deadline timer'];
@@ -305,8 +322,27 @@ function create(runner) {
       return ['deadline tracks an operation'];
     if (typeof deadline.remaining !== 'function' || deadline.remaining() < MIN_REMAINING_MS)
       return ['deadline too close'];
+    return [undefined, own, deadline.remaining()];
+  }
+
+  /** The same for a file load, which only the lane's own deadline ends. */
+  function inspectLoad() {
+    if (test || runner._deadline) return ['load during a test or hook'];
+    // Read here, not when the runner is built: a template builds it before the fork.
+    const deadline = Number(process.env.OXIMUT_LANE_DEADLINE_MS);
+    return deadline > 0 ? [undefined, undefined, deadline] : ['no lane deadline'];
+  }
+
+  /** Why the worker is not provably idle, or undefined together with its signature. */
+  function inspect() {
+    const [waiting, own, remaining] = loads.size ? inspectLoad() : inspectDeadline();
+    if (waiting) return [waiting];
+    if (platform.used) return [`${platform.used} used`];
+    if (!rpc.understood) return ['unrecognised IPC message'];
+    if (rpc.pending.size) return ['request to the main process pending'];
     const js = pendingJs(internals);
-    if (js.timers.length !== 1 || js.timers[0] !== own) return [`${js.timers.length} live timers`];
+    if (js.timers.length !== (own ? 1 : 0) || js.timers[0] !== own)
+      return [`${js.timers.length} live timers`];
     if (js.immediates) return ['immediate queued'];
     const census = addon.loopCensus();
     if (census.activeReqs !== 0) return ['request in flight'];
@@ -314,7 +350,7 @@ function create(runner) {
     // tasks such as the memory reducer) or an addon. Nothing it does can happen before the
     // deadline when it is due well after it; the APIs that use it to run script
     // (`Atomics.waitAsync`, asynchronous WebAssembly, `FinalizationRegistry`) were ruled out.
-    const slack = deadline.remaining() + LATE_TIMER_MS;
+    const slack = remaining + LATE_TIMER_MS;
     if (census.backendTimeout !== -1 && census.backendTimeout < slack)
       return [`poll would wake in ${census.backendTimeout} ms`];
     const ipcFd = process.channel?.fd;
@@ -346,7 +382,7 @@ function create(runner) {
 
   function tick() {
     timer = undefined;
-    if (!test) return;
+    if (!test && !suites.length && !loads.size) return;
     // The timer is armed once and left running between tests, so that a test that ends in
     // a few milliseconds costs no timer operation; a test that began recently waits its turn.
     const waited = Number(realHrtime() - began) / 1e6;
@@ -371,7 +407,29 @@ function create(runner) {
     timer.unref();
   }
 
+  /** Start the wait afresh: something began or ended just now. */
+  function watch() {
+    stable = 0;
+    last = undefined;
+    began = realHrtime();
+    if (!timer) {
+      timer = realSetTimeout(tick, ARM_MS);
+      timer.unref();
+    }
+  }
+
+  function fireLoad() {
+    stopped++;
+    trace?.emit('worker', 'idle_stop', { mutant: process.env.OXIMUT_ACTIVE_MUTANT, load: true });
+    if (debug) process.stderr.write('oximut idle stop: failing the file load now\n');
+    onStop?.();
+    const waiting = [...loads];
+    loads.clear();
+    for (const reject of waiting) reject(new Error(LOAD_TIMED_OUT));
+  }
+
   function fire() {
+    if (loads.size) return fireLoad();
     const deadline = runner._deadline;
     const own = deadline.timer;
     const callback = own._onTimeout;
@@ -382,6 +440,11 @@ function create(runner) {
       remainingMs: Math.round(deadline.remaining()),
     });
     if (debug) process.stderr.write('oximut idle stop: running the test timeout now\n');
+    if (!test) {
+      onStop?.();
+      // The suite's `afterAll` still runs, and may hang as well.
+      watch();
+    }
     test = undefined;
     // The callback Vitest gave its timer: it fails the test with "Test timed out in Nms".
     callback.call(own);
@@ -391,16 +454,39 @@ function create(runner) {
     /** A test attempt starts: probe once it has run for a while. */
     begin(task) {
       test = task;
-      stable = 0;
-      last = undefined;
-      began = realHrtime();
-      if (!timer) {
-        timer = realSetTimeout(tick, ARM_MS);
-        timer.unref();
-      }
+      watch();
     },
     end() {
       test = undefined;
+      if (suites.length) watch();
+    },
+    /** A suite (or a file) starts: its `beforeAll` and `afterAll` hooks are watched. */
+    beginSuite(suite) {
+      if (suite.mode === 'skip' || suite.mode === 'todo' || suite.result?.state === 'fail') return;
+      suites.push(suite);
+      watch();
+    },
+    endSuite(suite) {
+      const index = suites.lastIndexOf(suite);
+      if (index !== -1) suites.splice(index, 1);
+      if (suites.length) watch();
+    },
+    /** A test or setup file is imported: the same promise, rejected once it cannot settle. */
+    load(importing) {
+      return new Promise((resolve, reject) => {
+        loads.add(reject);
+        watch();
+        importing.then(
+          (value) => {
+            loads.delete(reject);
+            resolve(value);
+          },
+          (error) => {
+            loads.delete(reject);
+            reject(error);
+          },
+        );
+      });
     },
     get stopped() {
       return stopped;

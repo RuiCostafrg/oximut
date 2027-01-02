@@ -314,7 +314,7 @@ test('fn', async () => expect(await fn()).toBe(1));`,
     kind: 'mutant',
     root,
     config: join(root, 'vitest.config.mjs'),
-    deadlineMs: 60000,
+    deadlineMs: options.deadlineMs ?? 60000,
     ...(options.precollect ? { precollect: true } : {}),
     mutation: { id, file: join(root, 'subject.ts'), code: subjectCode, map: subjectMap },
     selection: {
@@ -401,6 +401,90 @@ idleTest(
     );
   },
 );
+
+// A hang outside any test: in a suite's own hook, whose timeout (10 s here) is later than many
+// lanes' deadline, and while the file loads, which Vitest does not time at all.
+const outside = [
+  [
+    'a beforeAll hook',
+    /Hook timed out in 10000ms/,
+    `beforeAll(async () => { value = await fn(); });
+afterAll(() => {});
+test('fn', () => expect(value).toBe(1));`,
+  ],
+  [
+    'an afterAll hook of a nested suite',
+    /Hook timed out in 10000ms/,
+    `describe('nested', () => {
+  afterAll(async () => { await fn(); });
+  test('fn', () => {});
+});`,
+  ],
+  [
+    'the load of the test file',
+    /^Module load timed out: /,
+    `value = await fn();
+test('fn', () => expect(value).toBe(1));`,
+  ],
+];
+for (const [where, message, body] of outside) {
+  for (const precollect of [false, true]) {
+    idleTest(
+      `a hang in ${where} is stopped early${precollect ? ', forked from a template' : ''}`,
+      { timeout: 120000 },
+      async (t) => {
+        const source = `import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { fn } from './subject';
+let value;
+${body}`;
+        // A real deadline of a small project. Loading has no other limit, and a deadline past
+        // V8's memory clean-up (30 s after a collection) would hold the stop back until then.
+        const result = await lanes(
+          t,
+          ['none', 'hang'],
+          {},
+          { source, precollect, deadlineMs: 15000 },
+        );
+        assert.deepEqual(
+          result.lanes.map((lane) => lane.outcome),
+          ['passed', 'timeout'],
+          result.diagnostics + JSON.stringify(result.lanes),
+        );
+        assert.match(result.lanes[1].errors[0], message);
+        assert.equal(result.lanes[1].timeoutKind, 'test-timeout');
+        assert.ok(result.elapsedMs < 8000, `took ${result.elapsedMs} ms`);
+      },
+    );
+  }
+}
+
+// What can still finish is never cut: a quiet wait longer than the three checks.
+for (const [where, body] of [
+  [
+    'a beforeAll hook',
+    `beforeAll(async () => { await new Promise((done) => setTimeout(done, ${SLOW_MS}).unref()); });
+test('x', () => {});`,
+  ],
+  [
+    'the load of the test file',
+    `await new Promise((done) => setTimeout(done, ${SLOW_MS}));
+test('x', () => {});`,
+  ],
+  [
+    'an import the load waits for',
+    `await import('./slow-dependency.mjs');
+test('x', () => {});`,
+  ],
+]) {
+  idleTest(`a slow wait in ${where} is not stopped`, { timeout: 60000 }, async (t) => {
+    const result = await run(t, body, {
+      prelude: "import { beforeAll } from 'vitest';",
+      environment: { OXIMUT_LANE_DEADLINE_MS: '20000' },
+    });
+    assert.equal(result.tests[0]?.status, 'passed', result.output);
+    assert.ok(result.elapsedMs >= SLOW_MS, `took ${result.elapsedMs} ms`);
+  });
+}
 
 // Vitest's mock registry registers every `vi.fn()` with a FinalizationRegistry whose callback
 // only forgets bookkeeping: it must not count as a program's registry.
