@@ -1,7 +1,7 @@
 # Oximut roadmap
 
-Oximut 2.4.1 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
-Apple silicon (arm64), with Node 26.3.1 and Vitest 5.1.2. The
+Oximut 2.6.0 supports Linux x86-64 (glibc), Linux arm64 (glibc) and macOS 15 on
+Apple silicon (arm64), with Node 26.15.1 or 24.24.0 and Vitest 5.1.2. The
 [compatibility contract](compatibility.md) is the source of truth for
 prerequisites and limits.
 
@@ -51,12 +51,13 @@ prerequisites and limits.
   [2.4.0 release notes](release-notes-2.4.0.md).
 - **2.4.1** — bug fixes: large files and long regexes no longer stop a run,
   mutants mix up generated files less often, and warm caches load faster. See the [2.4.1 release notes](release-notes-2.4.1.md).
+- **2.5.0** — moves the required Node to 26.15.1. See the
+  [2.5.0 release notes](release-notes-2.5.0.md).
+- **2.6.0** — also supports Node 24.24.0, so projects on Node 24 can use Oximut.
+  See the [2.6.0 release notes](release-notes-2.6.0.md).
 
 ## Next
 
-- **Verify process cleanup on macOS.** The M5 reaping assertion checks
-  `/proc/<pid>`, so it does not exercise macOS cleanup. Add a macOS-equivalent
-  check and record its result on the supported macOS release.
 - **Keep Vitest current.** Oximut requires Vitest 5.1.2; check each new Vitest
   release against the outcome parity corpus before moving the pin.
 - **Investigate the macOS adapter hang.** A macOS adapter hang has not been

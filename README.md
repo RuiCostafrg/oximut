@@ -11,7 +11,7 @@ points to a missing assertion, an untested branch, or a change that doesn't affe
 ## Install
 
 Use a Node-based **Vitest** project with ES modules. The tested toolchain is
-Node **26.3.1**, Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
+Node **26.15.1** (or **24.24.0** from Oximut 2.6.0), Vitest and `@vitest/coverage-v8` **5.1.2**, and Python 3 on
 `PATH` (3.11+ for the npm install). Prebuilt packages target glibc Linux x64 and
 arm64, and Apple silicon macOS. Intel Macs, Windows and musl Linux aren't supported.
 
@@ -260,9 +260,9 @@ are for matched tool comparisons and scoped analysis, not performance-target gam
 
 ## Releases
 
-Read the [2.4.1 notes](docs/release-notes-2.4.1.md) and
+Read the [2.6.0 notes](docs/release-notes-2.6.0.md) and
 [2.0.0 baseline changes](docs/release-notes-2.0.0.md). Earlier releases:
-[2.4.0](docs/release-notes-2.4.0.md), [2.3.1](docs/release-notes-2.3.1.md), [2.3.0](docs/release-notes-2.3.0.md), [2.2.0](docs/release-notes-2.2.0.md), [2.1.0](docs/release-notes-2.1.0.md), [1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
+[2.5.0](docs/release-notes-2.5.0.md), [2.4.1](docs/release-notes-2.4.1.md), [2.4.0](docs/release-notes-2.4.0.md), [2.3.1](docs/release-notes-2.3.1.md), [2.3.0](docs/release-notes-2.3.0.md), [2.2.0](docs/release-notes-2.2.0.md), [2.1.0](docs/release-notes-2.1.0.md), [1.2.0](docs/release-notes-1.2.0.md), [1.1.1](docs/release-notes-1.1.1.md),
 [1.1.0](docs/release-notes-1.1.0.md), [1.0.1](docs/release-notes-1.0.1.md) and
 [1.0.0](docs/release-notes-1.0.0.md). [Downloads](https://github.com/RuiCostafrg/oximut/releases).
 
@@ -292,7 +292,7 @@ Read the [2.4.1 notes](docs/release-notes-2.4.1.md) and
 
 ## Run the feasibility checks
 
-Use Linux, Node **26.3.1**, npm **11.16.0**, Python **3.13**, and Rust **1.96.0**.
+Use Linux, Node **24.24.0** or **26.15.1**, npm **11.21.3**, Python **3.13**, and Rust **1.96.0**.
 Oxc is pinned to **0.152.0**, compatible with the pinned Rust toolchain. The
 JavaScript lockfile pins Vitest/coverage-v8 **5.1.2** and Stryker **10.3.0**.
 Historical M0/M2 benchmark results used Vitest **4.1.10**; this migration

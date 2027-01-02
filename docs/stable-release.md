@@ -12,7 +12,8 @@ Review the [release checklist](maintenance.md) against the final revision.
    the npm workspace manifests, and both lockfiles.
 2. Run correctness CI on the exact `main` commit. `outcome-parity.yml` runs on
    `pull_request` only, so dispatch it on `main` after the final merge
-   (`gh workflow run outcome-parity.yml --ref main`) and wait for it to succeed
+   (`gh workflow run outcome-parity.yml --ref main`, which covers both supported
+   Node versions) and wait for it to succeed
    before tagging. Run the Stable release workflow manually on that commit to
    validate the candidate archive and installed prefix. Record the run URLs and
    results before tagging; the tag workflow requires a successful `ci.yml` and
@@ -20,7 +21,7 @@ Review the [release checklist](maintenance.md) against the final revision.
    result of every push to `main` since the last release: it runs after the merge
    and does not block it. Fix or explicitly accept each failure before tagging, and rerun a
    job that was cancelled or never finished.
-3. Push the annotated `vX.Y.Z` tag (for 2.4.1, `v2.4.1`) for the reviewed commit. The tag workflow
+3. Push the annotated `vX.Y.Z` tag (for 2.6.0, `v2.6.0`) for the reviewed commit. The tag workflow
    confirms the matching green `ci.yml` and `outcome-parity.yml` runs on `main`
    and builds the source archive once. A matrix of native runners then validates
    that same archive: `ubuntu-24.04` (linux-x64), `ubuntu-24.04-arm`

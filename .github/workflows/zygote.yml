@@ -24,23 +24,23 @@ jobs:
     name: glibc (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    # Oximut supports only the pinned Node. The latest 26.x leg is an advisory
+    # Oximut supports the pinned Node and 24.24.0. The latest 26.x leg is an advisory
     # canary for the Node internals the zygote relies on; it never blocks.
-    continue-on-error: ${{ matrix.node != 'pinned' }}
+    continue-on-error: ${{ matrix.node == '26' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
-        node: [pinned, '26']
+        node: [pinned, '24.24.0', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Select the pinned Node version
-        if: matrix.node == 'pinned'
+        if: matrix.node != '26'
         run: echo "NODE_VERSION=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_ENV"
       - name: Select the latest Node 26.x
-        if: matrix.node != 'pinned'
+        if: matrix.node == '26'
         run: echo "NODE_VERSION=${{ matrix.node }}" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -53,7 +53,7 @@ jobs:
         with:
           toolchain: '1.96.0'
       - name: npm ci (the canary bypasses the exact engine pin)
-        run: npm ci ${{ matrix.node != 'pinned' && '--engine-strict=false' || '' }}
+        run: npm ci ${{ matrix.node == '26' && '--engine-strict=false' || '' }}
       - run: cargo build -p oximut-cli --locked
       - name: Build the zygote addon (a skip is a failure here)
         run: |
@@ -63,6 +63,13 @@ jobs:
             exit 1
           fi
           test -f packages/vitest-adapter/native/build/zygote-fork.node
+      # The releases are built with the pinned Node and also run on Node 24, so this
+      # leg keeps the addon and the stripped adapter that the pinned Node made.
+      - name: Switch to the other supported Node
+        if: matrix.node == '24.24.0'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
       - name: Adapter zygote tests (addon required)
         run: OXIMUT_REQUIRE_ZYGOTE_ADDON=1 node --test packages/vitest-adapter/test/zygote.test.mjs
       - name: Native coordinator tests, including --zygote
@@ -74,8 +81,8 @@ jobs:
     name: musl fallback (alpine)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # The pinned version of .node-version (26.3.1) on Alpine/musl.
-    container: node:26.3.1-alpine
+    # The pinned version of .node-version (26.15.1) on Alpine/musl.
+    container: node:26.15.1-alpine
     steps:
       - name: Install tools the container lacks
         run: apk add --no-cache git python3 bash

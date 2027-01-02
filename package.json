@@ -1,13 +1,13 @@
 {
   "name": "oximut",
-  "version": "2.4.1",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "description": "Rust/Oxc mutation testing with a Vitest adapter — feasibility prototype",
   "engines": {
-    "node": "26.3.1"
+    "node": "24.24.0 || 26.15.1"
   },
-  "packageManager": "npm@11.16.0",
+  "packageManager": "npm@11.21.3",
   "scripts": {
     "format": "cd packages/vitest-adapter && biome format --write .",
     "format:check": "cd packages/vitest-adapter && biome format .",

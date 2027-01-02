@@ -77,7 +77,7 @@ class WarmupOnlyTests(unittest.TestCase):
             project.mkdir()
             for name in ('vitest.config.ts', 'stryker.config.mjs', 'package.json'):
                 (project / name).write_text('{}')
-        versions = {'node': 'v26.3.1', 'vitest': '5.1.2',
+        versions = {'node': 'v26.15.1', 'vitest': '5.1.2',
                     '@stryker-mutator/core': '10.3.0', '@stryker-mutator/vitest-runner': '10.3.0'}
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'warmup'
@@ -119,7 +119,7 @@ class FailedCampaignRatioTests(unittest.TestCase):
             return {'declared_test_identity_sha256': 'same',
                     'mutations': {'a': {'outcome': 'killed'}}}
 
-        versions = {'node': 'v26.3.1', 'vitest': '5.1.2',
+        versions = {'node': 'v26.15.1', 'vitest': '5.1.2',
                     '@stryker-mutator/core': '10.3.0', '@stryker-mutator/vitest-runner': '10.3.0'}
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'campaign'
@@ -315,7 +315,7 @@ class MatchedConcurrencyTests(unittest.TestCase):
 
 class WorkloadSelectionTests(unittest.TestCase):
     """--workload picks the mutation scope on the one vendored corpus; default is unchanged."""
-    VERSIONS = {'node': 'v26.3.1', 'vitest': '5.1.2',
+    VERSIONS = {'node': 'v26.15.1', 'vitest': '5.1.2',
                 '@stryker-mutator/core': '10.3.0', '@stryker-mutator/vitest-runner': '10.3.0'}
 
     def test_default_is_the_original_manifest_with_its_original_sentinel(self):

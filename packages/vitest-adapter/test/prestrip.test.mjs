@@ -43,7 +43,7 @@ test('the controller runs the stripped copies and never a stale one', async (t) 
   const copy = join(directory, 'native', 'build', 'stripped', 'answer.ts.js');
   await writeFile(
     copy,
-    (await readFile(copy, 'utf8')).replace(/\n\/\/ source [^\n]*\n$/, '\n// source 0.0.0 other\n'),
+    (await readFile(copy, 'utf8')).replace(/\n\/\/ source [^\n]*\n$/, '\n// source other\n'),
   );
-  assert.deepEqual(await load(), { answer: 43, stripper: true }, 'the copy was made by another Node');
+  assert.deepEqual(await load(), { answer: 43, stripper: true }, 'the copy names another source');
 });

@@ -13,7 +13,7 @@ gh auth login
 gh extension install basecamp/gh-signoff
 ```
 
-Toolchains: Node 26.3.1 (pinned in `.node-version`, with its bundled npm), Python
+Toolchains: Node 26.15.1 (pinned in `.node-version`, with its bundled npm), Python
 3.13, Rust 1.96.0 (pinned via `rust-toolchain.toml`; rustup selects it automatically).
 
 The `tests` stage needs Ubuntu 24.04, like `ci.yml`, because the candidate sandbox
