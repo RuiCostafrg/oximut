@@ -1090,6 +1090,20 @@ fn without_duplicate_lane_residents(request: &Request) -> Option<Request> {
     Some(wire)
 }
 
+/// Index references only. Path component order can differ from string order
+/// (e.g. src/a/b.ts and src/a.ts), and requests retain the original order.
+fn probe_lookup(probes: &[Mutation]) -> impl Fn(&Mutation) -> bool + '_ {
+    let mut by_file: Vec<_> = probes.iter().collect();
+    by_file.sort_unstable_by_key(|probe| &probe.file);
+    move |module| {
+        let start = by_file.partition_point(|probe| probe.file < module.file);
+        by_file[start..]
+            .iter()
+            .take_while(|probe| probe.file == module.file)
+            .any(|probe| probe.code == module.code && probe.map == module.map)
+    }
+}
+
 /// Partition switched modules into groups validated and served together. A
 /// mutant request carries its group plus another copy of the active module, so
 /// a multi-module group must fit `group + largest member`. A lone module is
@@ -1578,6 +1592,11 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         coverage_size = size;
     }
     let coverage_fits = coverage_size <= budget;
+    let has_probe = probe_lookup(if collect && coverage_fits && !groups.is_empty() {
+        &probe_transforms
+    } else {
+        &[]
+    });
     // Resident modules identical to a coverage transform are not sent twice.
     let residual = |group: &Arc<Vec<Mutation>>, coverage: bool| -> Option<Arc<Vec<Mutation>>> {
         if !coverage {
@@ -1590,13 +1609,7 @@ fn run_attempt(options: &Options, previous: Option<RetryEvidence>) -> Result<Att
         }
         let left: Vec<_> = group
             .iter()
-            .filter(|module| {
-                !probe_transforms.iter().any(|probe| {
-                    probe.file == module.file
-                        && probe.code == module.code
-                        && probe.map == module.map
-                })
-            })
+            .filter(|module| !has_probe(module))
             .cloned()
             .collect();
         (!left.is_empty()).then(|| Arc::new(left))
@@ -3132,6 +3145,31 @@ mod tests {
         });
         assert!(validate_coverage(&coverage, &inventory, &root, &tests).is_err());
         assert!(validate_coverage(&coverage, &["a".into(), "a".into()], &root, &tests).is_err());
+    }
+
+    #[test]
+    fn probe_lookup_matches_any_exact_transform_in_unsorted_probes() {
+        let module = |file: &str, code: &str, map: u32| Mutation {
+            id: "probe".into(),
+            file: file.into(),
+            code: code.into(),
+            map: serde_json::json!({"line": map}).into(),
+        };
+        let probes = [
+            module("a/b.ts", "one", 1),
+            module("a.ts", "two", 2),
+            module("a/b.ts", "three", 3),
+        ];
+        let matches = probe_lookup(&probes);
+        for probe in &probes {
+            let mut resident = probe.clone();
+            resident.id = "resident".into();
+            assert!(matches(&resident));
+        }
+        assert!(!matches(&module("a/b.ts", "one", 3)));
+        assert!(!matches(&module("a/b.ts", "three", 1)));
+        assert!(!matches(&module("missing.ts", "two", 2)));
+        assert!(!probe_lookup(&[])(&probes[0]));
     }
 
     #[test]
