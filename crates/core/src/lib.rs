@@ -182,8 +182,21 @@ pub struct Hit {
     /// a response: inclusive `[first, last]` index runs into `Coverage::tests`, in
     /// order and without overlap. [`Coverage::expand_ranges`] turns them back into
     /// `tests`, so nothing past the transport sees this field.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "read_ranges",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub test_ranges: Vec<[u64; 2]>,
+}
+
+// JSON arrays carry no length hint. A row just past a growth boundary can
+// retain nearly twice as much space as it needs for the whole run. Release
+// that slack before reading the next hit, while the input is still resident.
+fn read_ranges<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<[u64; 2]>, D::Error> {
+    let mut ranges = Vec::<[u64; 2]>::deserialize(d)?;
+    ranges.shrink_to_fit();
+    Ok(ranges)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1258,6 +1271,22 @@ mod tests {
             unprobed: Default::default(),
             hit_counts: None,
             module_evaluations: None,
+        }
+    }
+
+    #[test]
+    fn decoded_ranges_round_trip_across_growth_boundaries() {
+        // Allocators may keep spare capacity after shrink_to_fit.
+        for count in [0, 1, 1024, 1025] {
+            let hit = Hit {
+                mutant_id: "scattered".into(),
+                test_ranges: (0..count).map(|i| [2 * i, 2 * i]).collect(),
+                ..Default::default()
+            };
+            let bytes = serde_json::to_vec(&hit).unwrap();
+            let decoded: Hit = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(decoded.test_ranges, hit.test_ranges);
+            assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
         }
     }
 
